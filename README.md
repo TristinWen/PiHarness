@@ -79,6 +79,7 @@ The main GGUF handles language generation. The separate `mmproj` file is require
 | GPU layers | 99 / full offload when memory permits |
 | KV cache | Q8_0 for keys and values |
 | Flash Attention | Enabled |
+| Minimum image tokens | 1,024 |
 | Temperature | 0.6 |
 | Top-p | 0.95 |
 | Top-k | 20 |
