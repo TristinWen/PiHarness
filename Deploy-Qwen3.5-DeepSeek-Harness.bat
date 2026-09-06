@@ -56,10 +56,10 @@ if not exist "%HARNESS%\node_modules\.bin\dsh.cmd" call "%NODE%\npm.cmd" install
 if not exist "%HARNESS%\node_modules\.bin\dsh.cmd" goto :failed
 
 set "LONG_PRESET=%DSH_HOME%\.agent-presets\long-local"
-xcopy /E /I /Y "%HARNESS%\node_modules\@deepseek-ai\dsh-agent-presets\presets\minimal" "%LONG_PRESET%" >nul
-powershell.exe -NoProfile -Command "$p='%LONG_PRESET%\agent.cordis.yml'; $s=Get-Content -LiteralPath $p -Raw; $s=$s.Replace('text: You are a helpful software engineer assistant.','text: You are a careful local software-engineering agent. Work in small, verifiable steps. Never invent personal data, credentials, paths, output, or success. After a failed action, analyze the result and change approach; never retry the same or a semantically equivalent failed action more than once. After two related failures, gather new evidence, use a safer alternative, or ask one precise question. Prefer workspace-local changes over machine-wide or user-global settings. Never guess Git identity. Use PowerShell for all file operations. To replace an entire existing file, use Set-Content with a here-string; do not use create or exact whole-file string replacement. Read files back once to verify changes. Avoid polling unchanged state. Preserve a concise checkpoint during long tasks and verify results before reporting completion.'); $s=[regex]::Replace($s,'(?s)\r?\n# The bare local filesystem.*$',''); Set-Content -LiteralPath $p -Value $s -Encoding utf8"
+xcopy /E /I /Y "%HARNESS%\node_modules\@deepseek-ai\dsh-agent-presets\presets\standard" "%LONG_PRESET%" >nul
+powershell.exe -NoProfile -Command "$p='%LONG_PRESET%\agent.cordis.yml'; $s=Get-Content -LiteralPath $p -Raw; $s=$s.Replace('You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.','You are a careful coding agent powered by the {{model}} model. Your working directory is {{cwd}}. For every multi-step task, create a persistent goal with max_goal_rounds 32 and keep working until verified complete or genuinely blocked. When a round is becoming long, record a concise checkpoint and end normally so the active goal can continue automatically; never ask the user to type continue merely because a round is long. Never invent results, credentials, personal data, or success. After two related failures, gather new evidence or change approach.'); Set-Content -LiteralPath $p -Value $s -Encoding utf8"
 >"%LONG_PRESET%\preset.yml" echo name: Local Long-Task Mode
->>"%LONG_PRESET%\preset.yml" echo description: Low prompt overhead with automatic history compaction for long-running tasks on local models.
+>>"%LONG_PRESET%\preset.yml" echo description: Standard agent tools with early context compaction and goal-driven automatic continuation.
 >>"%LONG_PRESET%\preset.yml" echo order: 1
 findstr /C:"id: compaction-basic" "%LONG_PRESET%\agent.cordis.yml" >nul
 if errorlevel 1 (
@@ -75,11 +75,11 @@ if errorlevel 1 (
   >>"%LONG_PRESET%\agent.cordis.yml" echo       name: '@deepseek-ai/dsh-compaction-basic'
   >>"%LONG_PRESET%\agent.cordis.yml" echo       config:
   >>"%LONG_PRESET%\agent.cordis.yml" echo         auto: true
-  >>"%LONG_PRESET%\agent.cordis.yml" echo         thresholdRatio: 0.75
-  >>"%LONG_PRESET%\agent.cordis.yml" echo         retainTokens: 2048
-  >>"%LONG_PRESET%\agent.cordis.yml" echo         maxTokens: 1024
+  >>"%LONG_PRESET%\agent.cordis.yml" echo         thresholdRatio: 0.68
+  >>"%LONG_PRESET%\agent.cordis.yml" echo         retainTokens: 3072
+  >>"%LONG_PRESET%\agent.cordis.yml" echo         maxTokens: 768
   >>"%LONG_PRESET%\agent.cordis.yml" echo         compactionRetries: 1
-  >>"%LONG_PRESET%\agent.cordis.yml" echo         maxOverflowRetries: 2
+  >>"%LONG_PRESET%\agent.cordis.yml" echo         maxOverflowRetries: 3
   >>"%LONG_PRESET%\agent.cordis.yml" echo     - id: command-compact
   >>"%LONG_PRESET%\agent.cordis.yml" echo       name: '@deepseek-ai/dsh-command-compact'
   >>"%LONG_PRESET%\agent.cordis.yml" echo     - id: tool-result-pruner
@@ -117,7 +117,7 @@ echo [5/6] Writing optimized multimodal configuration...
 echo [6/6] Starting local model and DeepSeek Harness...
 set "LOCAL_LLM_API_KEY=local-only"
 set "LLAMA_ARG_CHAT_TEMPLATE_KWARGS={"enable_thinking":false}"
-powershell.exe -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -FilePath '%LLAMA%\llama-server.exe' -ArgumentList @('-m','%MODEL%','--mmproj','%MMPROJ%','--alias','qwen3.5-9b-heretic-vision','--host','127.0.0.1','--port','8080','--ctx-size','8192','--parallel','1','--n-gpu-layers','99','--cache-type-k','q8_0','--cache-type-v','q8_0','--flash-attn','on','--image-min-tokens','1024','--temp','0.6','--top-p','0.95','--top-k','20','--min-p','0.0','--jinja','--reasoning-format','deepseek') -WorkingDirectory '%ROOT%' -WindowStyle Hidden -RedirectStandardOutput '%LOGS%\llama-server.log' -RedirectStandardError '%LOGS%\llama-server-error.log' }"
+powershell.exe -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -FilePath '%LLAMA%\llama-server.exe' -ArgumentList @('-m','%MODEL%','--mmproj','%MMPROJ%','--alias','qwen3.5-9b-heretic-vision','--host','127.0.0.1','--port','8080','--ctx-size','12288','--parallel','1','--n-gpu-layers','99','--cache-type-k','q8_0','--cache-type-v','q8_0','--flash-attn','on','--image-min-tokens','1024','--temp','0.6','--top-p','0.95','--top-k','20','--min-p','0.0','--jinja','--reasoning-format','deepseek') -WorkingDirectory '%ROOT%' -WindowStyle Hidden -RedirectStandardOutput '%LOGS%\llama-server.log' -RedirectStandardError '%LOGS%\llama-server-error.log' }"
 powershell.exe -NoProfile -Command "$ready=$false; for($i=0;$i -lt 180;$i++){try{Invoke-RestMethod -Uri 'http://127.0.0.1:8080/health' -TimeoutSec 2|Out-Null;$ready=$true;break}catch{Start-Sleep -Seconds 1}}; if(-not $ready){exit 1}"
 if errorlevel 1 goto :failed
 
