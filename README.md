@@ -1,1 +1,122 @@
-# qwen-deepseek-harness-deploy
+# Qwen3.5 Heretic Vision + DeepSeek Harness for Windows
+
+This repository provides a one-click Windows deployment script for a fully local, multimodal AI agent powered by **Qwen3.5-9B Heretic**, **llama.cpp with NVIDIA CUDA acceleration**, and **DeepSeek Harness**.
+
+The default configuration is tuned for a laptop with an NVIDIA RTX 4070 8 GB GPU and 16 GB of system memory. It supports text and image input, local PowerShell tool execution, automatic context compaction, and an 8,192-token context window.
+
+## What the script installs
+
+- Qwen3.5-9B Heretic Q4_K_M language model
+- Q8_0 vision projector for image input
+- llama.cpp CUDA 12.4 Windows runtime
+- Portable Node.js
+- DeepSeek Harness
+- A low-overhead `Local Long-Task Mode` agent preset
+
+Everything is installed under:
+
+```text
+D:\softwares\Qwen3VL-Local-Agent
+```
+
+No model or runtime files are stored in this Git repository.
+
+## Requirements
+
+- Windows 10 or Windows 11, 64-bit
+- NVIDIA GPU with a recent driver
+- Recommended: 8 GB VRAM and 16 GB RAM or more
+- Approximately 10 GB of free disk space
+- Internet access during automatic installation
+- `curl.exe` and PowerShell, included with current Windows versions
+
+## Installation
+
+Download or clone this repository, then run:
+
+```text
+Deploy-Qwen3.5-DeepSeek-Harness.bat
+```
+
+At the model download prompt, choose:
+
+- `1` or press Enter: automatically download both recommended model files. Interrupted downloads resume automatically.
+- `2`: skip model downloads and use files you downloaded manually.
+
+The script downloads runtimes, installs DeepSeek Harness, writes the optimized configuration, starts the local model server on port `8080`, and starts the Harness web interface on port `3080`.
+
+## Manual model download
+
+When choosing option `2`, download **both** files:
+
+1. [Qwen3.5-9B-heretic-Q4_K_M.gguf (5,629,109,088 bytes)](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/Qwen3.5-9B-heretic-Q4_K_M.gguf?download=true)
+2. [mmproj-Qwen3.5-9B-heretic-Q8_0.gguf (624,229,696 bytes)](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/mmproj-Qwen3.5-9B-heretic-Q8_0.gguf?download=true)
+
+Place them, without renaming, in:
+
+```text
+D:\softwares\Qwen3VL-Local-Agent\models\source
+```
+
+SHA-256 checksums:
+
+```text
+Qwen3.5-9B-heretic-Q4_K_M.gguf
+5245e9284f3d07139b0425bd0372e9436044a326c7a7347980bf3ad0aa461a4b
+
+mmproj-Qwen3.5-9B-heretic-Q8_0.gguf
+70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce037bd2f67
+```
+
+The main GGUF handles language generation. The separate `mmproj` file is required for image understanding.
+
+## Optimized runtime settings
+
+| Setting | Value |
+| --- | --- |
+| Context window | 8,192 tokens |
+| Parallel slots | 1 |
+| GPU layers | 99 / full offload when memory permits |
+| KV cache | Q8_0 for keys and values |
+| Flash Attention | Enabled |
+| Temperature | 0.6 |
+| Top-p | 0.95 |
+| Top-k | 20 |
+| Model API | `http://127.0.0.1:8080/v1` |
+| Harness UI | `http://127.0.0.1:3080` |
+
+The configuration prioritizes agent reliability while fitting within an 8 GB GPU. Actual speed and memory use depend on the GPU power limit, driver, prompt length, and image size.
+
+## Files and logs
+
+```text
+D:\softwares\Qwen3VL-Local-Agent\models\source   Model files
+D:\softwares\Qwen3VL-Local-Agent\workspace       Agent workspace
+D:\softwares\Qwen3VL-Local-Agent\logs            Runtime logs
+D:\softwares\Qwen3VL-Local-Agent\harness-home    Harness configuration
+```
+
+If startup fails, inspect:
+
+```text
+D:\softwares\Qwen3VL-Local-Agent\logs\llama-server-error.log
+D:\softwares\Qwen3VL-Local-Agent\logs\deepseek-harness-error.log
+```
+
+## Important notes
+
+- `Heretic` means the model was modified to reduce refusal behavior. It does not bypass Windows permissions, Harness sandboxing, approval policies, or network restrictions.
+- The model is community-maintained. Its uncensored and quality claims are not independently guaranteed by this repository.
+- Local 9B models remain less reliable than large hosted models on long, multi-step agent tasks.
+- Review commands and file changes before granting elevated privileges.
+- Model licensing and acceptable use remain the user's responsibility. See the [model repository](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF) for details.
+
+## Upstream projects
+
+- [Qwen3.5-9B Heretic GGUF](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF)
+- [llama.cpp](https://github.com/ggml-org/llama.cpp)
+- [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness)
+
+## License
+
+This repository contains deployment and configuration code only. Qwen, model derivatives, llama.cpp, Node.js, and DeepSeek Harness retain their respective licenses.
