@@ -80,6 +80,7 @@ The main GGUF handles language generation. The separate `mmproj` file is require
 | KV cache | Q8_0 for keys and values |
 | Flash Attention | Enabled |
 | Minimum image tokens | 1,024 |
+| Thinking mode | Disabled to prevent reasoning from exhausting the response limit |
 | Temperature | 0.6 |
 | Top-p | 0.95 |
 | Top-k | 20 |
@@ -87,6 +88,8 @@ The main GGUF handles language generation. The separate `mmproj` file is require
 | Harness UI | `http://127.0.0.1:3080` |
 
 The configuration prioritizes agent reliability while fitting within an 8 GB GPU. Actual speed and memory use depend on the GPU power limit, driver, prompt length, and image size.
+
+Thinking mode is intentionally disabled through llama.cpp chat-template parameters. In testing, the default thinking mode could consume the complete response budget before producing a final answer, causing repeated `continue` prompts to hit the limit again.
 
 ## Files and logs
 

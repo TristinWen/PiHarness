@@ -116,6 +116,7 @@ echo [5/6] Writing optimized multimodal configuration...
 
 echo [6/6] Starting local model and DeepSeek Harness...
 set "LOCAL_LLM_API_KEY=local-only"
+set "LLAMA_ARG_CHAT_TEMPLATE_KWARGS={"enable_thinking":false}"
 powershell.exe -NoProfile -Command "if (-not (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -FilePath '%LLAMA%\llama-server.exe' -ArgumentList @('-m','%MODEL%','--mmproj','%MMPROJ%','--alias','qwen3.5-9b-heretic-vision','--host','127.0.0.1','--port','8080','--ctx-size','8192','--parallel','1','--n-gpu-layers','99','--cache-type-k','q8_0','--cache-type-v','q8_0','--flash-attn','on','--image-min-tokens','1024','--temp','0.6','--top-p','0.95','--top-k','20','--min-p','0.0','--jinja','--reasoning-format','deepseek') -WorkingDirectory '%ROOT%' -WindowStyle Hidden -RedirectStandardOutput '%LOGS%\llama-server.log' -RedirectStandardError '%LOGS%\llama-server-error.log' }"
 powershell.exe -NoProfile -Command "$ready=$false; for($i=0;$i -lt 180;$i++){try{Invoke-RestMethod -Uri 'http://127.0.0.1:8080/health' -TimeoutSec 2|Out-Null;$ready=$true;break}catch{Start-Sleep -Seconds 1}}; if(-not $ready){exit 1}"
 if errorlevel 1 goto :failed
