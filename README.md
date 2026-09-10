@@ -110,6 +110,9 @@ SHA-256：
 
 - 启用 `compaction-basic`、`command-compact` 和 `compaction-tool-result-pruner`。
 - 工具结果裁剪参数为 `thresholdChars: 4096`、`headChars: 2048`、`tailChars: 512`。
+- 命令默认按非交互方式执行：媒体、Git、安装器和文件操作必须显式使用 `-y`、`-f`、`-nostdin` 或等效参数，避免隐藏的覆盖、密码或确认提示使工具调用等待到超时。
+- 命令超时后先检查进程和输出文件；如果结果已存在且验证通过，立即结束，不得删除后盲目重试。普通命令最多重试一次。
+- 视频任务使用 `ffprobe` 验证时长和流，不根据 `ffmpeg` 的 `time=` 进度字段判断输出时长；生成成功后只做一次验证。
 - Persona 设置 `complete: true`、`includeRuntimeContext: false`，阻止其他 system prompt 和运行时上下文继续注入。
 - 唯一 Persona 负责关闭 reasoning、限制工具输出、安全文件读取，并要求压缩前把需求、决策、进度、下一步和验证结果写入 workspace checkpoint。
 - 只提供持久 PowerShell 与字符串编辑工具；编辑器最大输出限制为 4096 字符，避免工具 schema 和中间结果挤占上下文。
