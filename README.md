@@ -49,7 +49,7 @@ At the model download prompt, choose:
 - `1` or press Enter: automatically download both recommended model files. Interrupted downloads resume automatically.
 - `2`: skip model downloads and use files you downloaded manually.
 
-The script detects or installs the runtimes, starts llama.cpp on port `8080`, Open WebUI at `http://127.0.0.1:3000`, and DeepSeek Harness on port `3080`.
+The script detects or installs the runtimes, starts llama.cpp on port `18080`, Open WebUI at `http://127.0.0.1:3000`, and DeepSeek Harness on port `3080`. Port `18080` avoids the common `8080` conflict with Unity MCP.
 
 ## Manual model download
 
@@ -90,13 +90,15 @@ The main GGUF handles language generation. The separate `mmproj` file is require
 | Temperature | 0.6 |
 | Top-p | 0.95 |
 | Top-k | 20 |
-| Model API | `http://127.0.0.1:8080/v1` |
+| Model API | `http://127.0.0.1:18080/v1` |
 | Open WebUI | `http://127.0.0.1:3000` |
 | Harness UI | `http://127.0.0.1:3080` |
 
 The configuration prioritizes agent reliability while fitting within an 8 GB GPU. Actual speed and memory use depend on the GPU power limit, driver, prompt length, and image size.
 
 Thinking mode is intentionally disabled through llama.cpp chat-template parameters. In testing, the default thinking mode could consume the complete response budget before producing a final answer, causing repeated `continue` prompts to hit the limit again.
+
+Open WebUI is configured as a lightweight text-and-image chat frontend. Local RAG embedding-model initialization and automatic embedding downloads are disabled, so startup does not fetch unrelated sentence-transformer assets.
 
 ## Files and logs
 

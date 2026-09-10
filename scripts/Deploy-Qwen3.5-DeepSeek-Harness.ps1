@@ -16,6 +16,9 @@ $logs = Join-Path $local 'logs'
 $data = Join-Path $local 'open-webui-data'
 $model = Join-Path $models 'Qwen3.5-9B-heretic-Q4_K_M.gguf'
 $mmproj = Join-Path $models 'mmproj-Qwen3.5-9B-heretic-Q8_0.gguf'
+$llamaPort = 18080
+$webuiPort = 3000
+$harnessPort = 3080
 @($local,$downloads,$llamaLocal,$harness,$dshHome,$models,$workspace,$logs,$data) | ForEach-Object { New-Item -ItemType Directory -Force -Path $_ | Out-Null }
 
 function Test-CudaLlama([string]$exe) {
@@ -111,13 +114,12 @@ if (-not (Test-Path $model) -or -not (Test-Path $mmproj)) { throw "Place the mod
 @{llamaServer=$llamaExe;openWebuiLauncher=$webuiPython;node=$nodeExe;deepSeekHarness=$dsh;repositoryRoot=$repo} | ConvertTo-Json | Set-Content (Join-Path $local 'detected-runtime.json') -Encoding utf8
 if ($InstallOnly) { exit 0 }
 
-$env:LLAMA_ARG_CHAT_TEMPLATE_KWARGS = '{"enable_thinking":false}'
-if (-not (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue)) {
-    $serverArgs=@('-m',$model,'--mmproj',$mmproj,'--alias','qwen3.5-9b-heretic-vision','--host','127.0.0.1','--port','8080','--ctx-size','8192','--parallel','1','--n-gpu-layers','99','--cache-type-k','q8_0','--cache-type-v','q8_0','--flash-attn','on','--jinja')
+if (-not (Get-NetTCPConnection -LocalPort $llamaPort -State Listen -ErrorAction SilentlyContinue)) {
+    $serverArgs=@('-m',$model,'--mmproj',$mmproj,'--alias','qwen3.5-9b-heretic-vision','--host','127.0.0.1','--port',"$llamaPort",'--ctx-size','8192','--parallel','1','--n-gpu-layers','99','--cache-type-k','q8_0','--cache-type-v','q8_0','--flash-attn','on','--image-min-tokens','1024','--jinja','--reasoning','off')
     Start-Process $llamaExe -ArgumentList $serverArgs -WorkingDirectory $repo -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'llama-server.log') -RedirectStandardError (Join-Path $logs 'llama-server-error.log')
 }
 $ready=$false
-for($i=0;$i -lt 120;$i++){try{Invoke-RestMethod 'http://127.0.0.1:8080/health' -TimeoutSec 2|Out-Null;$ready=$true;break}catch{Start-Sleep 1}}
+for($i=0;$i -lt 120;$i++){try{Invoke-RestMethod "http://127.0.0.1:$llamaPort/health" -TimeoutSec 2|Out-Null;$ready=$true;break}catch{Start-Sleep 1}}
 if(-not $ready){throw "llama-server failed to start; check $logs"}
 $secret=Join-Path $local '.webui_secret_key'
 if(-not(Test-Path $secret)){
@@ -129,11 +131,14 @@ if(-not(Test-Path $secret)){
 }
 $env:WEBUI_SECRET_KEY=Get-Content -Raw $secret
 $env:DATA_DIR=$data
-$env:OPENAI_API_BASE_URL='http://127.0.0.1:8080/v1'
+$env:OPENAI_API_BASE_URL="http://127.0.0.1:$llamaPort/v1"
 $env:OPENAI_API_KEY='local-only'
 $env:ENABLE_OLLAMA_API='false'
-if(-not(Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue)){
-    $webuiArgs = if ([IO.Path]::GetFileName($webuiPython) -ieq 'python.exe') { @('-m','open_webui','serve','--host','127.0.0.1','--port','3000') } else { @('serve','--host','127.0.0.1','--port','3000') }
+$env:RAG_EMBEDDING_ENGINE='openai'
+$env:RAG_EMBEDDING_MODEL='disabled-for-chat-only'
+$env:RAG_EMBEDDING_MODEL_AUTO_UPDATE='false'
+if(-not(Get-NetTCPConnection -LocalPort $webuiPort -State Listen -ErrorAction SilentlyContinue)){
+    $webuiArgs = if ([IO.Path]::GetFileName($webuiPython) -ieq 'python.exe') { @((Join-Path $PSScriptRoot 'Start-OpenWebUI.py'),'serve','--host','127.0.0.1','--port',"$webuiPort") } else { @('serve','--host','127.0.0.1','--port',"$webuiPort") }
     Start-Process $webuiPython -ArgumentList $webuiArgs -WorkingDirectory $repo -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'open-webui.log') -RedirectStandardError (Join-Path $logs 'open-webui-error.log')
 }
 $settings = @"
@@ -146,7 +151,7 @@ llm-pi-ai:
       displayName: Local Qwen3.5 Heretic Vision
       apiKeyEnv: LOCAL_LLM_API_KEY
       api: openai-completions
-      baseURL: http://127.0.0.1:8080/v1
+      baseURL: http://127.0.0.1:$llamaPort/v1
       defaultInput: [text, image]
       models:
         - id: qwen3.5-9b-heretic-vision
@@ -157,8 +162,8 @@ llm-pi-ai:
 Set-Content -LiteralPath (Join-Path $dshHome 'settings.yaml') -Value $settings -Encoding utf8
 $env:DSH_HOME=$dshHome
 $env:LOCAL_LLM_API_KEY='local-only'
-if(-not(Get-NetTCPConnection -LocalPort 3080 -State Listen -ErrorAction SilentlyContinue)){Start-Process $dsh -ArgumentList 'web' -WorkingDirectory $workspace -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'deepseek-harness.log') -RedirectStandardError (Join-Path $logs 'deepseek-harness-error.log')}
-Write-Host 'Ready: http://127.0.0.1:3000' -ForegroundColor Green
-Write-Host 'Harness: http://127.0.0.1:3080' -ForegroundColor Green
+if(-not(Get-NetTCPConnection -LocalPort $harnessPort -State Listen -ErrorAction SilentlyContinue)){Start-Process $dsh -ArgumentList 'web' -WorkingDirectory $workspace -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'deepseek-harness.log') -RedirectStandardError (Join-Path $logs 'deepseek-harness-error.log')}
+Write-Host "Ready: http://127.0.0.1:$webuiPort" -ForegroundColor Green
+Write-Host "Harness: http://127.0.0.1:$harnessPort" -ForegroundColor Green
 Write-Host "Models: $models"
 Write-Host "Logs: $logs"
