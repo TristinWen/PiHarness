@@ -157,13 +157,16 @@ def install_harness(npm: Path) -> Path:
 def configure_harness() -> None:
     source = HARNESS / "node_modules" / "@deepseek-ai" / "dsh-agent-presets" / "presets" / "minimal"
     preset = DSH_HOME / ".agent-presets" / "local-efficient"
-    shutil.copytree(source, preset, dirs_exist_ok=True)
+    if preset.exists():
+        shutil.rmtree(preset)
+    shutil.copytree(source, preset)
     agent = preset / "agent.cordis.yml"
     text = agent.read_text(encoding="utf-8")
     text = text.replace(
         "text: You are a helpful software engineer assistant.",
-        "text: You are a concise local assistant. Never reveal reasoning. Keep tool output small and use format-aware parsers for binary documents."
+        "text: You are a concise autonomous local assistant. Never reveal reasoning or use thinking mode. Continue until complete. Keep shell and editor output minimal. Inspect file type and size before reading, use format-aware parsers for binary documents, and never emit raw binary. Before context compaction, persist durable requirements, decisions, progress, next steps, and verification evidence in a concise workspace checkpoint; reread it when needed."
     )
+    text = text.replace("maxOutputChars: 16000", "maxOutputChars: 4096")
     text += """
 
 - id: compaction
@@ -186,7 +189,7 @@ def configure_harness() -> None:
 """
     agent.write_text(text, encoding="utf-8")
     (preset / "preset.yml").write_text(
-        "name: Local Efficient Mode\ndescription: Compact, binary-safe local agent.\norder: 1\n", encoding="utf-8"
+        "name: Local Efficient Mode\ndescription: Minimal direct tools, automatic compaction, durable checkpoints, and bounded output for reliable long sessions.\norder: 1\n", encoding="utf-8"
     )
     settings = f"""agent-default-model:
   provider: local-vision

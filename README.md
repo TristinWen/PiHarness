@@ -109,7 +109,9 @@ SHA-256：
 - 启用 `compaction-basic`、`command-compact` 和 `compaction-tool-result-pruner`。
 - 工具结果裁剪参数为 `thresholdChars: 4096`、`headChars: 2048`、`tailChars: 512`。
 - Persona 设置 `complete: true`、`includeRuntimeContext: false`，阻止其他 system prompt 和运行时上下文继续注入。
-- 唯一保留的极短 system prompt 只要求隐藏 reasoning、控制工具输出和使用格式感知解析器。
+- 唯一 Persona 负责关闭 reasoning、限制工具输出、安全文件读取，并要求压缩前把需求、决策、进度、下一步和验证结果写入 workspace checkpoint。
+- 只提供持久 PowerShell 与字符串编辑工具；编辑器最大输出限制为 4096 字符，避免工具 schema 和中间结果挤占上下文。
+- 当前 Qwen 9B 不默认使用 PTC：实测简单文件元数据任务失败一次、超时一次。PTC 对更强模型可能节省工具往返，但其 SDK 提示和 TypeScript 规划成本在本机模型上得不偿失。
 - 禁止用 `Import-Csv`、`Get-Content` 等文本命令读取 ODS、XLSX、DOCX、PDF、图片、可执行文件等二进制格式。
 - 二进制文档必须使用格式感知解析器，并只返回用户请求的字段或摘要。
 - 不得把完整二进制、超长日志或无关目录列表送入模型上下文。
