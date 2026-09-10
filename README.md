@@ -1,18 +1,18 @@
 # Qwen3.5 Vision + DeepSeek Harness 本地部署规范
 
-本仓库使用 `restore.py` 一键还原，并同时作为可交给 AI 编码代理执行的精确部署说明。Python 程序负责检查、安装、配置、启动和验收；BAT 不承担安装逻辑。
+本仓库使用 `one_click_deploy.bat` 一键还原。BAT 会自动解决 Python 3.11 缺失问题，再调用 `restore.py` 检查、安装、配置并启动全部服务。
 
 目标环境：Windows 10/11、NVIDIA GPU、无 Docker。最终同时提供 llama.cpp OpenAI 兼容 API、Open WebUI 和 DeepSeek Harness，并支持文本与图片输入。
 
 ## 交给 AI 的任务
 
-直接还原：
+首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后使用 `start_harness.bat` 启动、`stop_harness.bat` 停止。三个 BAT 都是仓库固定文件，不由 `restore.py` 临时生成。也可在终端直接还原：
 
 ```powershell
 py -3.11 restore.py
 ```
 
-还原程序严格按“当前仓库本地资源 → 已保存的外部模型/环境变量/PATH → 自动下载”的顺序处理，所有下载和数据目录都相对于仓库根目录。主模型或视觉投影缺失时会弹出文件选择窗口，所选路径记录在 `.local/model-selection.json`，不会复制大型模型。成功后自动生成 `start_harness.bat` 和 `stop_harness.bat`。双击 `start_harness.bat` 会幂等检查服务：已运行时直接打开当前带 token 的 Harness 地址，未运行时先恢复并启动服务再打开。
+还原程序严格按“仓库中已复制的资源 → 兼容旧目录/环境变量/PATH → 自动下载”的顺序处理。可直接把已有的 `models/source`、`llama-bin`、`openwebui` 复制到仓库根目录；有效资源会被复用，只有缺失或不兼容时才下载。双击 `start_harness.bat` 会幂等检查服务：已运行时直接打开当前带 token 的 Harness 地址，未运行时先恢复并启动服务再打开。
 
 如自动还原遇到目标电脑特有问题，在本仓库根目录打开 Codex 或其他具备终端和文件操作能力的 AI，然后发送：
 
@@ -35,9 +35,10 @@ AI 必须按以下顺序执行，并根据实际环境调整命令。
 所有项目数据使用仓库相对路径：
 
 ```text
+llama-bin/
+openwebui/
+node-bin/
 .local/
-  llama.cpp/
-  open-webui-venv/
   harness/
   harness-home/
   open-webui-data/
@@ -51,7 +52,7 @@ workspace/
 ### 3. llama.cpp 与模型
 
 - 使用带 NVIDIA CUDA 后端的 64 位 Windows `llama-server.exe`；同目录必须包含 `ggml-cuda.dll` 及发行包附带 DLL。
-- 找不到可用全局运行时或 `.local/llama.cpp` 时，才从 llama.cpp 官方 GitHub Release 下载 CUDA 12.4 Windows x64 主包和配套 `cudart` 包。
+- 找不到仓库根目录 `llama-bin`、兼容旧目录或可用全局运行时时，才下载官方 CUDA 12.4 Windows x64 包。
 - 默认在以下位置查找模型：
 
 ```text
@@ -91,7 +92,7 @@ SHA-256：
 
 ### 4. Open WebUI（无 Docker）
 
-- 优先使用 PATH 中可用的 `open-webui`；否则使用 Python 3.11 在 `.local/open-webui-venv` 创建虚拟环境并安装 `open-webui`。
+- 优先使用仓库根目录已复制的 `openwebui`，其次兼容旧目录或 PATH；都不可用时才创建 Python 3.11 环境并安装。
 - 数据目录必须是 `.local/open-webui-data`。
 - 生成独立随机 `WEBUI_SECRET_KEY`，不得提交 Git。
 - OpenAI API 地址配置为 `http://127.0.0.1:18080/v1`，API Key 可使用本地占位值 `local-only`。
@@ -100,7 +101,7 @@ SHA-256：
 
 ### 5. DeepSeek Harness
 
-- 使用系统 Node.js 20 或更高版本；缺失时安装便携 Node.js 到 `.local`。
+- 使用系统 Node.js 20 或更高版本；缺失或缺少 npm 时安装便携 Node.js 到仓库根目录 `node-bin`。
 - 安装 `@deepseek-ai/dsh@latest` 到 `.local/harness`。
 - Harness Home 使用 `.local/harness-home`，工作目录使用 `workspace`，监听 `127.0.0.1:3080`。
 - 模型 Provider 使用 `openai-completions`，Base URL 为 `http://127.0.0.1:18080/v1`。

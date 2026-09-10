@@ -17,8 +17,8 @@ LOCAL = ROOT / ".local"
 LOGS = LOCAL / "logs"
 MODELS = ROOT / "models" / "source"
 WORKSPACE = ROOT / "workspace"
-LLAMA_DIR = LOCAL / "llama.cpp"
-WEBUI_VENV = LOCAL / "open-webui-venv"
+LLAMA_DIR = ROOT / "llama-bin"
+WEBUI_VENV = ROOT / "openwebui"
 HARNESS = LOCAL / "harness"
 DSH_HOME = LOCAL / "harness-home"
 DEFAULT_MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
@@ -29,10 +29,17 @@ LLAMA_PORT, WEBUI_PORT, HARNESS_PORT = 18080, 3000, 3080
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
+def native_command(args: list[str | Path]) -> list[str]:
+    command_line = list(map(str, args))
+    if os.name == "nt" and command_line[0].lower().endswith((".cmd", ".bat")):
+        return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", *command_line]
+    return command_line
+
+
 def run(args: list[str | Path], *, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
     printable = " ".join(map(str, args))
     print(f"> {printable}")
-    return subprocess.run(list(map(str, args)), check=check, text=True, capture_output=capture)
+    return subprocess.run(native_command(args), check=check, text=True, capture_output=capture)
 
 
 def command(name: str) -> Path | None:
@@ -66,9 +73,20 @@ def wait_http(url: str, seconds: int = 180, accepted: tuple[int, ...] = (200,)) 
 def download(url: str, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {url}\n       -> {target}")
-    request = urllib.request.Request(url, headers={"User-Agent": "QwenHarness-restore"})
-    with urllib.request.urlopen(request) as source, target.open("wb") as output:
-        shutil.copyfileobj(source, output, 1024 * 1024)
+    partial = target.with_suffix(target.suffix + ".part")
+    for attempt in range(1, 4):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "QwenHarness-restore"})
+            with urllib.request.urlopen(request, timeout=60) as source, partial.open("wb") as output:
+                shutil.copyfileobj(source, output, 1024 * 1024)
+            partial.replace(target)
+            return
+        except Exception:
+            partial.unlink(missing_ok=True)
+            if attempt == 3:
+                raise
+            print(f"Download interrupted; retrying ({attempt}/3)...")
+            time.sleep(attempt * 2)
 
 
 def choose_gguf(title: str, initial: Path) -> Path | None:
@@ -139,6 +157,7 @@ def resolve_models() -> tuple[Path, Path]:
 def cuda_llama() -> Path:
     candidates = []
     candidates.extend(LLAMA_DIR.glob("**/llama-server.exe"))
+    candidates.extend((LOCAL / "llama.cpp").glob("**/llama-server.exe"))
     if os.getenv("LLAMA_SERVER_EXE"):
         candidates.append(Path(os.environ["LLAMA_SERVER_EXE"]))
     if command("llama-server.exe"):
@@ -172,7 +191,7 @@ def cuda_llama() -> Path:
 
 def webui_launcher() -> tuple[Path, bool]:
     explicit = os.getenv("OPEN_WEBUI_PYTHON")
-    candidates = [WEBUI_VENV / "Scripts" / "python.exe"]
+    candidates = [WEBUI_VENV / "Scripts" / "python.exe", LOCAL / "open-webui-venv" / "Scripts" / "python.exe"]
     if explicit:
         candidates.append(Path(explicit))
     for python in candidates:
@@ -194,20 +213,23 @@ def webui_launcher() -> tuple[Path, bool]:
 
 
 def node_runtime() -> tuple[Path, Path]:
-    node_dir = LOCAL / "node-v24.20.0-win-x64"
+    node_dir = ROOT / "node-bin" / "node-v24.20.0-win-x64"
     node = node_dir / "node.exe"
-    if node.exists():
+    npm = node_dir / "npm.cmd"
+    if node.exists() and npm.exists():
         return node, node_dir / "npm.cmd"
-    node = command("node.exe")
-    if node:
-        version = run([node, "--version"], capture=True).stdout.strip().lstrip("v")
-        if int(version.split(".")[0]) >= 20:
-            return node, node.parent / "npm.cmd"
-    if not node.exists():
+    system_node = command("node.exe")
+    if system_node:
+        system_npm = system_node.parent / "npm.cmd"
+        version = run([system_node, "--version"], capture=True).stdout.strip().lstrip("v")
+        if int(version.split(".")[0]) >= 20 and system_npm.exists():
+            return system_node, system_npm
+    if not node.exists() or not npm.exists():
         archive = LOCAL / "downloads" / "node.zip"
         download("https://nodejs.org/dist/v24.20.0/node-v24.20.0-win-x64.zip", archive)
+        node_dir.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(archive) as package:
-            package.extractall(LOCAL)
+            package.extractall(node_dir.parent)
     return node, node_dir / "npm.cmd"
 
 
@@ -311,44 +333,11 @@ llm-pi-ai:
     (DSH_HOME / "settings.yaml").write_text(settings, encoding="utf-8")
 
 
-def generate_harness_launchers(dsh: Path) -> None:
-    start = '''@echo off
-setlocal
-chcp 65001 >nul
-cd /d "%~dp0"
-echo Checking and starting the local services...
-py.exe -3.11 "%~dp0restore.py"
-if errorlevel 1 (
-  echo.
-  echo Harness failed to start. Review .local\\logs.
-  pause
-  exit /b 1
-)
-for /f "usebackq delims=" %%U in (`powershell.exe -NoProfile -Command "$m=@(Select-String -LiteralPath '%~dp0.local\\logs\\deepseek-harness.log' -Pattern 'http://127\\.0\\.0\\.1:3080/\\?token=\\S+' -AllMatches); if($m.Count){$m[-1].Matches.Value}"`) do set "HARNESS_URL=%%U"
-if defined HARNESS_URL (
-  echo Opening %HARNESS_URL%
-  start "" "%HARNESS_URL%"
-) else (
-  echo Harness is running at http://127.0.0.1:3080 but no token URL was found.
-  start "" "http://127.0.0.1:3080"
-)
-echo Harness is running. This window can be closed.
-'''
-    stop = '''@echo off
-setlocal
-chcp 65001 >nul
-powershell.exe -NoProfile -Command "$c=Get-NetTCPConnection -LocalPort 3080 -State Listen -ErrorAction SilentlyContinue; if(-not $c){Write-Host 'Harness is not running.'; exit 0}; $p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$c.OwningProcess); if($p.CommandLine -notmatch 'QwenHarness.*dsh'){Write-Error 'Port 3080 is owned by another program.'; exit 1}; Stop-Process -Id $p.ProcessId -Force; Write-Host 'Harness stopped.'"
-if errorlevel 1 pause
-'''
-    (ROOT / "start_harness.bat").write_text(start, encoding="utf-8")
-    (ROOT / "stop_harness.bat").write_text(stop, encoding="utf-8")
-
-
 def spawn(args: list[str | Path], stdout_name: str, stderr_name: str, env: dict[str, str] | None = None) -> None:
     LOGS.mkdir(parents=True, exist_ok=True)
     output = (LOGS / stdout_name).open("w", encoding="utf-8")
     error = (LOGS / stderr_name).open("w", encoding="utf-8")
-    subprocess.Popen(list(map(str, args)), cwd=ROOT, env=env, stdout=output, stderr=error, creationflags=CREATE_NO_WINDOW)
+    subprocess.Popen(native_command(args), cwd=ROOT, env=env, stdout=output, stderr=error, creationflags=CREATE_NO_WINDOW)
 
 
 def main() -> None:
@@ -362,7 +351,6 @@ def main() -> None:
     _, npm = node_runtime()
     dsh = install_harness(npm)
     configure_harness()
-    generate_harness_launchers(dsh)
     model, mmproj = resolve_models()
 
     if not port_open(LLAMA_PORT):

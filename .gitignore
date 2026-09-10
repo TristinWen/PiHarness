@@ -1,8 +1,9 @@
 .local/
 models/
 workspace/
+llama-bin/
+openwebui/
+node-bin/
 *.gguf
-start_harness.bat
-stop_harness.bat
 __pycache__/
 *.pyc
