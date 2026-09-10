@@ -120,7 +120,13 @@ $ready=$false
 for($i=0;$i -lt 120;$i++){try{Invoke-RestMethod 'http://127.0.0.1:8080/health' -TimeoutSec 2|Out-Null;$ready=$true;break}catch{Start-Sleep 1}}
 if(-not $ready){throw "llama-server failed to start; check $logs"}
 $secret=Join-Path $local '.webui_secret_key'
-if(-not(Test-Path $secret)){$bytes=[byte[]]::new(32);[Security.Cryptography.RandomNumberGenerator]::Fill($bytes);[IO.File]::WriteAllText($secret,[Convert]::ToHexString($bytes).ToLowerInvariant())}
+if(-not(Test-Path $secret)){
+    $bytes = New-Object byte[] 32
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    $hex = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+    [IO.File]::WriteAllText($secret,$hex)
+}
 $env:WEBUI_SECRET_KEY=Get-Content -Raw $secret
 $env:DATA_DIR=$data
 $env:OPENAI_API_BASE_URL='http://127.0.0.1:8080/v1'
