@@ -1,6 +1,6 @@
 # Qwen3.5 Heretic Vision + DeepSeek Harness for Windows
 
-This repository provides a one-click Windows deployment script for a fully local, multimodal AI agent powered by **Qwen3.5-9B Heretic**, **llama.cpp with NVIDIA CUDA acceleration**, and **DeepSeek Harness**.
+This repository provides a one-click Windows deployment script powered by **Qwen3.5-9B Heretic**, **GPU-accelerated llama.cpp**, **DeepSeek Harness**, and **Open WebUI without Docker**.
 
 The default configuration is tuned for a laptop with an NVIDIA RTX 4070 8 GB GPU and 16 GB of system memory. It supports text and image input, local PowerShell tool execution, automatic context compaction, and an 8,192-token context window.
 
@@ -9,17 +9,19 @@ The default configuration is tuned for a laptop with an NVIDIA RTX 4070 8 GB GPU
 - Qwen3.5-9B Heretic Q4_K_M language model
 - Q8_0 vision projector for image input
 - llama.cpp CUDA 12.4 Windows runtime
-- Portable Node.js
-- DeepSeek Harness
-- A low-overhead `Local Long-Task Mode` agent preset
+- Open WebUI in a local Python environment (Docker is not used)
+- Portable Node.js and DeepSeek Harness when a suitable local installation is unavailable
 
-Everything is installed under:
+The cloned repository is the deployment root. All generated paths are relative:
 
 ```text
-D:\softwares\Qwen3VL-Local-Agent
+qwen-deepseek-harness-deploy\
+  .local\          detected/downloaded runtimes, WebUI data and logs
+  models\source\   model files
+  workspace\       local workspace
 ```
 
-No model or runtime files are stored in this Git repository.
+Before downloading anything, the script looks for a compatible GPU-enabled `llama-server.exe` and an existing non-Docker Open WebUI Python environment. Set `LLAMA_SERVER_EXE` or `OPEN_WEBUI_PYTHON` to explicitly select an installation. It then checks PATH and nearby portable directories. Only missing components are installed under `.local`. Models, runtimes and user data are ignored by Git.
 
 ## Requirements
 
@@ -43,7 +45,7 @@ At the model download prompt, choose:
 - `1` or press Enter: automatically download both recommended model files. Interrupted downloads resume automatically.
 - `2`: skip model downloads and use files you downloaded manually.
 
-The script downloads runtimes, installs DeepSeek Harness, writes the optimized configuration, starts the local model server on port `8080`, and starts the Harness web interface on port `3080`.
+The script detects or installs the runtimes, starts llama.cpp on port `8080`, Open WebUI at `http://127.0.0.1:3000`, and DeepSeek Harness on port `3080`.
 
 ## Manual model download
 
@@ -55,7 +57,7 @@ When choosing option `2`, download **both** files:
 Place them, without renaming, in:
 
 ```text
-D:\softwares\Qwen3VL-Local-Agent\models\source
+models\source
 ```
 
 SHA-256 checksums:
@@ -85,6 +87,7 @@ The main GGUF handles language generation. The separate `mmproj` file is require
 | Top-p | 0.95 |
 | Top-k | 20 |
 | Model API | `http://127.0.0.1:8080/v1` |
+| Open WebUI | `http://127.0.0.1:3000` |
 | Harness UI | `http://127.0.0.1:3080` |
 
 The configuration prioritizes agent reliability while fitting within an 8 GB GPU. Actual speed and memory use depend on the GPU power limit, driver, prompt length, and image size.
@@ -94,17 +97,19 @@ Thinking mode is intentionally disabled through llama.cpp chat-template paramete
 ## Files and logs
 
 ```text
-D:\softwares\Qwen3VL-Local-Agent\models\source   Model files
-D:\softwares\Qwen3VL-Local-Agent\workspace       Agent workspace
-D:\softwares\Qwen3VL-Local-Agent\logs            Runtime logs
-D:\softwares\Qwen3VL-Local-Agent\harness-home    Harness configuration
+models\source              Model files
+workspace                  Workspace
+.local\logs                Runtime logs
+.local\open-webui-data     Open WebUI data
+.local\harness-home        Harness configuration
 ```
 
 If startup fails, inspect:
 
 ```text
-D:\softwares\Qwen3VL-Local-Agent\logs\llama-server-error.log
-D:\softwares\Qwen3VL-Local-Agent\logs\deepseek-harness-error.log
+.local\logs\llama-server-error.log
+.local\logs\open-webui-error.log
+.local\logs\deepseek-harness-error.log
 ```
 
 ## Important notes
