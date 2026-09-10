@@ -12,7 +12,7 @@
 py -3.11 restore.py
 ```
 
-还原程序严格按“当前仓库本地资源 → 全局环境变量/PATH → 自动下载”的顺序处理，所有下载和数据目录都相对于仓库根目录。成功后自动生成 `start_harness.bat` 和 `stop_harness.bat`。双击 `start_harness.bat` 会幂等检查服务：已运行时直接打开当前带 token 的 Harness 地址，未运行时先恢复并启动服务再打开。
+还原程序严格按“当前仓库本地资源 → 已保存的外部模型/环境变量/PATH → 自动下载”的顺序处理，所有下载和数据目录都相对于仓库根目录。主模型或视觉投影缺失时会弹出文件选择窗口，所选路径记录在 `.local/model-selection.json`，不会复制大型模型。成功后自动生成 `start_harness.bat` 和 `stop_harness.bat`。双击 `start_harness.bat` 会幂等检查服务：已运行时直接打开当前带 token 的 Harness 地址，未运行时先恢复并启动服务再打开。
 
 如自动还原遇到目标电脑特有问题，在本仓库根目录打开 Codex 或其他具备终端和文件操作能力的 AI，然后发送：
 
@@ -52,12 +52,14 @@ workspace/
 
 - 使用带 NVIDIA CUDA 后端的 64 位 Windows `llama-server.exe`；同目录必须包含 `ggml-cuda.dll` 及发行包附带 DLL。
 - 找不到可用全局运行时或 `.local/llama.cpp` 时，才从 llama.cpp 官方 GitHub Release 下载 CUDA 12.4 Windows x64 主包和配套 `cudart` 包。
-- 模型文件必须位于：
+- 默认在以下位置查找模型：
 
 ```text
 models/source/Qwen3.5-9B-heretic-Q4_K_M.gguf
 models/source/mmproj-Qwen3.5-9B-heretic-Q8_0.gguf
 ```
+
+模型也可存放在任意位置。默认文件不存在时，`restore.py` 会分别要求选择主模型和 `mmproj-` 视觉投影，并持久化选择；也可通过 `LLAMA_MODEL` 与 `LLAMA_MMPROJ` 环境变量无交互指定。优先级为项目默认文件、环境变量、已保存选择。删除 `.local/model-selection.json` 即可重新选择。模型路径可以是绝对路径，但不会写入 Git 仓库。
 
 下载地址：
 

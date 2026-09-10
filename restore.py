@@ -21,8 +21,9 @@ LLAMA_DIR = LOCAL / "llama.cpp"
 WEBUI_VENV = LOCAL / "open-webui-venv"
 HARNESS = LOCAL / "harness"
 DSH_HOME = LOCAL / "harness-home"
-MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
-MMPROJ = MODELS / "mmproj-Qwen3.5-9B-heretic-Q8_0.gguf"
+DEFAULT_MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
+DEFAULT_MMPROJ = MODELS / "mmproj-Qwen3.5-9B-heretic-Q8_0.gguf"
+MODEL_SELECTION = LOCAL / "model-selection.json"
 MODEL_ID = "qwen3.5-9b-heretic-vision"
 LLAMA_PORT, WEBUI_PORT, HARNESS_PORT = 18080, 3000, 3080
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -68,6 +69,71 @@ def download(url: str, target: Path) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": "QwenHarness-restore"})
     with urllib.request.urlopen(request) as source, target.open("wb") as output:
         shutil.copyfileobj(source, output, 1024 * 1024)
+
+
+def choose_gguf(title: str, initial: Path) -> Path | None:
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        window = tk.Tk()
+        window.withdraw()
+        window.attributes("-topmost", True)
+        selected = filedialog.askopenfilename(
+            title=title,
+            initialdir=str(initial if initial.is_dir() else ROOT),
+            filetypes=(("GGUF models", "*.gguf"), ("All files", "*.*")),
+        )
+        window.destroy()
+        return Path(selected).resolve() if selected else None
+    except Exception as error:
+        print(f"File picker unavailable: {error}")
+        entered = input(f"{title}\nPaste the full path, or press Enter to cancel: ").strip().strip('"')
+        return Path(entered).expanduser().resolve() if entered else None
+
+
+def valid_gguf(path: Path | None, *, projector: bool) -> bool:
+    if not path or not path.is_file() or path.suffix.lower() != ".gguf":
+        return False
+    is_projector = path.name.lower().startswith("mmproj-")
+    return is_projector if projector else not is_projector
+
+
+def resolve_models() -> tuple[Path, Path]:
+    saved: dict[str, str] = {}
+    if MODEL_SELECTION.is_file():
+        try:
+            saved = json.loads(MODEL_SELECTION.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            print(f"Ignoring invalid model selection: {MODEL_SELECTION}")
+
+    model_candidates = [DEFAULT_MODEL]
+    mmproj_candidates = [DEFAULT_MMPROJ]
+    if os.getenv("LLAMA_MODEL"):
+        model_candidates.append(Path(os.environ["LLAMA_MODEL"]))
+    if os.getenv("LLAMA_MMPROJ"):
+        mmproj_candidates.append(Path(os.environ["LLAMA_MMPROJ"]))
+    if saved.get("model"):
+        model_candidates.append(Path(saved["model"]))
+    if saved.get("mmproj"):
+        mmproj_candidates.append(Path(saved["mmproj"]))
+
+    model = next((path.resolve() for path in model_candidates if valid_gguf(path, projector=False)), None)
+    mmproj = next((path.resolve() for path in mmproj_candidates if valid_gguf(path, projector=True)), None)
+    if not model:
+        model = choose_gguf("Select the main GGUF model", MODELS)
+    if not valid_gguf(model, projector=False):
+        raise RuntimeError("A main GGUF model was not selected (its name must not start with mmproj-).")
+    if not mmproj:
+        mmproj = choose_gguf("Select the vision mmproj GGUF", model.parent)
+    if not valid_gguf(mmproj, projector=True):
+        raise RuntimeError("A vision GGUF was not selected (its name must start with mmproj-).")
+
+    MODEL_SELECTION.parent.mkdir(parents=True, exist_ok=True)
+    MODEL_SELECTION.write_text(
+        json.dumps({"model": str(model), "mmproj": str(mmproj)}, indent=2), encoding="utf-8"
+    )
+    print(f"Main model: {model}\nVision projector: {mmproj}")
+    return model, mmproj
 
 
 def cuda_llama() -> Path:
@@ -266,13 +332,11 @@ def main() -> None:
     dsh = install_harness(npm)
     configure_harness()
     generate_harness_launchers(dsh)
-    missing = [path for path in (MODEL, MMPROJ) if not path.exists()]
-    if missing:
-        raise RuntimeError("Copy the required model files into models/source:\n" + "\n".join(map(str, missing)))
+    model, mmproj = resolve_models()
 
     if not port_open(LLAMA_PORT):
         spawn([
-            llama, "-m", MODEL, "--mmproj", MMPROJ, "--alias", MODEL_ID, "--host", "127.0.0.1",
+            llama, "-m", model, "--mmproj", mmproj, "--alias", MODEL_ID, "--host", "127.0.0.1",
             "--port", str(LLAMA_PORT), "--ctx-size", "24576", "--parallel", "1", "--n-gpu-layers", "99",
             "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on",
             "--image-min-tokens", "1024", "--jinja", "--reasoning", "off",
