@@ -287,6 +287,7 @@ def main() -> None:
     print(f"llama.cpp: http://127.0.0.1:{LLAMA_PORT}")
     print(f"Open WebUI: http://127.0.0.1:{WEBUI_PORT}")
     print(f"Harness: http://127.0.0.1:{HARNESS_PORT}")
+    print("Harness defaults: local llama model + Local Efficient Mode (create a new conversation to apply them).")
 
 
 if __name__ == "__main__":
