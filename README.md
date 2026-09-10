@@ -106,6 +106,14 @@ SHA-256：
 - 模型 Provider 使用 `openai-completions`，Base URL 为 `http://127.0.0.1:18080/v1`。
 - 模型能力声明为 `[text, image]`，`contextWindow: 24576`，`maxTokens: 2048`。
 
+主会话可通过 `scripts/sdk_task.py` 把无需历史上下文的一次性任务交给独立的 `sdk-minimal` session。Windows 没有官方 Python runtime wheel，因此本脚本使用官方公开的换行 JSON-RPC SDK 协议驱动仓库已安装的 DSH Node runtime；它不安装第二套 Harness。默认每次生成新的 session ID，结果经 stdout 回到主 Agent，避免把独立任务的中间过程塞进主聊天上下文。需要历史、用户偏好或当前决策链的任务必须留在主会话。
+
+手动测试：
+
+```powershell
+py scripts/sdk_task.py "Reply only: SDK_OK"
+```
+
 创建仓库本地 `Local Efficient Mode` Agent Preset，以官方 `minimal` preset 为基础，并确保：
 
 - 启用 `compaction-basic`、`command-compact` 和 `compaction-tool-result-pruner`。
