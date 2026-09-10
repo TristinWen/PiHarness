@@ -23,6 +23,8 @@ qwen-deepseek-harness-deploy\
 
 Before downloading anything, the script checks explicit environment-variable overrides, globally installed commands on PATH, and then this repository's `.local` directory. Set `LLAMA_SERVER_EXE` or `OPEN_WEBUI_PYTHON` only when you intentionally want to select a specific installation. It never recursively scans adjacent folders or other drives, so unrelated portable projects are not coupled accidentally. Missing components are installed under `.local`. Models, runtimes and user data are ignored by Git.
 
+An existing portable llama.cpp folder may be copied directly below `.local\llama.cpp`; both `.local\llama.cpp\llama-server.exe` and a nested layout such as `.local\llama.cpp\llama-bin\llama-server.exe` are detected.
+
 ## Requirements
 
 - Windows 10 or Windows 11, 64-bit

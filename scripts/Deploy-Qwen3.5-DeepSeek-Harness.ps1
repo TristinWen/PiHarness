@@ -28,6 +28,8 @@ function Find-CudaLlama {
     $cmd = Get-Command llama-server.exe -ErrorAction SilentlyContinue
     if ($cmd) { $items.Add($cmd.Source) }
     $items.Add((Join-Path $llamaLocal 'llama-server.exe'))
+    Get-ChildItem -LiteralPath $llamaLocal -Filter llama-server.exe -File -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+        ForEach-Object { $items.Add($_.FullName) }
     foreach ($item in ($items | Select-Object -Unique)) { if (Test-CudaLlama $item) { return (Resolve-Path -LiteralPath $item).Path } }
 }
 function Install-CudaLlama {
