@@ -109,6 +109,9 @@ SHA-256：
 创建仓库本地 `Local Efficient Mode` Agent Preset，以官方 `minimal` preset 为基础，并确保：
 
 - 启用 `compaction-basic`、`command-compact` 和 `compaction-tool-result-pruner`。
+- 上下文达到约 72% 时自动压缩，保留最近 4096 tokens；压缩摘要最多 1024 tokens，避免压缩本身生成过长内容。
+- 启用官方 `repeat-tool-reminder`；完全相同的工具调用连续出现第 2、3 次时提醒模型检查已有结果并结束循环。
+- 前台 Shell 超时为 180 秒；安装、编译、服务等真正长任务应在后台运行，避免隐藏交互长期占用会话。
 - 工具结果裁剪参数为 `thresholdChars: 4096`、`headChars: 2048`、`tailChars: 512`。
 - Persona 设置 `complete: true`、`includeRuntimeContext: false`，阻止其他 system prompt 和运行时上下文继续注入。
 - 唯一 Persona 负责关闭 reasoning、限制工具输出、安全文件读取，并要求压缩前把需求、决策、进度、下一步和验证结果写入 workspace checkpoint。
