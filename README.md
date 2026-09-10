@@ -1,139 +1,149 @@
-# Qwen3.5 Heretic Vision + DeepSeek Harness for Windows
+# Qwen3.5 Vision + DeepSeek Harness 本地部署规范
 
-This repository provides a one-click Windows deployment script powered by **Qwen3.5-9B Heretic**, **GPU-accelerated llama.cpp**, **DeepSeek Harness**, and **Open WebUI without Docker**.
+本仓库使用 `restore.py` 一键还原，并同时作为可交给 AI 编码代理执行的精确部署说明。Python 程序负责检查、安装、配置、启动和验收；BAT 不承担安装逻辑。
 
-The default configuration is tuned for a laptop with an NVIDIA RTX 4070 8 GB GPU and 16 GB of system memory. It supports text and image input, local PowerShell tool execution, automatic context compaction, and an 8,192-token context window.
+目标环境：Windows 10/11、NVIDIA GPU、无 Docker。最终同时提供 llama.cpp OpenAI 兼容 API、Open WebUI 和 DeepSeek Harness，并支持文本与图片输入。
 
-## What the script installs
+## 交给 AI 的任务
 
-- Qwen3.5-9B Heretic Q4_K_M language model
-- Q8_0 vision projector for image input
-- llama.cpp CUDA 12.4 Windows runtime
-- Open WebUI in a local Python environment (Docker is not used)
-- Portable Node.js and DeepSeek Harness when a suitable local installation is unavailable
+直接还原：
 
-The cloned repository is the deployment root. All generated paths are relative:
-
-```text
-qwen-deepseek-harness-deploy\
-  .local\          detected/downloaded runtimes, WebUI data and logs
-  models\source\   model files
-  workspace\       local workspace
+```powershell
+py -3.11 restore.py
 ```
 
-Before downloading anything, the script checks explicit environment-variable overrides, globally installed commands on PATH, and then this repository's `.local` directory. Set `LLAMA_SERVER_EXE` or `OPEN_WEBUI_PYTHON` only when you intentionally want to select a specific installation. It never recursively scans adjacent folders or other drives, so unrelated portable projects are not coupled accidentally. Missing components are installed under `.local`. Models, runtimes and user data are ignored by Git.
+还原程序严格按“当前仓库本地资源 → 全局环境变量/PATH → 自动下载”的顺序处理，所有下载和数据目录都相对于仓库根目录。成功后自动生成 `start_harness.bat` 和 `stop_harness.bat`。
 
-The BAT launcher explicitly prefers `.local\llama.cpp\llama-server.exe` and `.local\open-webui-venv\Scripts\python.exe`. Existing portable resources can therefore be copied into those locations before launch; downloads occur only when the required local and global resources are unavailable.
+如自动还原遇到目标电脑特有问题，在本仓库根目录打开 Codex 或其他具备终端和文件操作能力的 AI，然后发送：
 
-An existing portable llama.cpp folder may be copied directly below `.local\llama.cpp`; both `.local\llama.cpp\llama-server.exe` and a nested layout such as `.local\llama.cpp\llama-bin\llama-server.exe` are detected.
+> 先运行并检查 restore.py，再严格按照本 README 的“部署契约”修复本机部署。只安装缺失组件；不得覆盖模型和用户数据，不得扫描或依赖无关项目目录。解决所有安装、端口、配置和启动错误，执行验收测试，并在全部通过后报告实际路径、端口、进程、GPU 加速证据和测试结果。
 
-## Requirements
+## 部署契约
 
-- Windows 10 or Windows 11, 64-bit
-- NVIDIA GPU with a recent driver
-- Recommended: 8 GB VRAM and 16 GB RAM or more
-- Approximately 10 GB of free disk space
-- Internet access during automatic installation
-- `curl.exe` and PowerShell, included with current Windows versions
+AI 必须按以下顺序执行，并根据实际环境调整命令。
 
-## Installation
+### 1. 检查系统和端口
 
-Download or clone this repository, then run:
+- 使用 `nvidia-smi` 验证 NVIDIA 驱动、GPU 型号和显存。
+- 检查 `18080`、`3000`、`3080` 是否被占用，并识别占用进程，不能只凭端口存在就假定服务正确。
+- 不得停止无关服务。Unity MCP 常用 `8080`，本项目不得占用它。
+- 优先使用环境变量明确指定或 PATH 中的全局工具；否则将依赖安装到本仓库 `.local`。
+- 不递归扫描其他磁盘，不依赖 `D:\Llama` 或其他便携项目。
 
-```text
-Deploy-Qwen3.5-DeepSeek-Harness.bat
-```
+### 2. 目录布局
 
-At the model download prompt, choose:
-
-- `1` or press Enter: automatically download both recommended model files. Interrupted downloads resume automatically.
-- `2`: skip model downloads and use files you downloaded manually.
-
-The script detects or installs the runtimes, starts llama.cpp on port `18080`, Open WebUI at `http://127.0.0.1:3000`, and DeepSeek Harness on port `3080`. Port `18080` avoids the common `8080` conflict with Unity MCP.
-
-## Manual model download
-
-When choosing option `2`, download **both** files:
-
-1. [Qwen3.5-9B-heretic-Q4_K_M.gguf (5,629,109,088 bytes)](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/Qwen3.5-9B-heretic-Q4_K_M.gguf?download=true)
-2. [mmproj-Qwen3.5-9B-heretic-Q8_0.gguf (624,229,696 bytes)](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/mmproj-Qwen3.5-9B-heretic-Q8_0.gguf?download=true)
-
-Place them, without renaming, in:
+所有项目数据使用仓库相对路径：
 
 ```text
-models\source
+.local/
+  llama.cpp/
+  open-webui-venv/
+  harness/
+  harness-home/
+  open-webui-data/
+  logs/
+models/source/
+workspace/
 ```
 
-SHA-256 checksums:
+`.local`、`models` 和 `workspace` 必须保持在 `.gitignore` 中。不得提交模型、运行时、密钥、数据库、日志或聊天记录。
+
+### 3. llama.cpp 与模型
+
+- 使用带 NVIDIA CUDA 后端的 64 位 Windows `llama-server.exe`；同目录必须包含 `ggml-cuda.dll` 及发行包附带 DLL。
+- 找不到可用全局运行时或 `.local/llama.cpp` 时，才从 llama.cpp 官方 GitHub Release 下载 CUDA 12.4 Windows x64 主包和配套 `cudart` 包。
+- 模型文件必须位于：
 
 ```text
-Qwen3.5-9B-heretic-Q4_K_M.gguf
-5245e9284f3d07139b0425bd0372e9436044a326c7a7347980bf3ad0aa461a4b
-
-mmproj-Qwen3.5-9B-heretic-Q8_0.gguf
-70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce037bd2f67
+models/source/Qwen3.5-9B-heretic-Q4_K_M.gguf
+models/source/mmproj-Qwen3.5-9B-heretic-Q8_0.gguf
 ```
 
-The main GGUF handles language generation. The separate `mmproj` file is required for image understanding.
+下载地址：
 
-## Optimized runtime settings
+- [Qwen3.5-9B Heretic Q4_K_M](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/Qwen3.5-9B-heretic-Q4_K_M.gguf?download=true)
+- [Qwen3.5-9B Heretic Vision Projector Q8_0](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/mmproj-Qwen3.5-9B-heretic-Q8_0.gguf?download=true)
 
-| Setting | Value |
-| --- | --- |
-| Context window | 24,576 tokens |
-| Parallel slots | 1 |
-| GPU layers | 99 / full offload when memory permits |
-| KV cache | Q4_0 for keys and values to fit the larger context in 8 GB VRAM |
-| Flash Attention | Enabled |
-| Minimum image tokens | 1,024 |
-| Thinking mode | Disabled to prevent reasoning from exhausting the response limit |
-| Temperature | 0.6 |
-| Top-p | 0.95 |
-| Top-k | 20 |
-| Model API | `http://127.0.0.1:18080/v1` |
-| Open WebUI | `http://127.0.0.1:3000` |
-| Harness UI | `http://127.0.0.1:3080` |
-
-The configuration prioritizes agent reliability while fitting within an 8 GB GPU. Actual speed and memory use depend on the GPU power limit, driver, prompt length, and image size.
-
-Thinking mode is intentionally disabled through llama.cpp chat-template parameters. In testing, the default thinking mode could consume the complete response budget before producing a final answer, causing repeated `continue` prompts to hit the limit again.
-
-Open WebUI is configured as a lightweight text-and-image chat frontend. Local RAG embedding-model initialization and automatic embedding downloads are disabled, so startup does not fetch unrelated sentence-transformer assets.
-
-DeepSeek Harness uses a repository-local `Local Efficient Mode` preset. It prunes oversized tool output aggressively and instructs the agent to use format-aware readers for binary documents such as ODS/XLSX instead of sending raw binary content into the model context.
-
-## Files and logs
+SHA-256：
 
 ```text
-models\source              Model files
-workspace                  Workspace
-.local\logs                Runtime logs
-.local\open-webui-data     Open WebUI data
-.local\harness-home        Harness configuration
+5245e9284f3d07139b0425bd0372e9436044a326c7a7347980bf3ad0aa461a4b  Qwen3.5-9B-heretic-Q4_K_M.gguf
+70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce037bd2f67  mmproj-Qwen3.5-9B-heretic-Q8_0.gguf
 ```
 
-If startup fails, inspect:
+服务监听 `127.0.0.1:18080`，核心参数如下：
 
 ```text
-.local\logs\llama-server-error.log
-.local\logs\open-webui-error.log
-.local\logs\deepseek-harness-error.log
+--ctx-size 24576
+--parallel 1
+--n-gpu-layers 99
+--cache-type-k q4_0
+--cache-type-v q4_0
+--flash-attn on
+--image-min-tokens 1024
+--jinja
+--reasoning off
 ```
 
-## Important notes
+模型别名使用 `qwen3.5-9b-heretic-vision`。不得开启 thinking/reasoning。
 
-- `Heretic` means the model was modified to reduce refusal behavior. It does not bypass Windows permissions, Harness sandboxing, approval policies, or network restrictions.
-- The model is community-maintained. Its uncensored and quality claims are not independently guaranteed by this repository.
-- Local 9B models remain less reliable than large hosted models on long, multi-step agent tasks.
-- Review commands and file changes before granting elevated privileges.
-- Model licensing and acceptable use remain the user's responsibility. See the [model repository](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF) for details.
+### 4. Open WebUI（无 Docker）
 
-## Upstream projects
+- 优先使用 PATH 中可用的 `open-webui`；否则使用 Python 3.11 在 `.local/open-webui-venv` 创建虚拟环境并安装 `open-webui`。
+- 数据目录必须是 `.local/open-webui-data`。
+- 生成独立随机 `WEBUI_SECRET_KEY`，不得提交 Git。
+- OpenAI API 地址配置为 `http://127.0.0.1:18080/v1`，API Key 可使用本地占位值 `local-only`。
+- 禁用 Ollama API；界面只需文本聊天和图片输入。避免为非必要的 RAG、语音、图片生成等功能下载模型。
+- 监听 `127.0.0.1:3000`。
+
+### 5. DeepSeek Harness
+
+- 使用系统 Node.js 20 或更高版本；缺失时安装便携 Node.js 到 `.local`。
+- 安装 `@deepseek-ai/dsh@latest` 到 `.local/harness`。
+- Harness Home 使用 `.local/harness-home`，工作目录使用 `workspace`，监听 `127.0.0.1:3080`。
+- 模型 Provider 使用 `openai-completions`，Base URL 为 `http://127.0.0.1:18080/v1`。
+- 模型能力声明为 `[text, image]`，`contextWindow: 24576`，`maxTokens: 2048`。
+
+创建仓库本地 `Local Efficient Mode` Agent Preset，以官方 `minimal` preset 为基础，并确保：
+
+- 启用 `compaction-basic`、`command-compact` 和 `compaction-tool-result-pruner`。
+- 工具结果裁剪参数为 `thresholdChars: 4096`、`headChars: 2048`、`tailChars: 512`。
+- Persona 设置 `complete: true`、`includeRuntimeContext: false`，阻止其他 system prompt 和运行时上下文继续注入。
+- 唯一保留的极短 system prompt 只要求隐藏 reasoning、控制工具输出和使用格式感知解析器。
+- 禁止用 `Import-Csv`、`Get-Content` 等文本命令读取 ODS、XLSX、DOCX、PDF、图片、可执行文件等二进制格式。
+- 二进制文档必须使用格式感知解析器，并只返回用户请求的字段或摘要。
+- 不得把完整二进制、超长日志或无关目录列表送入模型上下文。
+
+## 验收标准
+
+AI 只有在以下项目全部通过后才能宣告完成：
+
+1. `GET http://127.0.0.1:18080/health` 返回 200。
+2. `GET http://127.0.0.1:18080/v1/models` 包含 `qwen3.5-9b-heretic-vision`，并声明 multimodal 能力。
+3. 文本聊天测试准确返回指定短文本，响应中不出现 thinking 内容。
+4. 使用一张测试图片完成视觉输入请求。
+5. `nvidia-smi` 能看到本仓库的 `llama-server.exe` 计算进程；启动日志确认模型与 mmproj 已加载。
+6. `GET http://127.0.0.1:3000` 返回 200。
+7. `3080` 由本仓库的 DeepSeek Harness 监听；HTTP 401 鉴权响应可视为服务正常，但必须提供可访问的带 token 地址。
+8. 使用超过 8192 tokens、低于 24576 tokens 的测试请求，确认不再出现 `exceed_context_size_error`。
+9. 用 Harness 读取一个 ODS 文件，只返回指定单元格或摘要，不得把压缩包内容作为 CSV 输出。
+10. 检查三个错误日志，没有阻止使用的异常。
+
+## 长时间对话与自动压缩
+
+`Local Efficient Mode` 会在上下文接近上限时自动压缩历史，并提前裁剪过大的工具结果，因此可以持续进行很长的多轮任务，而不需要每到 8192 tokens 就新建会话。
+
+它不是无限且完全无损的记忆：压缩会把旧对话转换成摘要，细节可能逐步丢失。对于长期任务，AI 应把关键需求、文件路径、已完成事项、未解决问题和验证结果写入 `workspace` 中的项目记录；后续压缩后重新读取该记录，才能稳定持续数小时或更久。
+
+## 已验证基线
+
+本规范曾在 NVIDIA RTX 3060 8 GB、Windows 10、Qwen3.5-9B Heretic Q4_K_M 上验证：24,576 token 上下文可启动，文本请求成功，llama.cpp 使用 GPU，Open WebUI 返回 200，DeepSeek Harness 正常监听并启用鉴权。
+
+## 上游项目
 
 - [Qwen3.5-9B Heretic GGUF](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF)
 - [llama.cpp](https://github.com/ggml-org/llama.cpp)
+- [Open WebUI](https://github.com/open-webui/open-webui)
 - [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness)
 
-## License
-
-This repository contains deployment and configuration code only. Qwen, model derivatives, llama.cpp, Node.js, and DeepSeek Harness retain their respective licenses.
+模型、llama.cpp、Open WebUI、Node.js 和 DeepSeek Harness 分别遵循其上游许可证。本仓库不存储或分发这些二进制资源。
