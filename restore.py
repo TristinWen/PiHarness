@@ -212,15 +212,27 @@ llm-pi-ai:
 
 
 def generate_harness_launchers(dsh: Path) -> None:
-    relative_dsh = os.path.relpath(dsh, ROOT)
-    start = f'''@echo off
+    start = '''@echo off
 setlocal
 chcp 65001 >nul
-cd /d "%~dp0workspace"
-set "DSH_HOME=%~dp0.local\\harness-home"
-set "LOCAL_LLM_API_KEY=local-only"
-"%~dp0{relative_dsh}" web
-if errorlevel 1 pause
+cd /d "%~dp0"
+echo Checking and starting the local services...
+py.exe -3.11 "%~dp0restore.py"
+if errorlevel 1 (
+  echo.
+  echo Harness failed to start. Review .local\\logs.
+  pause
+  exit /b 1
+)
+for /f "usebackq delims=" %%U in (`powershell.exe -NoProfile -Command "$m=@(Select-String -LiteralPath '%~dp0.local\\logs\\deepseek-harness.log' -Pattern 'http://127\\.0\\.0\\.1:3080/\\?token=\\S+' -AllMatches); if($m.Count){$m[-1].Matches.Value}"`) do set "HARNESS_URL=%%U"
+if defined HARNESS_URL (
+  echo Opening %HARNESS_URL%
+  start "" "%HARNESS_URL%"
+) else (
+  echo Harness is running at http://127.0.0.1:3080 but no token URL was found.
+  start "" "http://127.0.0.1:3080"
+)
+echo Harness is running. This window can be closed.
 '''
     stop = '''@echo off
 setlocal
