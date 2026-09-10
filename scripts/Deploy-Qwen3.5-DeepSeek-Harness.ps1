@@ -27,14 +27,7 @@ function Find-CudaLlama {
     if ($env:LLAMA_SERVER_EXE) { $items.Add($env:LLAMA_SERVER_EXE) }
     $cmd = Get-Command llama-server.exe -ErrorAction SilentlyContinue
     if ($cmd) { $items.Add($cmd.Source) }
-    @((Join-Path $llamaLocal 'llama-server.exe'),(Join-Path $repo 'llama-bin\llama-server.exe')) | ForEach-Object { $items.Add($_) }
-    Get-ChildItem -LiteralPath (Split-Path -Parent $repo) -Filter llama-server.exe -File -Recurse -Depth 4 -ErrorAction SilentlyContinue | ForEach-Object { $items.Add($_.FullName) }
-    Get-PSDrive -PSProvider FileSystem | ForEach-Object {
-        Get-ChildItem -LiteralPath $_.Root -Directory -ErrorAction SilentlyContinue |
-            Where-Object Name -match '(?i)llama|webui|ai|software' |
-            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter llama-server.exe -File -Recurse -Depth 3 -ErrorAction SilentlyContinue } |
-            ForEach-Object { $items.Add($_.FullName) }
-    }
+    $items.Add((Join-Path $llamaLocal 'llama-server.exe'))
     foreach ($item in ($items | Select-Object -Unique)) { if (Test-CudaLlama $item) { return (Resolve-Path -LiteralPath $item).Path } }
 }
 function Install-CudaLlama {
@@ -56,15 +49,11 @@ function Test-OpenWebUI([string]$python) {
 function Find-OpenWebUI {
     $items = [Collections.Generic.List[string]]::new()
     if ($env:OPEN_WEBUI_PYTHON) { $items.Add($env:OPEN_WEBUI_PYTHON) }
-    $items.Add((Join-Path $webuiVenv 'Scripts\python.exe'))
-    Get-ChildItem -LiteralPath (Split-Path -Parent $repo) -Filter python.exe -File -Recurse -Depth 4 -ErrorAction SilentlyContinue | Where-Object FullName -match '[\\/](venv|\.venv|open-webui)[\\/]' | ForEach-Object { $items.Add($_.FullName) }
-    Get-PSDrive -PSProvider FileSystem | ForEach-Object {
-        Get-ChildItem -LiteralPath $_.Root -Directory -ErrorAction SilentlyContinue |
-            Where-Object Name -match '(?i)llama|webui|ai|software' |
-            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter python.exe -File -Recurse -Depth 4 -ErrorAction SilentlyContinue } |
-            Where-Object FullName -match '[\\/](venv|\.venv|open-webui)[\\/]' |
-            ForEach-Object { $items.Add($_.FullName) }
+    foreach ($name in @('open-webui.exe','open-webui')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd) { return $cmd.Source }
     }
+    $items.Add((Join-Path $webuiVenv 'Scripts\python.exe'))
     foreach ($item in ($items | Select-Object -Unique)) { if (Test-OpenWebUI $item) { return (Resolve-Path -LiteralPath $item).Path } }
 }
 function Install-OpenWebUI {
@@ -117,7 +106,7 @@ if ((-not (Test-Path $model) -or -not (Test-Path $mmproj)) -and -not $SkipModelD
     }
 }
 if (-not (Test-Path $model) -or -not (Test-Path $mmproj)) { throw "Place the model and mmproj in $models" }
-@{llamaServer=$llamaExe;openWebuiPython=$webuiPython;node=$nodeExe;deepSeekHarness=$dsh;repositoryRoot=$repo} | ConvertTo-Json | Set-Content (Join-Path $local 'detected-runtime.json') -Encoding utf8
+@{llamaServer=$llamaExe;openWebuiLauncher=$webuiPython;node=$nodeExe;deepSeekHarness=$dsh;repositoryRoot=$repo} | ConvertTo-Json | Set-Content (Join-Path $local 'detected-runtime.json') -Encoding utf8
 if ($InstallOnly) { exit 0 }
 
 $env:LLAMA_ARG_CHAT_TEMPLATE_KWARGS = '{"enable_thinking":false}'
@@ -135,7 +124,10 @@ $env:DATA_DIR=$data
 $env:OPENAI_API_BASE_URL='http://127.0.0.1:8080/v1'
 $env:OPENAI_API_KEY='local-only'
 $env:ENABLE_OLLAMA_API='false'
-if(-not(Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue)){Start-Process $webuiPython -ArgumentList @('-m','open_webui','serve','--host','127.0.0.1','--port','3000') -WorkingDirectory $repo -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'open-webui.log') -RedirectStandardError (Join-Path $logs 'open-webui-error.log')}
+if(-not(Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue)){
+    $webuiArgs = if ([IO.Path]::GetFileName($webuiPython) -ieq 'python.exe') { @('-m','open_webui','serve','--host','127.0.0.1','--port','3000') } else { @('serve','--host','127.0.0.1','--port','3000') }
+    Start-Process $webuiPython -ArgumentList $webuiArgs -WorkingDirectory $repo -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'open-webui.log') -RedirectStandardError (Join-Path $logs 'open-webui-error.log')
+}
 $settings = @"
 agent-default-model:
   provider: local-vision

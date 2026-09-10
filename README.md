@@ -21,7 +21,7 @@ qwen-deepseek-harness-deploy\
   workspace\       local workspace
 ```
 
-Before downloading anything, the script looks for a compatible GPU-enabled `llama-server.exe` and an existing non-Docker Open WebUI Python environment. Set `LLAMA_SERVER_EXE` or `OPEN_WEBUI_PYTHON` to explicitly select an installation. It then checks PATH and nearby portable directories. Only missing components are installed under `.local`. Models, runtimes and user data are ignored by Git.
+Before downloading anything, the script checks explicit environment-variable overrides, globally installed commands on PATH, and then this repository's `.local` directory. Set `LLAMA_SERVER_EXE` or `OPEN_WEBUI_PYTHON` only when you intentionally want to select a specific installation. It never recursively scans adjacent folders or other drives, so unrelated portable projects are not coupled accidentally. Missing components are installed under `.local`. Models, runtimes and user data are ignored by Git.
 
 ## Requirements
 
