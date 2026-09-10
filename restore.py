@@ -221,6 +221,14 @@ def install_harness(npm: Path) -> Path:
 
 
 def configure_harness() -> None:
+    plugin_source = ROOT / "plugins" / "dsh-isolated-task"
+    plugin_target = HARNESS / "node_modules" / "@local" / "dsh-isolated-task"
+    if plugin_target.exists():
+        shutil.rmtree(plugin_target)
+    plugin_target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(plugin_source, plugin_target)
+    plugin_url = (plugin_target / "index.js").resolve().as_uri()
+
     source = HARNESS / "node_modules" / "@deepseek-ai" / "dsh-agent-presets" / "presets" / "minimal"
     preset = DSH_HOME / ".agent-presets" / "local-efficient"
     if preset.exists():
@@ -230,11 +238,21 @@ def configure_harness() -> None:
     text = agent.read_text(encoding="utf-8")
     text = text.replace(
         "text: You are a helpful software engineer assistant.",
-        'text: "You are a concise autonomous local assistant. Never reveal reasoning or use thinking mode. Continue until complete, but stop immediately once the requested result is verified. Keep shell and editor output minimal. Inspect file type and size before reading, use format-aware parsers for binary documents, and never emit raw binary. Every command must be non-interactive: for ffmpeg, git, package managers, and file operations use flags such as -y, -f, -nostdin, or equivalent so no hidden confirmation can wait for input. Before rerunning a command, inspect whether the requested output already exists and verify it; never delete a plausible successful output merely to retry. After a timeout, first inspect the process and output file because the command may have completed or may be waiting for input. For media, use ffprobe for duration/stream verification rather than interpreting ffmpeg progress timestamps; retry at most once and only with concrete evidence of failure. Preserve this main session for conversation-dependent work. For a self-contained one-shot task that needs no prior conversation, run py $env:DSH_SESSION_ROUTER with the task as its argument; it creates an isolated minimal session, and its final stdout is the result to use here. Do not delegate tiny answers or tasks needing shared context. Before context compaction, persist durable requirements, decisions, progress, next steps, and verification evidence in a concise workspace checkpoint; reread it when needed."',
+        'text: "You are a concise autonomous local assistant. Never reveal reasoning or use thinking mode. Continue until complete, but stop immediately once the requested result is verified. Keep shell and editor output minimal. Inspect file type and size before reading, use format-aware parsers for binary documents, and never emit raw binary. Every command must be non-interactive: for ffmpeg, git, package managers, and file operations use flags such as -y, -f, -nostdin, or equivalent so no hidden confirmation can wait for input. Before rerunning a command, inspect whether the requested output already exists and verify it; never delete a plausible successful output merely to retry. After a timeout, first inspect the process and output file because the command may have completed or may be waiting for input. For media, use ffprobe for duration/stream verification rather than interpreting ffmpeg progress timestamps; retry at most once and only with concrete evidence of failure. Preserve this main session for conversation-dependent work. Use isolated_task first for self-contained Git history or status queries, file statistics or inspection, ffprobe or media checks, format conversion, and bounded analysis that needs no prior conversation. Give isolated_task a complete standalone instruction including paths and output requirements, then use its final result without repeating the work. Do not isolate tiny direct answers, follow-ups that depend on chat history, or work whose edits depend on the current decision chain. Before context compaction, persist durable requirements, decisions, progress, next steps, and verification evidence in a concise workspace checkpoint; reread it when needed."',
     )
     text = text.replace("maxOutputChars: 16000", "maxOutputChars: 4096")
     text = text.replace("timeoutMs: 300000", "timeoutMs: 180000")
-    text += """
+    text += f"""
+
+- id: isolated-task
+  name: '{plugin_url}'
+  config:
+    routerPath: !!js process.env.DSH_SESSION_ROUTER
+    pythonCommand: py.exe
+    pythonArgs: ['-3.11']
+    timeoutMs: 190000
+    routerTimeoutSeconds: 180
+    maxOutputChars: 8192
 
 - id: repeat-tool-reminder
   name: '@deepseek-ai/dsh-repeat-tool-reminder'
@@ -375,6 +393,7 @@ def main() -> None:
         "DSH_HOME": str(DSH_HOME),
         "LOCAL_LLM_API_KEY": "local-only",
         "DSH_SESSION_ROUTER": str(ROOT / "scripts" / "sdk_task.py"),
+        "DSH_ISOLATED_TASK_PLUGIN": str(HARNESS / "node_modules" / "@local" / "dsh-isolated-task" / "index.js"),
     })
     if not port_open(HARNESS_PORT):
         spawn([dsh, "web", "--no-open"], "deepseek-harness.log", "deepseek-harness-error.log", env)

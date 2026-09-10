@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import queue
@@ -17,6 +18,22 @@ DSH = ROOT / ".local" / "harness" / "node_modules" / ".bin" / "dsh.cmd"
 SDK_HOME = ROOT / ".local" / "sdk-home"
 DEFAULT_MODEL = "qwen3.5-9b-heretic-vision"
 DEFAULT_PROVIDER = "deepseek-official"
+ROUTER_LOG = ROOT / ".local" / "logs" / "sdk-router.jsonl"
+
+
+def log_event(event: str, session_id: str, workspace: Path, prompt: str, **extra: Any) -> None:
+    ROUTER_LOG.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "time": time.time(),
+        "event": event,
+        "sessionId": session_id,
+        "workspace": str(workspace),
+        "promptChars": len(prompt),
+        "promptSha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+        **extra,
+    }
+    with ROUTER_LOG.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
 class SdkRuntime:
@@ -153,6 +170,7 @@ def main() -> None:
     parser.add_argument("--session-id", default=None, help="Reuse deliberately; omitted creates a fresh session.")
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--max-tokens", type=int, default=1024)
+    parser.add_argument("--json", action="store_true", help="Emit a machine-readable result envelope.")
     args = parser.parse_args()
     prompt = args.prompt if args.prompt is not None else sys.stdin.read().strip()
     if not prompt:
@@ -161,7 +179,19 @@ def main() -> None:
     if not workspace.is_dir():
         parser.error(f"workspace does not exist: {workspace}")
     session_id = args.session_id or f"isolated-{uuid.uuid4().hex}"
-    print(run_task(prompt, workspace, session_id, args.timeout, args.max_tokens))
+    started = time.monotonic()
+    log_event("started", session_id, workspace, prompt)
+    try:
+        result = run_task(prompt, workspace, session_id, args.timeout, args.max_tokens)
+    except Exception as error:
+        log_event("failed", session_id, workspace, prompt, error=str(error), elapsedMs=int((time.monotonic() - started) * 1000))
+        raise
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    log_event("completed", session_id, workspace, prompt, elapsedMs=elapsed_ms, resultChars=len(result))
+    if args.json:
+        print(json.dumps({"sessionId": session_id, "elapsedMs": elapsed_ms, "result": result}, ensure_ascii=False))
+    else:
+        print(result)
 
 
 if __name__ == "__main__":

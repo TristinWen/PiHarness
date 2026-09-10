@@ -106,7 +106,7 @@ SHA-256：
 - 模型 Provider 使用 `openai-completions`，Base URL 为 `http://127.0.0.1:18080/v1`。
 - 模型能力声明为 `[text, image]`，`contextWindow: 24576`，`maxTokens: 2048`。
 
-主会话可通过 `scripts/sdk_task.py` 把无需历史上下文的一次性任务交给独立的 `sdk-minimal` session。Windows 没有官方 Python runtime wheel，因此本脚本使用官方公开的换行 JSON-RPC SDK 协议驱动仓库已安装的 DSH Node runtime；它不安装第二套 Harness。默认每次生成新的 session ID，结果经 stdout 回到主 Agent，避免把独立任务的中间过程塞进主聊天上下文。需要历史、用户偏好或当前决策链的任务必须留在主会话。
+主会话通过专用 `isolated_task` 工具把无需历史上下文的一次性任务交给 `scripts/sdk_task.py` 和独立的 `sdk-minimal` session。Windows 没有官方 Python runtime wheel，因此本脚本使用官方公开的换行 JSON-RPC SDK 协议驱动仓库已安装的 DSH Node runtime；它不安装第二套 Harness。默认每次生成新的 session ID，结果经工具返回主 Agent，避免把独立任务的中间过程塞进主聊天上下文。Git 查询、文件统计、ffprobe 检测和独立格式转换会优先路由；需要历史、用户偏好或当前决策链的任务必须留在主会话。路由执行记录保存在 `.local/logs/sdk-router.jsonl`，不记录 prompt 正文，只记录哈希、长度、session ID、耗时和结果状态。
 
 手动测试：
 
