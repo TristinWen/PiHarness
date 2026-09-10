@@ -97,6 +97,19 @@ $nodeExe = Find-OrInstallNode
 $npm = Join-Path (Split-Path -Parent $nodeExe) 'npm.cmd'
 $dsh = Join-Path $harness 'node_modules\.bin\dsh.cmd'
 if (-not (Test-Path $dsh)) { & $npm install --prefix $harness '@deepseek-ai/dsh@latest'; if ($LASTEXITCODE) { throw 'DeepSeek Harness installation failed.' } }
+$preset = Join-Path $dshHome '.agent-presets\local-efficient'
+$standardPreset = Join-Path $harness 'node_modules\@deepseek-ai\dsh-agent-presets\presets\standard'
+New-Item -ItemType Directory -Force -Path $preset | Out-Null
+Copy-Item (Join-Path $standardPreset '*') $preset -Recurse -Force
+$agentConfig = Join-Path $preset 'agent.cordis.yml'
+$agentText = Get-Content -LiteralPath $agentConfig -Raw
+$agentText = $agentText.Replace(
+    'You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.',
+    'You are a concise local coding agent powered by {{model}}. Your working directory is {{cwd}}. Keep prompts and tool output small. Never read binary formats such as ODS, XLSX, DOCX, PDF, images, or executables with text or CSV commands. Inspect file type and size first, then use a format-aware parser and return only the requested fields. Limit shell output to the smallest useful excerpt and summarize large results.'
+)
+$agentText = $agentText.Replace('thresholdChars: 8192','thresholdChars: 4096').Replace('headChars: 4096','headChars: 2048').Replace('tailChars: 1024','tailChars: 512')
+Set-Content -LiteralPath $agentConfig -Value $agentText -Encoding utf8
+@('name: Local Efficient Mode','description: Full local agent with compact prompts, binary-safe file handling, and aggressive tool-result pruning.','order: 1') | Set-Content -LiteralPath (Join-Path $preset 'preset.yml') -Encoding utf8
 Write-Host "llama.cpp: $llamaExe" -ForegroundColor Green
 Write-Host "Open WebUI: $webuiPython" -ForegroundColor Green
 Write-Host "DeepSeek Harness: $dsh" -ForegroundColor Green
@@ -115,7 +128,7 @@ if (-not (Test-Path $model) -or -not (Test-Path $mmproj)) { throw "Place the mod
 if ($InstallOnly) { exit 0 }
 
 if (-not (Get-NetTCPConnection -LocalPort $llamaPort -State Listen -ErrorAction SilentlyContinue)) {
-    $serverArgs=@('-m',$model,'--mmproj',$mmproj,'--alias','qwen3.5-9b-heretic-vision','--host','127.0.0.1','--port',"$llamaPort",'--ctx-size','8192','--parallel','1','--n-gpu-layers','99','--cache-type-k','q8_0','--cache-type-v','q8_0','--flash-attn','on','--image-min-tokens','1024','--jinja','--reasoning','off')
+    $serverArgs=@('-m',$model,'--mmproj',$mmproj,'--alias','qwen3.5-9b-heretic-vision','--host','127.0.0.1','--port',"$llamaPort",'--ctx-size','24576','--parallel','1','--n-gpu-layers','99','--cache-type-k','q4_0','--cache-type-v','q4_0','--flash-attn','on','--image-min-tokens','1024','--jinja','--reasoning','off')
     Start-Process $llamaExe -ArgumentList $serverArgs -WorkingDirectory $repo -WindowStyle Hidden -RedirectStandardOutput (Join-Path $logs 'llama-server.log') -RedirectStandardError (Join-Path $logs 'llama-server-error.log')
 }
 $ready=$false
@@ -145,6 +158,8 @@ $settings = @"
 agent-default-model:
   provider: local-vision
   model: qwen3.5-9b-heretic-vision
+agent-presets:
+  default: local-efficient
 llm-pi-ai:
   providers:
     local-vision:
@@ -155,7 +170,7 @@ llm-pi-ai:
       defaultInput: [text, image]
       models:
         - id: qwen3.5-9b-heretic-vision
-          contextWindow: 8192
+          contextWindow: 24576
           maxTokens: 2048
           input: [text, image]
 "@

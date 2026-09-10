@@ -80,10 +80,10 @@ The main GGUF handles language generation. The separate `mmproj` file is require
 
 | Setting | Value |
 | --- | --- |
-| Context window | 8,192 tokens |
+| Context window | 24,576 tokens |
 | Parallel slots | 1 |
 | GPU layers | 99 / full offload when memory permits |
-| KV cache | Q8_0 for keys and values |
+| KV cache | Q4_0 for keys and values to fit the larger context in 8 GB VRAM |
 | Flash Attention | Enabled |
 | Minimum image tokens | 1,024 |
 | Thinking mode | Disabled to prevent reasoning from exhausting the response limit |
@@ -99,6 +99,8 @@ The configuration prioritizes agent reliability while fitting within an 8 GB GPU
 Thinking mode is intentionally disabled through llama.cpp chat-template parameters. In testing, the default thinking mode could consume the complete response budget before producing a final answer, causing repeated `continue` prompts to hit the limit again.
 
 Open WebUI is configured as a lightweight text-and-image chat frontend. Local RAG embedding-model initialization and automatic embedding downloads are disabled, so startup does not fetch unrelated sentence-transformer assets.
+
+DeepSeek Harness uses a repository-local `Local Efficient Mode` preset. It prunes oversized tool output aggressively and instructs the agent to use format-aware readers for binary documents such as ODS/XLSX instead of sending raw binary content into the model context.
 
 ## Files and logs
 
