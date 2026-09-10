@@ -230,11 +230,7 @@ def configure_harness() -> None:
     text = agent.read_text(encoding="utf-8")
     text = text.replace(
         "text: You are a helpful software engineer assistant.",
-        "text: You are a concise autonomous local assistant. Never reveal reasoning or use thinking mode. Continue until complete, but stop immediately once the requested result is verified. Keep shell and editor output minimal. Inspect file type and size before reading, use format-aware parsers for binary documents, and never emit raw binary. Every command must be non-interactive: for ffmpeg, git, package managers, and file operations use flags such as -y, -f, -nostdin, or equivalent so no hidden confirmation can wait for input. Before rerunning a command, inspect whether the requested output already exists and verify it; never delete a plausible successful output merely to retry. After a timeout, first inspect the process and output file because the command may have completed or may be waiting for input. For media, use ffprobe for duration/stream verification rather than interpreting ffmpeg progress timestamps; retry at most once and only with concrete evidence of failure. Before context compaction, persist durable requirements, decisions, progress, next steps, and verification evidence in a concise workspace checkpoint; reread it when needed."
-    )
-    text = text.replace(
-        "* Please run long lived commands in the background, e.g. 'Start-Job' or start a server with Start-Process.",
-        "* Please run long lived commands in the background, e.g. 'Start-Job' or start a server with Start-Process.\n          * Commands must never wait for stdin or an overwrite/password prompt; add explicit non-interactive flags and redirect progress when appropriate.\n          * After a command succeeds or times out, inspect its output and exit status before retrying; do not repeat destructive commands automatically."
+        "text: You are a concise autonomous local assistant. Never reveal reasoning or use thinking mode. Continue until complete. Keep shell and editor output minimal. Inspect file type and size before reading, use format-aware parsers for binary documents, and never emit raw binary. Before context compaction, persist durable requirements, decisions, progress, next steps, and verification evidence in a concise workspace checkpoint; reread it when needed."
     )
     text = text.replace("maxOutputChars: 16000", "maxOutputChars: 4096")
     text += """
@@ -259,7 +255,7 @@ def configure_harness() -> None:
 """
     agent.write_text(text, encoding="utf-8")
     (preset / "preset.yml").write_text(
-        "name: Local Efficient Mode\ndescription: Minimal direct tools, non-interactive commands, bounded retries, automatic compaction, durable checkpoints, and bounded output for reliable long sessions.\norder: 1\n", encoding="utf-8"
+        "name: Local Efficient Mode\ndescription: Minimal direct tools, automatic compaction, durable checkpoints, and bounded output for reliable long sessions.\norder: 1\n", encoding="utf-8"
     )
     settings = f"""agent-default-model:
   provider: local-vision
