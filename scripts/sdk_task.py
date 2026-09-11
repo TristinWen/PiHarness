@@ -168,7 +168,7 @@ def main() -> None:
     parser.add_argument("prompt", nargs="?", help="Task text; reads stdin when omitted.")
     parser.add_argument("--workspace", type=Path, default=Path(os.getenv("DSH_CWD", os.getcwd())))
     parser.add_argument("--session-id", default=None, help="Reuse deliberately; omitted creates a fresh session.")
-    parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--max-tokens", type=int, default=1024)
     parser.add_argument("--json", action="store_true", help="Emit a machine-readable result envelope.")
     args = parser.parse_args()

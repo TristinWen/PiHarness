@@ -109,6 +109,8 @@ SHA-256：
 
 主会话通过专用 `isolated_task` 工具把无需历史上下文的一次性任务交给 `scripts/sdk_task.py` 和独立的 `sdk-minimal` session。Windows 没有官方 Python runtime wheel，因此本脚本使用官方公开的换行 JSON-RPC SDK 协议驱动仓库已安装的 DSH Node runtime；它不安装第二套 Harness。默认每次生成新的 session ID，结果经工具返回主 Agent，避免把独立任务的中间过程塞进主聊天上下文。Git 查询、文件统计、ffprobe 检测和独立格式转换会优先路由；需要历史、用户偏好或当前决策链的任务必须留在主会话。路由执行记录保存在 `.local/logs/sdk-router.jsonl`，不记录 prompt 正文，只记录哈希、长度、session ID、耗时和结果状态。
 
+独立任务默认允许运行 15 分钟，外层工具在 15 分 30 秒时兜底终止其 Windows 子进程树；用户仍可从界面随时停止。普通前台 Shell 继续使用较短超时，二者互不影响。
+
 手动测试：
 
 ```powershell

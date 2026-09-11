@@ -272,8 +272,8 @@ def configure_harness() -> None:
     routerPath: !!js process.env.DSH_SESSION_ROUTER
     pythonCommand: py.exe
     pythonArgs: ['-3.11']
-    timeoutMs: 190000
-    routerTimeoutSeconds: 180
+    timeoutMs: 930000
+    routerTimeoutSeconds: 900
     maxOutputChars: 8192
 
 - id: repeat-tool-reminder

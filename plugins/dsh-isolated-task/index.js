@@ -8,7 +8,7 @@ function runRouter(config, task, workspace, signal) {
       config.routerPath,
       '--json',
       '--workspace', workspace,
-      '--timeout', String(config.routerTimeoutSeconds ?? 180),
+      '--timeout', String(config.routerTimeoutSeconds ?? 900),
       task,
     ], {
       windowsHide: true,
@@ -56,7 +56,7 @@ export default {
         schema: { type: 'string' },
         render: (_args, value) => [{ type: 'text', text: value }],
       },
-      timeoutMs: config.timeoutMs ?? 190000,
+      timeoutMs: config.timeoutMs ?? 930000,
       async execute(args, exec) {
         const workspace = exec.agent?.session.header.cwd ?? process.cwd()
         const result = await runRouter(config, args.task, workspace, exec.signal)
