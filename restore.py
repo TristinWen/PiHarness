@@ -336,6 +336,10 @@ def main() -> None:
         ], "llama-server.log", "llama-server-error.log")
     wait_http(f"http://127.0.0.1:{LLAMA_PORT}/health")
 
+    if not port_open(18081):
+        spawn([sys.executable, ROOT / "scripts" / "llama_ui_proxy.py"], "llama-ui-proxy.log", "llama-ui-proxy-error.log")
+    wait_http("http://127.0.0.1:18081/proxy-health")
+
     env = os.environ.copy()
     env.update({
         "DSH_HOME": str(DSH_HOME),
@@ -348,6 +352,7 @@ def main() -> None:
     wait_http(f"http://127.0.0.1:{HARNESS_PORT}", accepted=(200, 401))
     print("\nRESTORE COMPLETE")
     print(f"llama.cpp: http://127.0.0.1:{LLAMA_PORT}")
+    print("llama.cpp UI + memory proxy: http://127.0.0.1:18081")
     print(f"Harness: http://127.0.0.1:{HARNESS_PORT}")
     print("Harness defaults: local llama model + Local Efficient Mode (create a new conversation to apply them).")
 

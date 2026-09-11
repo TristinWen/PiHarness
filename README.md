@@ -93,11 +93,11 @@ SHA-256：
 ### 4. 三种运行入口
 
 - `start_harness.bat`：启动 llama-server 与 DeepSeek Harness，适合 Agent、工具调用和自动上下文压缩。
-- `start_llama_ui_chat.bat`：选择 `models/source` 中的模型和视觉投影，打开 `http://127.0.0.1:18080/` 的 llama.cpp 原生 UI。
+- `start_llama_ui_chat.bat`：选择模型后打开 `http://127.0.0.1:18081/`。页面仍是原版 llama.cpp UI，透明 Python 代理仅在后台关闭 thinking 并压缩过长历史。
 - `start_llama_cli_chat.bat`：选择同一目录中的模型，在终端流式聊天；支持 `/image "路径" 问题`、`/clear` 和 `/quit`。
 - `stop_llama.bat`：只停止本仓库在 `127.0.0.1:18080` 上运行的 llama-server；不会停止 Harness，也不会终止占用该端口的其他程序。
 
-纯聊天入口与 Harness 共用 `18080`。当前服务已经加载所选模型时直接复用；选择不同模型时只允许重启由本仓库启动的 llama-server，绝不停止占用端口的无关程序。运行 `stop_llama.bat` 后 Harness 界面仍会保留，但在再次启动任一入口恢复模型服务前不能生成回复。原生 UI 的 `context-shift` 是滑动窗口而非语义摘要；需要长期保留决策和自动压缩时应使用 Harness 的 Local Efficient Mode。
+纯聊天不依赖 Harness：`18080` 是 GPU 推理服务，`18081` 是保持原版界面的透明记忆代理。原版 UI 自己保存和切换多个聊天；相关内容继续当前聊天，无关内容新建聊天。单个聊天接近约 16,500 token 时，代理把较早内容压缩成摘要并保留约 6,500 token 近期原文，摘要缓存保存在 `.local/llama-memory.sqlite3`。原生 `context-shift` 仍作为最终安全兜底。
 
 ### 5. DeepSeek Harness
 
