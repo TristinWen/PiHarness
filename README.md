@@ -1,4 +1,4 @@
-# Qwen3.5 Vision + DeepSeek Harness 本地部署规范
+# QwenHarness
 
 本仓库使用 `one_click_deploy.bat` 一键还原。BAT 会自动解决 Python 3.11 缺失问题，再调用 `restore.py` 检查、安装、配置并启动全部服务。
 
@@ -6,7 +6,7 @@
 
 ## 交给 AI 的任务
 
-首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后可按用途双击 `start_harness.bat`、`start_llama_ui_chat.bat` 或 `start_llama_cli_chat.bat`；`stop_harness.bat` 停止 Agent 界面。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
+首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后可按用途双击 `start_harness.bat`、`start_llama_ui_chat.bat` 或 `start_llama_cli_chat.bat`；`stop_harness.bat` 停止 Agent 界面，`stop_llama.bat` 停止共享的模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
 
 ```powershell
 py -3.11 restore.py
@@ -95,8 +95,9 @@ SHA-256：
 - `start_harness.bat`：启动 llama-server 与 DeepSeek Harness，适合 Agent、工具调用和自动上下文压缩。
 - `start_llama_ui_chat.bat`：选择 `models/source` 中的模型和视觉投影，打开 `http://127.0.0.1:18080/` 的 llama.cpp 原生 UI。
 - `start_llama_cli_chat.bat`：选择同一目录中的模型，在终端流式聊天；支持 `/image "路径" 问题`、`/clear` 和 `/quit`。
+- `stop_llama.bat`：只停止本仓库在 `127.0.0.1:18080` 上运行的 llama-server；不会停止 Harness，也不会终止占用该端口的其他程序。
 
-纯聊天入口与 Harness 共用 `18080`。当前服务已经加载所选模型时直接复用；选择不同模型时只允许重启由本仓库启动的 llama-server，绝不停止占用端口的无关程序。原生 UI 的 `context-shift` 是滑动窗口而非语义摘要；需要长期保留决策和自动压缩时应使用 Harness 的 Local Efficient Mode。
+纯聊天入口与 Harness 共用 `18080`。当前服务已经加载所选模型时直接复用；选择不同模型时只允许重启由本仓库启动的 llama-server，绝不停止占用端口的无关程序。运行 `stop_llama.bat` 后 Harness 界面仍会保留，但在再次启动任一入口恢复模型服务前不能生成回复。原生 UI 的 `context-shift` 是滑动窗口而非语义摘要；需要长期保留决策和自动压缩时应使用 Harness 的 Local Efficient Mode。
 
 ### 5. DeepSeek Harness
 
