@@ -2,17 +2,17 @@
 
 本仓库使用 `one_click_deploy.bat` 一键还原。BAT 会自动解决 Python 3.11 缺失问题，再调用 `restore.py` 检查、安装、配置并启动全部服务。
 
-目标环境：Windows 10/11、NVIDIA GPU、无 Docker。最终同时提供 llama.cpp OpenAI 兼容 API、Open WebUI 和 DeepSeek Harness，并支持文本与图片输入。
+目标环境：Windows 10/11、NVIDIA GPU、无 Docker。一个仓库同时提供 llama.cpp 原生 UI、CLI 纯聊天和 DeepSeek Harness Agent，并复用同一个 GPU 模型服务，支持文本与图片输入。
 
 ## 交给 AI 的任务
 
-首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后使用 `start_harness.bat` 启动、`stop_harness.bat` 停止。三个 BAT 都是仓库固定文件，不由 `restore.py` 临时生成。也可在终端直接还原：
+首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后可按用途双击 `start_harness.bat`、`start_llama_ui_chat.bat` 或 `start_llama_cli_chat.bat`；`stop_harness.bat` 停止 Agent 界面。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
 
 ```powershell
 py -3.11 restore.py
 ```
 
-还原程序严格按“仓库中已复制的资源 → 兼容旧目录/环境变量/PATH → 自动下载”的顺序处理。可直接把已有的 `models/source`、`llama-bin`、`openwebui` 复制到仓库根目录；有效资源会被复用，只有缺失或不兼容时才下载。双击 `start_harness.bat` 会幂等检查服务：已运行时直接打开当前带 token 的 Harness 地址，未运行时先恢复并启动服务再打开。
+还原程序严格按“仓库中已复制的资源 → 环境变量/PATH → 自动下载”的顺序处理。可直接把已有的 `models/source` 和 `llama-bin` 复制到仓库根目录；有效资源会被复用，只有缺失或不兼容时才下载。双击 `start_harness.bat` 会幂等检查服务：已运行时直接打开当前带 token 的 Harness 地址，未运行时先恢复并启动服务再打开。
 
 如自动还原遇到目标电脑特有问题，在本仓库根目录打开 Codex 或其他具备终端和文件操作能力的 AI，然后发送：
 
@@ -25,7 +25,7 @@ AI 必须按以下顺序执行，并根据实际环境调整命令。
 ### 1. 检查系统和端口
 
 - 使用 `nvidia-smi` 验证 NVIDIA 驱动、GPU 型号和显存。
-- 检查 `18080`、`3000`、`3080` 是否被占用，并识别占用进程，不能只凭端口存在就假定服务正确。
+- 检查 `18080`、`3080` 是否被占用，并识别占用进程，不能只凭端口存在就假定服务正确。
 - 不得停止无关服务。Unity MCP 常用 `8080`，本项目不得占用它。
 - 优先使用环境变量明确指定或 PATH 中的全局工具；否则将依赖安装到本仓库 `.local`。
 - 不递归扫描其他磁盘，不依赖 `D:\Llama` 或其他便携项目。
@@ -36,12 +36,10 @@ AI 必须按以下顺序执行，并根据实际环境调整命令。
 
 ```text
 llama-bin/
-openwebui/
 node-bin/
 .local/
   harness/
   harness-home/
-  open-webui-data/
   logs/
 models/source/
 workspace/
@@ -86,18 +84,19 @@ SHA-256：
 --image-min-tokens 1024
 --jinja
 --reasoning off
+--ui
+--context-shift
 ```
 
 模型别名使用 `qwen3.5-9b-heretic-vision`。不得开启 thinking/reasoning。
 
-### 4. Open WebUI（无 Docker）
+### 4. 三种运行入口
 
-- 优先使用仓库根目录已复制的 `openwebui`，其次兼容旧目录或 PATH；都不可用时才创建 Python 3.11 环境并安装。
-- 数据目录必须是 `.local/open-webui-data`。
-- 生成独立随机 `WEBUI_SECRET_KEY`，不得提交 Git。
-- OpenAI API 地址配置为 `http://127.0.0.1:18080/v1`，API Key 可使用本地占位值 `local-only`。
-- 禁用 Ollama API；界面只需文本聊天和图片输入。避免为非必要的 RAG、语音、图片生成等功能下载模型。
-- 监听 `127.0.0.1:3000`。
+- `start_harness.bat`：启动 llama-server 与 DeepSeek Harness，适合 Agent、工具调用和自动上下文压缩。
+- `start_llama_ui_chat.bat`：选择 `models/source` 中的模型和视觉投影，打开 `http://127.0.0.1:18080/` 的 llama.cpp 原生 UI。
+- `start_llama_cli_chat.bat`：选择同一目录中的模型，在终端流式聊天；支持 `/image "路径" 问题`、`/clear` 和 `/quit`。
+
+纯聊天入口与 Harness 共用 `18080`。当前服务已经加载所选模型时直接复用；选择不同模型时只允许重启由本仓库启动的 llama-server，绝不停止占用端口的无关程序。原生 UI 的 `context-shift` 是滑动窗口而非语义摘要；需要长期保留决策和自动压缩时应使用 Harness 的 Local Efficient Mode。
 
 ### 5. DeepSeek Harness
 
@@ -143,11 +142,11 @@ AI 只有在以下项目全部通过后才能宣告完成：
 3. 文本聊天测试准确返回指定短文本，响应中不出现 thinking 内容。
 4. 使用一张测试图片完成视觉输入请求。
 5. `nvidia-smi` 能看到本仓库的 `llama-server.exe` 计算进程；启动日志确认模型与 mmproj 已加载。
-6. `GET http://127.0.0.1:3000` 返回 200。
-7. `3080` 由本仓库的 DeepSeek Harness 监听；HTTP 401 鉴权响应可视为服务正常，但必须提供可访问的带 token 地址。
-8. 使用超过 8192 tokens、低于 24576 tokens 的测试请求，确认不再出现 `exceed_context_size_error`。
-9. 用 Harness 读取一个 ODS 文件，只返回指定单元格或摘要，不得把压缩包内容作为 CSV 输出。
-10. 检查三个错误日志，没有阻止使用的异常。
+6. `GET http://127.0.0.1:18080/` 在声明 gzip 支持时返回原生 HTML UI。
+7. CLI 文本请求能够流式输出并正常退出。
+8. `3080` 由本仓库的 DeepSeek Harness 监听；HTTP 401 鉴权响应可视为服务正常，但必须提供可访问的带 token 地址。
+9. 使用超过 8192 tokens、低于 24576 tokens 的测试请求，确认不再出现 `exceed_context_size_error`。
+10. 用 Harness 读取一个 ODS 文件，只返回指定单元格或摘要，不得把压缩包内容作为 CSV 输出。
 
 ## 长时间对话与自动压缩
 
@@ -159,13 +158,12 @@ Harness 只在创建新会话时读取默认模型和默认 preset。已有消�
 
 ## 已验证基线
 
-本规范曾在 NVIDIA RTX 3060 8 GB、Windows 10、Qwen3.5-9B Heretic Q4_K_M 上验证：24,576 token 上下文可启动，文本请求成功，llama.cpp 使用 GPU，Open WebUI 返回 200，DeepSeek Harness 正常监听并启用鉴权。
+本规范曾在 NVIDIA RTX 3060 8 GB、Windows 10、Qwen3.5-9B Heretic Q4_K_M 上验证：24,576 token 上下文可启动，文本请求成功，llama.cpp 使用 GPU并提供原生 UI，DeepSeek Harness 正常监听并启用鉴权。
 
 ## 上游项目
 
 - [Qwen3.5-9B Heretic GGUF](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF)
 - [llama.cpp](https://github.com/ggml-org/llama.cpp)
-- [Open WebUI](https://github.com/open-webui/open-webui)
 - [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness)
 
-模型、llama.cpp、Open WebUI、Node.js 和 DeepSeek Harness 分别遵循其上游许可证。本仓库不存储或分发这些二进制资源。
+模型、llama.cpp、Node.js 和 DeepSeek Harness 分别遵循其上游许可证。本仓库不存储或分发这些二进制资源。

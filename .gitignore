@@ -2,7 +2,6 @@
 models/
 workspace/
 llama-bin/
-openwebui/
 node-bin/
 *.gguf
 __pycache__/

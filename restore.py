@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import secrets
 import shutil
 import subprocess
 import sys
@@ -18,14 +17,13 @@ LOGS = LOCAL / "logs"
 MODELS = ROOT / "models" / "source"
 WORKSPACE = ROOT / "workspace"
 LLAMA_DIR = ROOT / "llama-bin"
-WEBUI_VENV = ROOT / "openwebui"
 HARNESS = LOCAL / "harness"
 DSH_HOME = LOCAL / "harness-home"
 DEFAULT_MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
 DEFAULT_MMPROJ = MODELS / "mmproj-Qwen3.5-9B-heretic-Q8_0.gguf"
 MODEL_SELECTION = LOCAL / "model-selection.json"
 MODEL_ID = "qwen3.5-9b-heretic-vision"
-LLAMA_PORT, WEBUI_PORT, HARNESS_PORT = 18080, 3000, 3080
+LLAMA_PORT, HARNESS_PORT = 18080, 3080
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
@@ -189,29 +187,6 @@ def cuda_llama() -> Path:
     return cuda_llama()
 
 
-def webui_launcher() -> tuple[Path, bool]:
-    explicit = os.getenv("OPEN_WEBUI_PYTHON")
-    candidates = [WEBUI_VENV / "Scripts" / "python.exe", LOCAL / "open-webui-venv" / "Scripts" / "python.exe"]
-    if explicit:
-        candidates.append(Path(explicit))
-    for python in candidates:
-        if python.is_file() and subprocess.run([python, "-c", "import open_webui"], capture_output=True).returncode == 0:
-            return python.resolve(), True
-    global_webui = command("open-webui.exe") or command("open-webui")
-    if global_webui:
-        return global_webui, False
-    if sys.version_info[:2] != (3, 11):
-        py = command("py.exe")
-        if not py:
-            raise RuntimeError("Python 3.11 x64 is required.")
-        run([py, "-3.11", "-m", "venv", WEBUI_VENV])
-    else:
-        run([sys.executable, "-m", "venv", WEBUI_VENV])
-    python = WEBUI_VENV / "Scripts" / "python.exe"
-    run([python, "-m", "pip", "install", "--upgrade", "pip", "open-webui"])
-    return python, True
-
-
 def node_runtime() -> tuple[Path, Path]:
     node_dir = ROOT / "node-bin" / "node-v24.20.0-win-x64"
     node = node_dir / "node.exe"
@@ -347,7 +322,6 @@ def main() -> None:
         raise RuntimeError("NVIDIA driver was not detected.")
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
     llama = cuda_llama()
-    webui, webui_is_python = webui_launcher()
     _, npm = node_runtime()
     dsh = install_harness(npm)
     configure_harness()
@@ -358,25 +332,11 @@ def main() -> None:
             llama, "-m", model, "--mmproj", mmproj, "--alias", MODEL_ID, "--host", "127.0.0.1",
             "--port", str(LLAMA_PORT), "--ctx-size", "24576", "--parallel", "1", "--n-gpu-layers", "99",
             "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on",
-            "--image-min-tokens", "1024", "--jinja", "--reasoning", "off",
+            "--image-min-tokens", "1024", "--jinja", "--reasoning", "off", "--ui", "--context-shift",
         ], "llama-server.log", "llama-server-error.log")
     wait_http(f"http://127.0.0.1:{LLAMA_PORT}/health")
 
-    secret_file = LOCAL / ".webui_secret_key"
-    if not secret_file.exists():
-        secret_file.write_text(secrets.token_hex(32), encoding="ascii")
     env = os.environ.copy()
-    env.update({
-        "WEBUI_SECRET_KEY": secret_file.read_text(encoding="ascii"), "DATA_DIR": str(LOCAL / "open-webui-data"),
-        "OPENAI_API_BASE_URL": f"http://127.0.0.1:{LLAMA_PORT}/v1", "OPENAI_API_KEY": "local-only",
-        "ENABLE_OLLAMA_API": "false", "RAG_EMBEDDING_ENGINE": "openai",
-        "RAG_EMBEDDING_MODEL": "disabled-for-chat-only", "RAG_EMBEDDING_MODEL_AUTO_UPDATE": "false",
-    })
-    if not port_open(WEBUI_PORT):
-        webui_args = ([webui, "-c", "from open_webui import app; app()"] if webui_is_python else [webui])
-        spawn(webui_args + ["serve", "--host", "127.0.0.1", "--port", str(WEBUI_PORT)], "open-webui.log", "open-webui-error.log", env)
-    wait_http(f"http://127.0.0.1:{WEBUI_PORT}", 240)
-
     env.update({
         "DSH_HOME": str(DSH_HOME),
         "LOCAL_LLM_API_KEY": "local-only",
@@ -388,7 +348,6 @@ def main() -> None:
     wait_http(f"http://127.0.0.1:{HARNESS_PORT}", accepted=(200, 401))
     print("\nRESTORE COMPLETE")
     print(f"llama.cpp: http://127.0.0.1:{LLAMA_PORT}")
-    print(f"Open WebUI: http://127.0.0.1:{WEBUI_PORT}")
     print(f"Harness: http://127.0.0.1:{HARNESS_PORT}")
     print("Harness defaults: local llama model + Local Efficient Mode (create a new conversation to apply them).")
 
