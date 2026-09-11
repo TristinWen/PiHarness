@@ -115,7 +115,10 @@ class Proxy(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         while True:
-            chunk = response.read(65536)
+            # HTTPResponse.read(size) may wait for the requested buffer to fill,
+            # which turns llama.cpp's token stream into visibly delayed bursts.
+            # read1() returns currently available bytes and preserves SSE cadence.
+            chunk = response.read1(4096)
             if not chunk:
                 break
             self.wfile.write(chunk); self.wfile.flush()
