@@ -6,7 +6,7 @@
 
 ## 交给 AI 的任务
 
-首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后可按用途双击 `start_harness.bat`、`start_llama_ui_chat.bat` 或 `start_llama_cli_chat.bat`；`stop_harness.bat` 停止 Agent 界面，`stop_llama.bat` 停止共享的模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
+首次部署或修复环境，直接双击 `one_click_deploy.bat`；部署成功后会自动打开 Harness 页面和 llama.cpp 原生聊天 UI。以后可按用途双击 `start_harness.bat`、`start_llama_ui_chat.bat` 或 `start_llama_cli_chat.bat`；`stop_harness.bat` 停止 Agent 界面，`stop_llama.bat` 停止共享的模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
 
 ```powershell
 py -3.11 restore.py
