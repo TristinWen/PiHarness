@@ -30,12 +30,64 @@ function runPythonTask(root, workspace, task) {
   })
 }
 
+function runWebSearch(root, query, maxResults, region, signal) {
+  return new Promise((resolve, reject) => {
+    const script = path.join(root, "scripts", "web_search.py")
+    const child = spawn("py.exe", ["-3.11", script, "--max-results", String(maxResults), "--region", region, query], {
+      cwd: root,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    let stdout = ""
+    let stderr = ""
+    const timer = setTimeout(() => child.kill(), 30000)
+    const abort = () => child.kill()
+    signal?.addEventListener("abort", abort, { once: true })
+    child.stdout.on("data", chunk => { stdout += chunk.toString("utf8") })
+    child.stderr.on("data", chunk => { stderr += chunk.toString("utf8") })
+    child.on("error", reject)
+    child.on("close", code => {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", abort)
+      if (code !== 0) {
+        reject(new Error(stderr.trim() || `web search exited with code ${code}`))
+        return
+      }
+      try {
+        const data = JSON.parse(stdout)
+        if (!data.results.length) {
+          resolve(`No results found for: ${data.query}`)
+          return
+        }
+        resolve(data.results.map((item, index) => {
+          const published = item.published ? `\nPublished: ${item.published}` : ""
+          return `[${index + 1}] ${item.title}\nURL: ${item.url}${published}\n${item.snippet}`
+        }).join("\n\n"))
+      } catch {
+        reject(new Error(`web search returned invalid JSON: ${stdout.slice(-1000)}`))
+      }
+    })
+  })
+}
+
 export const QwenHarnessPlugin = async () => ({
   "chat.params": async (_input, output) => {
     output.options.chat_template_kwargs = { enable_thinking: false }
     output.maxOutputTokens = Math.min(output.maxOutputTokens ?? 2048, 2048)
   },
   tool: {
+    websearch: tool({
+      description: "Search the public web for current information using DuckDuckGo. Free and requires no API key. Returns titles, URLs, and snippets; use webfetch to read a result in detail.",
+      args: {
+        query: tool.schema.string().describe("Search query."),
+        numResults: tool.schema.number().int().min(1).max(10).optional().describe("Number of results (default 5, maximum 10)."),
+        region: tool.schema.string().optional().describe("DuckDuckGo region, for example wt-wt or cn-zh (default wt-wt)."),
+      },
+      async execute(args, context) {
+        const root = context.worktree ?? context.directory
+        return runWebSearch(root, args.query, args.numResults ?? 5, args.region ?? "wt-wt", context.abort)
+      },
+    }),
     isolated_task: tool({
       description: "Run a self-contained one-shot task in a fresh OpenCode session so intermediate tool calls do not consume this conversation context. Use for independent Git queries, file inspection/statistics, ffprobe/media checks, format conversion, and bounded analysis. Do not use for tasks that depend on the current conversation or ongoing edit decisions.",
       args: {

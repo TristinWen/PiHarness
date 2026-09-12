@@ -50,6 +50,14 @@ def command(name: str) -> Path | None:
     return Path(found).resolve() if found else None
 
 
+def ensure_python_dependencies() -> None:
+    try:
+        import ddgs  # noqa: F401
+    except ImportError:
+        print("Installing the free DuckDuckGo search dependency...")
+        run([sys.executable, "-m", "pip", "install", "ddgs>=9,<10"])
+
+
 def port_open(port: int) -> bool:
     import socket
     with socket.socket() as sock:
@@ -271,6 +279,7 @@ def main() -> None:
         folder.mkdir(parents=True, exist_ok=True)
     if not command("nvidia-smi.exe"):
         raise RuntimeError("NVIDIA driver was not detected.")
+    ensure_python_dependencies()
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
     ensure_default_models()
     llama = cuda_llama()

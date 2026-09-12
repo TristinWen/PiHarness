@@ -106,6 +106,7 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出。
 - OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 至少保留 8192 tokens。压缩摘要使用短格式 continuation checkpoint，压缩后的自动 continuation 会立即执行 checkpoint 的 `NEXT ACTION`，避免模型重复输出 `Objective/object` 或再次压缩；正常情况下无需用户额外发送一条“继续”。
 - `.opencode/plugins/qwenharness.js` 注册 `isolated_task` 工具。主 OpenCode 会把独立任务路由到 `scripts/opencode_task.py`，每次启动全新的 `opencode run --pure` session，最多顺序执行 3 个子任务，默认超时 15 分钟，结果记录在 `.local/logs/opencode-router.jsonl`。
+- OpenCode 提供免费的 `websearch`：一键部署会自动安装 Python `ddgs`，本地插件通过它搜索 DuckDuckGo，无需 API Key，并以 UTF-8 管道/ASCII JSON 协议返回中文结果，绕过 Windows PowerShell 的 GBK 乱码；启动器同时启用 OpenCode 官方免密搜索能力作为兼容后备。
 - OpenCode 的独立 session 不递归加载插件，避免无限委派和 GPU 并发争抢。
 
 手动测试：

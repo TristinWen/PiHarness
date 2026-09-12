@@ -43,7 +43,12 @@ def configure(model: Path, context_window: int) -> Path:
                 },
             }
         },
-        "permission": {"edit": "allow", "bash": "allow"},
+        "permission": {
+            "edit": "allow",
+            "bash": "allow",
+            "websearch": "allow",
+            "webfetch": "allow",
+        },
     }, indent=2), encoding="utf-8")
     return config
 
@@ -59,6 +64,10 @@ def main() -> None:
     env = os.environ.copy()
     env["OPENCODE_CONFIG"] = str(config)
     env["OPENCODE_CONFIG_CONTENT"] = "{}"
+    # OpenCode hides its built-in free search for custom providers unless this
+    # flag is enabled. The local DDGS plugin remains available under the same
+    # tool name and takes precedence, without requiring an API key.
+    env["OPENCODE_ENABLE_EXA"] = "1"
     url = f"http://127.0.0.1:{restore.OPENCODE_PORT}/"
     if not restore.port_open(restore.OPENCODE_PORT):
         restore.spawn(
