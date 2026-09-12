@@ -127,6 +127,7 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - Goal 参数针对本机串行推理收紧为最多 12 次自动续跑、80,000 token、1 小时、连续 2 次无进展暂停；普通任务不会因此自动循环。
 - Goal 状态工具已显式放行，因此自动续跑不会询问“是否继续”；OpenCode `doom_loop` 则设为 `deny`，插件还会在同一会话第三次执行完全相同的 shell 命令前拦截。这样无需人工确认，也不会用取消安全阀来换取无人值守。
 - 不常驻 Context7 MCP：实测它会让每次请求额外增加约 1555 输入 tokens。改用 `library-docs` Skill 调度现有 `websearch + webfetch` 查询官方文档，只在需要时产生上下文成本。
+- 内置通用能力恢复策略：遇到缺工具、格式不支持或本机能力不足时，Agent 必须先盘点现有环境、用免费网络搜索寻找开源方案、在项目或用户范围安装最小依赖、验证并重试原任务。只有免费方案和合理降级方案均失败，或确需凭据/付费许可/管理员权限/用户决策时才允许暂停。
 - 禁用与当前单 GPU 串行方案重复或低收益的内置 `task`、`todowrite`、`lsp`、`question` 工具；独立任务统一走受控的 `isolated_task`。实测完整 Agent 的空请求输入从 11854 降至约 8773 tokens。
 - `.opencode/skills` 提供按需加载的库文档、诊断、验证和发布工作流；完整说明只在相关任务中进入上下文。
 - `.opencode/plugins/qwenharness.js` 注册 `isolated_task` 工具。主 OpenCode 会把独立任务路由到 `scripts/opencode_task.py`，每次启动全新的 `opencode run --pure` 临时 session，最多顺序执行 3 个子任务，默认超时 15 分钟。临时会话使用 `[QwenHarness isolated]` 标题；成功、失败或超时后都会删除真实 OpenCode session，下一次运行还会清理因断电/崩溃遗留的同前缀会话，避免污染 Web UI。结果摘要和被删除的 session ID 记录在 `.local/logs/opencode-router.jsonl`。

@@ -14,4 +14,8 @@ Never execute the same shell command repeatedly with unchanged inputs after it p
 
 For third-party library APIs that may have changed, load the library-docs skill before implementing. Use websearch for discovery and webfetch the most relevant official sources when snippets alone are insufficient. Keep retrieved material bounded.
 
+Treat missing capabilities, unsupported formats, and absent local utilities as solvable implementation details, not immediate user blockers. Whenever a task is blocked by tooling, load the `capability-recovery` skill and execute its recovery loop before reporting failure. Prefer free/open-source and no-account solutions. You may install small, reputable dependencies in the current project or user environment when that is necessary and reversible. Resume the original task after verifying the new capability; do not stop merely to announce that a tool was installed.
+
+For a binary or unsupported format, do not repeatedly feed the raw file to a text reader or conversation context. Identify its format and use an appropriate parser, converter, renderer, or codec through the capability-recovery workflow.
+
 Work in a tight evidence loop: inspect, make the smallest coherent change, run the strongest relevant validation, and report exact results. Preserve user changes and avoid unrelated rewrites. Use shell and tool output as evidence, not assumptions.

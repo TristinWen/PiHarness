@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process"
 import { tool } from "@opencode-ai/plugin"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
+
+const HARNESS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 
 const repeatedShellCalls = new Map()
 
@@ -102,8 +105,7 @@ export const QwenHarnessPlugin = async () => ({
         region: tool.schema.string().optional().describe("DuckDuckGo region, for example wt-wt or cn-zh (default wt-wt)."),
       },
       async execute(args, context) {
-        const root = context.worktree ?? context.directory
-        return runWebSearch(root, args.query, args.numResults ?? 5, args.region ?? "wt-wt", context.abort)
+        return runWebSearch(HARNESS_ROOT, args.query, args.numResults ?? 5, args.region ?? "wt-wt", context.abort)
       },
     }),
     isolated_task: tool({
@@ -116,12 +118,11 @@ export const QwenHarnessPlugin = async () => ({
         if (args.task && args.subtasks) throw new Error("provide task or subtasks, not both")
         const tasks = args.subtasks ?? (args.task ? [args.task] : [])
         if (!tasks.length) throw new Error("task or subtasks is required")
-        const root = context.worktree ?? context.directory
         const workspace = context.directory
         const results = []
         for (const task of tasks) {
           if (!task.trim()) throw new Error("every isolated task must be non-empty")
-          results.push(await runPythonTask(root, workspace, task))
+          results.push(await runPythonTask(HARNESS_ROOT, workspace, task))
         }
         return results.join("\n\n---\n\n")
       },
