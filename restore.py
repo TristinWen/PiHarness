@@ -22,6 +22,10 @@ HARNESS = LOCAL / "harness"
 DSH_HOME = LOCAL / "harness-home"
 DEFAULT_MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
 DEFAULT_MMPROJ = MODELS / "mmproj-Qwen3.5-9B-heretic-Q8_0.gguf"
+DEFAULT_MODEL_URL = "https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/Qwen3.5-9B-heretic-Q4_K_M.gguf?download=true"
+DEFAULT_MMPROJ_URL = "https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/mmproj-Qwen3.5-9B-heretic-Q8_0.gguf?download=true"
+DEFAULT_MODEL_SHA256 = "5245e9284f3d07139b0425bd0372e9436044a326c7a7347980bf3ad0aa461a4b"
+DEFAULT_MMPROJ_SHA256 = "70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce037bd2f67"
 MODEL_SELECTION = LOCAL / "model-selection.json"
 MODEL_ID = "qwen3.5-9b-heretic-vision"
 LLAMA_PORT, HARNESS_PORT = 18080, 3080
@@ -86,6 +90,33 @@ def download(url: str, target: Path) -> None:
                 raise
             print(f"Download interrupted; retrying ({attempt}/3)...")
             time.sleep(attempt * 2)
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(8 * 1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def download_verified(url: str, target: Path, expected_sha256: str) -> None:
+    download(url, target)
+    print(f"Verifying {target.name}...")
+    actual = sha256(target)
+    if actual.lower() != expected_sha256.lower():
+        target.unlink(missing_ok=True)
+        raise RuntimeError(f"SHA-256 verification failed for {target.name}: {actual}")
+
+
+def ensure_default_models() -> None:
+    main_models = [path for path in MODELS.rglob("*.gguf") if not path.name.lower().startswith("mmproj-")]
+    if not main_models:
+        print("No local model found; downloading the verified default Qwen3.5 model.")
+        download_verified(DEFAULT_MODEL_URL, DEFAULT_MODEL, DEFAULT_MODEL_SHA256)
+    if DEFAULT_MODEL.is_file() and not DEFAULT_MMPROJ.is_file():
+        print("Default vision projector is missing; downloading it.")
+        download_verified(DEFAULT_MMPROJ_URL, DEFAULT_MMPROJ, DEFAULT_MMPROJ_SHA256)
 
 
 def choose_gguf(title: str, initial: Path) -> Path | None:
@@ -332,6 +363,7 @@ def main() -> None:
     if not command("nvidia-smi.exe"):
         raise RuntimeError("NVIDIA driver was not detected.")
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
+    ensure_default_models()
     llama = cuda_llama()
     _, npm = node_runtime()
     dsh = install_harness(npm)
