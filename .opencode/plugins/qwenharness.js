@@ -137,19 +137,20 @@ The next agent turn will automatically continue the user's unfinished task. Prod
 Do not repeat the words "objective" or "object" as a template, filler, or loop. Do not copy the conversation. Preserve exact paths, identifiers, commands, errors, constraints, and acceptance criteria when they matter.
 
 Use exactly these labels:
-GOAL: the user's current request and acceptance criteria
+TASK: the user's current request and acceptance criteria
 CONSTRAINTS: decisions, preferences, and safety limits
 COMPLETED: verified work and evidence
 IN PROGRESS: unfinished work or the current diagnosis
 NEXT ACTION: one imperative action the agent must execute immediately after compaction
 FILES: relevant paths and why they matter
 
-The NEXT ACTION must tell the continuing agent to resume execution of the original request. If work remains, never choose "summarize again" or "ask the user" merely because compaction occurred. Keep the checkpoint short and actionable. Do not mention this checkpoint or the compaction process in the checkpoint itself.
+TASK is a continuation checkpoint for the current conversation, not evidence that the optional Goal plugin contains an active Goal. The NEXT ACTION must tell the continuing agent to resume execution of the original request. If work remains, never choose "summarize again", call get_goal merely to discover the task, or ask the user merely because compaction occurred. Keep the checkpoint short and actionable. Do not mention this checkpoint or the compaction process in the checkpoint itself.
 `
     output.context.push(`
 QwenHarness continuation rules:
 - Preserve the user's exact goal, acceptance criteria, constraints, and next concrete action.
 - After automatic compaction, the synthetic Continue message is a control signal: immediately execute NEXT ACTION for the original user request.
+- The TASK/checkpoint is authoritative continuation state even when the Goal plugin reports no active Goal. Ordinary tasks are not required to exist in the Goal plugin. Never replace or discard checkpoint state based on get_goal.
 - Do not summarize again, repeat the objective, output "object" as filler, or wait for a new user message solely because compaction occurred.
 - Keep tool output bounded and do not include hidden reasoning.
 `)
