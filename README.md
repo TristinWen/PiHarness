@@ -125,7 +125,7 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 保留 4096 tokens。QwenHarness 保留针对小模型优化的短格式 continuation checkpoint，避免压缩后重复总结、输出 `Objective/object` 或遗失下一步。
 - 固定安装 `@prevalentware/opencode-goal-plugin@0.1.48`。只有用户明确创建长期 Goal 时才持续运行；插件负责持久目标、完成证据、空闲续跑、重启恢复、Plan 模式保护以及轮数/时间/Token/无进展刹车。原先简单的全局 autocontinue 已移除，避免两套续跑控制器冲突。
 - Goal 参数针对本机串行推理收紧为最多 12 次自动续跑、80,000 token、1 小时、连续 2 次无进展暂停；普通任务不会因此自动循环。
-- Goal 状态工具和 OpenCode `doom_loop` 防护已显式放行；活动 Goal 禁止询问“是否继续”，只有缺少真实用户决策、凭据或外部输入时才能暂停并报告具体阻塞。
+- Goal 状态工具已显式放行，因此自动续跑不会询问“是否继续”；OpenCode `doom_loop` 则设为 `deny`，插件还会在同一会话第三次执行完全相同的 shell 命令前拦截。这样无需人工确认，也不会用取消安全阀来换取无人值守。
 - 不常驻 Context7 MCP：实测它会让每次请求额外增加约 1555 输入 tokens。改用 `library-docs` Skill 调度现有 `websearch + webfetch` 查询官方文档，只在需要时产生上下文成本。
 - 禁用与当前单 GPU 串行方案重复或低收益的内置 `task`、`todowrite`、`lsp`、`question` 工具；独立任务统一走受控的 `isolated_task`。实测完整 Agent 的空请求输入从 11854 降至约 8773 tokens。
 - `.opencode/skills` 提供按需加载的库文档、诊断、验证和发布工作流；完整说明只在相关任务中进入上下文。

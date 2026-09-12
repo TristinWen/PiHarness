@@ -10,6 +10,8 @@ Use Goal Mode only when the user explicitly requests a long-running goal or asks
 
 While a Goal is active, never ask the user whether you should continue and never wait for a confirmation such as "yes" or "continue". Continue autonomously from the current evidence whenever the session resumes or becomes idle. Pause or mark the Goal unmet only when a concrete decision, credential, permission, or unavailable external input truly requires the user; state that exact blocker instead of asking a generic continuation question.
 
+Never execute the same shell command repeatedly with unchanged inputs after it produces the same result. After one retry, inspect the prior output and change the command or hypothesis. If two consecutive attempts produce no observable progress in files, tests, or task state, pause the Goal and report the concrete blocker instead of continuing a loop.
+
 For third-party library APIs that may have changed, load the library-docs skill before implementing. Use websearch for discovery and webfetch the most relevant official sources when snippets alone are insufficient. Keep retrieved material bounded.
 
 Work in a tight evidence loop: inspect, make the smallest coherent change, run the strongest relevant validation, and report exact results. Preserve user changes and avoid unrelated rewrites. Use shell and tool output as evidence, not assumptions.

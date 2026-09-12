@@ -2,6 +2,21 @@ import { spawn } from "node:child_process"
 import { tool } from "@opencode-ai/plugin"
 import path from "node:path"
 
+const repeatedShellCalls = new Map()
+
+function guardRepeatedShellCall(input, output) {
+  if (input.tool !== "bash") return
+  const command = String(output.args?.command ?? "").trim().replace(/\s+/g, " ")
+  if (!command) return
+  const key = input.sessionID ?? "unknown"
+  const previous = repeatedShellCalls.get(key)
+  const repeats = previous?.command === command ? previous.repeats + 1 : 1
+  repeatedShellCalls.set(key, { command, repeats })
+  if (repeats >= 3) {
+    throw new Error("Repeated shell command blocked after two identical executions. Inspect the prior output, change the command or hypothesis, or pause the Goal with the concrete blocker.")
+  }
+}
+
 function runPythonTask(root, workspace, task) {
   return new Promise((resolve, reject) => {
     const script = path.join(root, "scripts", "opencode_task.py")
@@ -71,6 +86,9 @@ function runWebSearch(root, query, maxResults, region, signal) {
 }
 
 export const QwenHarnessPlugin = async () => ({
+  "tool.execute.before": async (input, output) => {
+    guardRepeatedShellCall(input, output)
+  },
   "chat.params": async (_input, output) => {
     output.options.chat_template_kwargs = { enable_thinking: false }
     output.maxOutputTokens = Math.min(output.maxOutputTokens ?? 4096, 4096)
