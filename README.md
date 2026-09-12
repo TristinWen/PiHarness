@@ -6,7 +6,7 @@
 
 ## 交给 AI 的任务
 
-首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后双击 `start.bat`：程序先列出 `models/source` 中的模型供选择，再选择 CLI chat、llama.cpp web UI 或 QwenHarness agent。`stop_harness.bat` 停止 Agent 界面，`stop_llama.bat` 停止共享模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
+首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后双击 `start.bat`：程序先列出 `models/source` 中的模型供选择，再选择 CLI chat、llama.cpp web UI 或 QwenHarness agent。双击 `stop.bat` 一次关闭 Harness、llama UI 代理和共享模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
 
 ```powershell
 py -3.11 restore.py
@@ -90,13 +90,11 @@ SHA-256：
 
 API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实际加载模型以启动菜单选择为准。不得开启 thinking/reasoning。
 
-### 4. 三种运行入口
+### 4. 统一启动和停止
 
-- `start.bat`：推荐的统一入口；先选择模型，再选择下面三种运行方式。Qwen3.5 会自动匹配视觉投影，当前 Qwen3.8 没有匹配投影，因此按纯文本模式运行。
-- `start_harness.bat`：启动 llama-server 与 DeepSeek Harness，适合 Agent、工具调用和自动上下文压缩。
-- `start_llama_ui_chat.bat`：选择模型后打开 `http://127.0.0.1:18081/`。页面仍是原版 llama.cpp UI，透明 Python 代理仅在后台关闭 thinking 并压缩过长历史。
-- `start_llama_cli_chat.bat`：选择同一目录中的模型，在终端流式聊天；支持 `/image "路径" 问题`、`/clear` 和 `/quit`。
-- `stop_llama.bat`：只停止本仓库在 `127.0.0.1:18080` 上运行的 llama-server；不会停止 Harness，也不会终止占用该端口的其他程序。
+- `start.bat`：唯一日常启动入口；先选择模型，再选择 CLI chat、llama.cpp web UI 或 QwenHarness agent。匹配到视觉投影时自动启用图片输入。
+- `stop.bat`：整体关闭本仓库的 Harness、llama UI 代理和 llama-server；如果端口属于其他程序则拒绝停止，避免误杀。
+- `one_click_deploy.bat`：只用于首次部署或修复依赖，完成后进入相同的模型与界面选择菜单。
 
 纯聊天不依赖 Harness：`18080` 是 GPU 推理服务，`18081` 是保持原版界面的透明记忆代理。原版 UI 自己保存和切换多个聊天；相关内容继续当前聊天，无关内容新建聊天。单个聊天接近约 16,500 token 时，代理把较早内容压缩成摘要并保留约 6,500 token 近期原文，摘要缓存保存在 `.local/llama-memory.sqlite3`。原生 `context-shift` 仍作为最终安全兜底。
 
