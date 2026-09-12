@@ -14,7 +14,7 @@ Choose the strongest applicable checks; do not claim an unchecked capability wor
 4. If services are running, verify ports belong to this repository and check `/health`, `/props`, `/v1/models`, and the OpenCode HTTP endpoint.
 5. Test text output for an exact short response and ensure no thinking block is exposed.
 6. For search changes, execute `scripts/web_search.py` with Chinese input and verify URLs and decoded Chinese output through the plugin path.
-7. For agent changes, test a short ordinary task and a bounded Goal task. Confirm short tasks do not auto-loop and Goal tasks stop with evidence.
+7. For agent changes, test a short ordinary task and a bounded continuation task. Confirm tasks do not auto-loop and stop with evidence.
 8. Record latency, token usage when available, GPU memory, and any validation that could not be run.
 
 Never start concurrent model sessions on this single-GPU setup. Run inference checks sequentially.

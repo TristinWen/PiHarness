@@ -123,11 +123,10 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - 自动档位为：低配/未知硬件 8192，6GB 显存与 12GB RAM 16384，8GB 显存与 16GB RAM 24576，12GB 显存与 24GB RAM 32768，16GB 显存与 32GB RAM 49152。超过约 6.5GB 的模型在不足 12GB 显存时自动限制到 16384。可用 `CTX_SIZE` 覆盖，最终值限制在 4096–49152。
 - llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出。上下文达到 24576 时单步输出和 compaction 预留为 4096；16384 档为 3072；更低档为 2048。
 - OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 保留 4096 tokens。QwenHarness 保留针对小模型优化的短格式 continuation checkpoint，避免压缩后重复总结、输出 `Objective/object` 或遗失下一步。
-- 压缩检查点使用 `TASK` 而不是 `GOAL` 标签，并明确与 Goal 插件状态解耦：普通任务压缩后即使 `get_goal` 返回空，也必须依据检查点的 `NEXT ACTION` 继续，不能把“没有持久 Goal”误判成“没有正在做的任务”。
+- 压缩检查点使用 `TASK` 标签，并要求普通任务依据 `NEXT ACTION` 继续。
 - compaction 删除的是对话附件，不是磁盘文件；检查点现在明确要求依据其中的绝对路径、缓存路径和已完成清单重新扫描并继续，不能把 QwenHarness 工作区为空误判成用户项目不存在，也不能要求用户重新上传仍在磁盘上的文件。
 - 默认不安装 Goal 插件。普通长任务使用 OpenCode 内置 compaction 加 QwenHarness continuation checkpoint；这样不会创建额外 Goal session，也不会触发重复续跑。只有确实需要跨重启的长期计划时，才应单独启用 Goal 插件。
-- Goal 状态工具已显式放行，因此自动续跑不会询问“是否继续”；OpenCode `doom_loop` 则设为 `deny`，插件还会在同一会话第三次执行完全相同的 shell 命令前拦截。这样无需人工确认，也不会用取消安全阀来换取无人值守。
-- OpenCode 服务与待处理项目可以位于不同目录；`external_directory` 已显式允许，因此用户指定 `D:\UOL\...` 等外部工作区后，后台 Goal 不会因无交互权限询问而自动拒绝读取。
+- OpenCode 服务与待处理项目可以位于不同目录；`external_directory` 已显式允许，因此用户指定 `D:\UOL\...` 等外部工作区后不会因权限询问而拒绝读取。
 - 不常驻 Context7 MCP：实测它会让每次请求额外增加约 1555 输入 tokens。改用 `library-docs` Skill 调度现有 `websearch + webfetch` 查询官方文档，只在需要时产生上下文成本。
 - 内置通用能力恢复策略：遇到缺工具、格式不支持或本机能力不足时，Agent 必须先盘点现有环境、用免费网络搜索寻找开源方案、在项目或用户范围安装最小依赖、验证并重试原任务。只有免费方案和合理降级方案均失败，或确需凭据/付费许可/管理员权限/用户决策时才允许暂停。
 - 大型/二进制资料通过 `document_read` 转为按 SHA-256 缓存的 UTF-8 文本，缓存位于 `.local/content-cache` 并跨 compaction 复用。PDF 的内置 `read` 被路径权限拒绝，防止“附件撑满上下文 -> 压缩 -> 再读附件”的循环；解析器仍按通用能力恢复机制免费按需安装。本地文档内容禁止用网络搜索结果替代。
@@ -136,7 +135,7 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - 禁用与当前单 GPU 串行方案重复或低收益的内置 `task`、`todowrite`、`lsp`、`question` 工具；独立任务统一走受控的 `isolated_task`。实测完整 Agent 的空请求输入从 11854 降至约 8773 tokens。
 - `.opencode/skills` 提供按需加载的库文档、诊断、验证和发布工作流；完整说明只在相关任务中进入上下文。
 - `.opencode/plugins/qwenharness.js` 注册 `isolated_task` 工具。主 OpenCode 会把独立任务路由到 `scripts/opencode_task.py`，每次启动全新的 `opencode run --pure` 临时 session，最多顺序执行 3 个子任务，默认超时 15 分钟。临时会话使用 `[QwenHarness isolated]` 标题；成功、失败或超时后都会删除真实 OpenCode session，下一次运行还会清理因断电/崩溃遗留的同前缀会话，避免污染 Web UI。结果摘要和被删除的 session ID 记录在 `.local/logs/opencode-router.jsonl`。
-- Goal 插件的自动 continuation 通过原 session ID 发送，不会创建新的 Goal session。不要在新窗口里输入 `/goal resume` 来续旧目标；应回到原 Goal 会话继续。已完成的主 Goal 会话保留为任务记录，不自动删除，防止丢失用户对话和修改证据。
+- continuation 在原 session 中继续，不创建额外窗口或 session。
 - OpenCode 提供免费的 `websearch`：一键部署会自动安装 Python `ddgs`，本地插件通过它搜索 DuckDuckGo，无需 API Key，并以 UTF-8 管道/ASCII JSON 协议返回中文结果，绕过 Windows PowerShell 的 GBK 乱码；启动器同时启用 OpenCode 官方免密搜索能力作为兼容后备。
 - OpenCode 的独立 session 不递归加载插件，避免无限委派和 GPU 并发争抢。
 
@@ -171,7 +170,7 @@ OpenCode 只在新建会话时读取默认模型和配置。完成还原或修�
 
 ## 已验证基线
 
-本规范支持按实际硬件动态配置，并已在 NVIDIA RTX 4070 Laptop 8GB、16GB RAM、i7-13650HX 上验证；另一台 RTX 3070 8GB 设备会按其实际系统内存与模型大小选择同一套档位。8GB/16GB 默认档使用 24,576 token、单并发、全 GPU offload、Q4 KV cache 和 Flash Attention；关闭模型原生 thinking，把有限输出预算用于工具选择、证据验证和多轮 Goal 执行。
+本规范支持按实际硬件动态配置，并已在 NVIDIA RTX 4070 Laptop 8GB、16GB RAM、i7-13650HX 上验证；另一台 RTX 3070 8GB 设备会按其实际系统内存与模型大小选择同一套档位。8GB/16GB 默认档使用 24,576 token、单并发、全 GPU offload、Q4 KV cache 和 Flash Attention；关闭模型原生 thinking，把有限输出预算用于工具选择、证据验证和多轮任务执行。
 
 ## 上游项目
 

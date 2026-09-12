@@ -16,7 +16,7 @@ function guardRepeatedShellCall(input, output) {
   const repeats = previous?.command === command ? previous.repeats + 1 : 1
   repeatedShellCalls.set(key, { command, repeats })
   if (repeats >= 3) {
-    throw new Error("Repeated shell command blocked after two identical executions. Inspect the prior output, change the command or hypothesis, or pause the Goal with the concrete blocker.")
+    throw new Error("Repeated shell command blocked after two identical executions. Inspect the prior output, change the command or hypothesis, or report the concrete blocker.")
   }
 }
 
@@ -183,14 +183,14 @@ IN PROGRESS: unfinished work or the current diagnosis
 NEXT ACTION: one imperative action the agent must execute immediately after compaction
 FILES: relevant paths and why they matter
 
-TASK is a continuation checkpoint for the current conversation, not evidence that the optional Goal plugin contains an active Goal. The NEXT ACTION must tell the continuing agent to resume execution of the original request. If work remains, never choose "summarize again", call get_goal merely to discover the task, or ask the user merely because compaction occurred. Keep the checkpoint short and actionable. Do not mention this checkpoint or the compaction process in the checkpoint itself.
+TASK is a continuation checkpoint for the current conversation. The NEXT ACTION must tell the continuing agent to resume execution of the original request. If work remains, never choose "summarize again" or ask the user merely because compaction occurred. Keep the checkpoint short and actionable. Do not mention this checkpoint or the compaction process in the checkpoint itself.
 `
     output.context.push(`
 QwenHarness continuation rules:
 - Preserve the user's exact goal, acceptance criteria, constraints, and next concrete action.
 - After automatic compaction, the synthetic Continue message is a control signal: immediately execute NEXT ACTION for the original user request.
 - Conversation attachments may be removed by compaction, but filesystem paths and cached artifacts remain valid. Re-scan the absolute paths listed in FILES and continue; never infer an empty workspace or request re-attachments solely from missing conversation attachments.
-- The TASK/checkpoint is authoritative continuation state even when the Goal plugin reports no active Goal. Ordinary tasks are not required to exist in the Goal plugin. Never replace or discard checkpoint state based on get_goal.
+- The TASK/checkpoint is the authoritative continuation state. Never replace or discard checkpoint state based on an unrelated status lookup.
 - Do not summarize again, repeat the objective, output "object" as filler, or wait for a new user message solely because compaction occurred.
 - Keep tool output bounded and do not include hidden reasoning.
 `)
