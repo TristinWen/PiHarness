@@ -88,6 +88,35 @@ function runWebSearch(root, query, maxResults, region, signal) {
   })
 }
 
+function extractContent(sourcePath, maxChars, signal) {
+  return new Promise((resolve, reject) => {
+    const script = path.join(HARNESS_ROOT, "scripts", "extract_content.py")
+    const child = spawn("py.exe", ["-3.11", script, "--max-chars", String(maxChars), sourcePath], {
+      cwd: HARNESS_ROOT, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    })
+    let stdout = ""
+    let stderr = ""
+    const abort = () => child.kill()
+    signal?.addEventListener("abort", abort, { once: true })
+    child.stdout.on("data", chunk => { stdout += chunk.toString("utf8") })
+    child.stderr.on("data", chunk => { stderr += chunk.toString("utf8") })
+    child.on("error", reject)
+    child.on("close", code => {
+      signal?.removeEventListener("abort", abort)
+      if (code !== 0) return reject(new Error(stderr.trim() || `content extraction exited with code ${code}`))
+      try {
+        const data = JSON.parse(stdout)
+        const fallback = data.needsVisionOcr
+          ? `\nLow text density: inspect these rendered pages one at a time with vision/OCR, persist each page's findings, and never reload completed pages: ${data.renderedPages.join(", ")}`
+          : ""
+        resolve(`[content cache=${data.cache}; hit=${data.cacheHit}; truncated=${data.truncated}]${fallback}\n${data.text}`)
+      } catch (error) {
+        reject(new Error(`content extraction returned invalid JSON: ${error.message}`))
+      }
+    })
+  })
+}
+
 export const QwenHarnessPlugin = async () => ({
   "tool.execute.before": async (input, output) => {
     guardRepeatedShellCall(input, output)
@@ -97,6 +126,16 @@ export const QwenHarnessPlugin = async () => ({
     output.maxOutputTokens = Math.min(output.maxOutputTokens ?? 4096, 4096)
   },
   tool: {
+    document_read: tool({
+      description: "Extract text from a local document into a persistent hash-addressed UTF-8 cache. Use this instead of read for PDFs or other large/binary documents; repeated calls reuse the cache across compaction. Missing free parser adapters should be added through capability-recovery.",
+      args: {
+        path: tool.schema.string().describe("Absolute path to the source file."),
+        maxChars: tool.schema.number().int().min(1000).max(100000).optional().describe("Maximum returned characters; default 50000."),
+      },
+      async execute(args, context) {
+        return extractContent(args.path, args.maxChars ?? 50000, context.abort)
+      },
+    }),
     websearch: tool({
       description: "Search the public web for current information using DuckDuckGo. Free and requires no API key. Returns titles, URLs, and snippets; use webfetch to read a result in detail.",
       args: {

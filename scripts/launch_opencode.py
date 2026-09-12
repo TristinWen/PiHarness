@@ -63,10 +63,18 @@ def configure(model: Path, context_window: int) -> Path:
             }
         },
         "permission": {
+            "read": {"*": "allow", "*.pdf": "deny", "*.PDF": "deny"},
             "edit": "allow",
-            "bash": "allow",
+            "bash": {
+                "*": "allow",
+                "* && *": "deny",
+                "* || *": "deny",
+                "*pdf*": "deny",
+                "*PDF*": "deny",
+            },
             "websearch": "allow",
             "webfetch": "allow",
+            "document_read": "allow",
             "skill": "allow",
             "task": "deny",
             "todowrite": "deny",

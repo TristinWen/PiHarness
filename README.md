@@ -130,6 +130,9 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - OpenCode 服务与待处理项目可以位于不同目录；`external_directory` 已显式允许，因此用户指定 `D:\UOL\...` 等外部工作区后，后台 Goal 不会因无交互权限询问而自动拒绝读取。
 - 不常驻 Context7 MCP：实测它会让每次请求额外增加约 1555 输入 tokens。改用 `library-docs` Skill 调度现有 `websearch + webfetch` 查询官方文档，只在需要时产生上下文成本。
 - 内置通用能力恢复策略：遇到缺工具、格式不支持或本机能力不足时，Agent 必须先盘点现有环境、用免费网络搜索寻找开源方案、在项目或用户范围安装最小依赖、验证并重试原任务。只有免费方案和合理降级方案均失败，或确需凭据/付费许可/管理员权限/用户决策时才允许暂停。
+- 大型/二进制资料通过 `document_read` 转为按 SHA-256 缓存的 UTF-8 文本，缓存位于 `.local/content-cache` 并跨 compaction 复用。PDF 的内置 `read` 被路径权限拒绝，防止“附件撑满上下文 -> 压缩 -> 再读附件”的循环；解析器仍按通用能力恢复机制免费按需安装。本地文档内容禁止用网络搜索结果替代。
+- 文档采用混合提取：优先读取原生文本层；仅当每页有效字符密度过低时才缓存渲染 PNG，交给本地视觉模型逐页 OCR。每页结果必须先持久化再处理下一页，避免截图上下文和重复 OCR。
+- Windows 下拒绝包含 Bash `&&`/`||` 的 shell 调用，并禁止 shell 命令直接处理 PDF；这会把本地 PDF 的处理收敛到缓存式 `document_read`，避免小模型在错误命令之间反复试探。
 - 禁用与当前单 GPU 串行方案重复或低收益的内置 `task`、`todowrite`、`lsp`、`question` 工具；独立任务统一走受控的 `isolated_task`。实测完整 Agent 的空请求输入从 11854 降至约 8773 tokens。
 - `.opencode/skills` 提供按需加载的库文档、诊断、验证和发布工作流；完整说明只在相关任务中进入上下文。
 - `.opencode/plugins/qwenharness.js` 注册 `isolated_task` 工具。主 OpenCode 会把独立任务路由到 `scripts/opencode_task.py`，每次启动全新的 `opencode run --pure` 临时 session，最多顺序执行 3 个子任务，默认超时 15 分钟。临时会话使用 `[QwenHarness isolated]` 标题；成功、失败或超时后都会删除真实 OpenCode session，下一次运行还会清理因断电/崩溃遗留的同前缀会话，避免污染 Web UI。结果摘要和被删除的 session ID 记录在 `.local/logs/opencode-router.jsonl`。
