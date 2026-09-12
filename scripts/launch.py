@@ -66,15 +66,15 @@ def main() -> None:
     print("\nLaunch mode:")
     print("  [1] CLI chat")
     print("  [2] llama.cpp web UI")
-    print("  [4] OpenCode Agent")
-    mode = input("Select (default 4): ").strip() or "4"
+    print("  [3] OpenCode Agent")
+    mode = input("Select (default 3): ").strip() or "3"
     scripts = {"1": "launch_llama_cli_chat.py", "2": "launch_llama_ui_chat.py"}
     env = os.environ.copy()
     env.update({"QWENHARNESS_USE_SAVED_SELECTION": "1", "CTX_SIZE": ctx})
     os.environ["CTX_SIZE"] = ctx
     if mode in scripts:
         raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / scripts[mode])], cwd=ROOT, env=env))
-    if mode == "4":
+    if mode == "3":
         raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_opencode.py")], cwd=ROOT, env=env))
     raise RuntimeError("Invalid launch mode.")
 
