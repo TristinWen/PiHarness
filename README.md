@@ -129,7 +129,8 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - 不常驻 Context7 MCP：实测它会让每次请求额外增加约 1555 输入 tokens。改用 `library-docs` Skill 调度现有 `websearch + webfetch` 查询官方文档，只在需要时产生上下文成本。
 - 禁用与当前单 GPU 串行方案重复或低收益的内置 `task`、`todowrite`、`lsp`、`question` 工具；独立任务统一走受控的 `isolated_task`。实测完整 Agent 的空请求输入从 11854 降至约 8773 tokens。
 - `.opencode/skills` 提供按需加载的库文档、诊断、验证和发布工作流；完整说明只在相关任务中进入上下文。
-- `.opencode/plugins/qwenharness.js` 注册 `isolated_task` 工具。主 OpenCode 会把独立任务路由到 `scripts/opencode_task.py`，每次启动全新的 `opencode run --pure` session，最多顺序执行 3 个子任务，默认超时 15 分钟，结果记录在 `.local/logs/opencode-router.jsonl`。
+- `.opencode/plugins/qwenharness.js` 注册 `isolated_task` 工具。主 OpenCode 会把独立任务路由到 `scripts/opencode_task.py`，每次启动全新的 `opencode run --pure` 临时 session，最多顺序执行 3 个子任务，默认超时 15 分钟。临时会话使用 `[QwenHarness isolated]` 标题；成功、失败或超时后都会删除真实 OpenCode session，下一次运行还会清理因断电/崩溃遗留的同前缀会话，避免污染 Web UI。结果摘要和被删除的 session ID 记录在 `.local/logs/opencode-router.jsonl`。
+- Goal 插件的自动 continuation 通过原 session ID 发送，不会创建新的 Goal session。不要在新窗口里输入 `/goal resume` 来续旧目标；应回到原 Goal 会话继续。已完成的主 Goal 会话保留为任务记录，不自动删除，防止丢失用户对话和修改证据。
 - OpenCode 提供免费的 `websearch`：一键部署会自动安装 Python `ddgs`，本地插件通过它搜索 DuckDuckGo，无需 API Key，并以 UTF-8 管道/ASCII JSON 协议返回中文结果，绕过 Windows PowerShell 的 GBK 乱码；启动器同时启用 OpenCode 官方免密搜索能力作为兼容后备。
 - OpenCode 的独立 session 不递归加载插件，避免无限委派和 GPU 并发争抢。
 

@@ -22,7 +22,7 @@ function runPythonTask(root, workspace, task) {
       }
       try {
         const result = JSON.parse(stdout.trim().split(/\r?\n/).at(-1))
-        resolve(`[isolated session ${result.sessionId}; ${result.elapsedMs} ms]\n${result.result}`)
+        resolve(`[isolated task ${result.sessionId}; temporary OpenCode session deleted; ${result.elapsedMs} ms]\n${result.result}`)
       } catch {
         reject(new Error(`isolated OpenCode returned invalid JSON: ${stdout.slice(-1000)}`))
       }
