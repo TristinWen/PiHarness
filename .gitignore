@@ -1,5 +1,8 @@
 .local/
-models/
+models/*
+!models/source/
+models/source/*
+!models/source/.gitkeep
 workspace/
 llama-bin/
 node-bin/
