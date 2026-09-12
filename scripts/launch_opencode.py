@@ -72,6 +72,15 @@ def configure(model: Path, context_window: int) -> Path:
             "todowrite": "deny",
             "lsp": "deny",
             "question": "deny",
+            "doom_loop": "allow",
+            "create_goal": "allow",
+            "get_goal": "allow",
+            "get_goal_history": "allow",
+            "list_all_goals": "allow",
+            "update_goal": "allow",
+            "update_goal_status": "allow",
+            "update_goal_objective": "allow",
+            "clear_goal": "allow",
         },
     }, indent=2), encoding="utf-8")
     return config
