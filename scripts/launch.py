@@ -26,6 +26,8 @@ def choose(items: list[Path], title: str) -> Path:
 
 
 def model_family(name: str) -> str:
+    if name.lower().startswith("rvn-"):
+        return "qwen3.8"
     match = re.search(r"qwen\s*([0-9]+(?:\.[0-9]+)?)", name.lower())
     return f"qwen{match.group(1)}" if match else ""
 

@@ -116,6 +116,8 @@ def valid_gguf(path: Path | None, *, projector: bool) -> bool:
 
 
 def model_family(path: Path) -> str:
+    if path.name.lower().startswith("rvn-"):
+        return "qwen3.8"
     match = re.search(r"qwen\s*([0-9]+(?:\.[0-9]+)?)", path.name.lower())
     return f"qwen{match.group(1)}" if match else ""
 
