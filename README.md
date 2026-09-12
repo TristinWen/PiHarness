@@ -124,6 +124,7 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出。上下文达到 24576 时单步输出和 compaction 预留为 4096；16384 档为 3072；更低档为 2048。
 - OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 保留 4096 tokens。QwenHarness 保留针对小模型优化的短格式 continuation checkpoint，避免压缩后重复总结、输出 `Objective/object` 或遗失下一步。
 - 压缩检查点使用 `TASK` 而不是 `GOAL` 标签，并明确与 Goal 插件状态解耦：普通任务压缩后即使 `get_goal` 返回空，也必须依据检查点的 `NEXT ACTION` 继续，不能把“没有持久 Goal”误判成“没有正在做的任务”。
+- compaction 删除的是对话附件，不是磁盘文件；检查点现在明确要求依据其中的绝对路径、缓存路径和已完成清单重新扫描并继续，不能把 QwenHarness 工作区为空误判成用户项目不存在，也不能要求用户重新上传仍在磁盘上的文件。
 - 固定安装 `@prevalentware/opencode-goal-plugin@0.1.48`。只有用户明确创建长期 Goal 时才持续运行；插件负责持久目标、完成证据、空闲续跑、重启恢复、Plan 模式保护以及轮数/时间/Token/无进展刹车。原先简单的全局 autocontinue 已移除，避免两套续跑控制器冲突。
 - Goal 参数针对本机串行推理设为最多 32 次自动续跑、4 小时、连续 2 次无进展暂停。默认不再设置累计 token 上限，因为多次 compaction 的长任务会重复计入输入 token；用户显式指定的预算仍然生效。启动时，最近一个因旧版继承 80,000 token 而进入 `budgetLimited` 的未完成 Goal 会保留目标和检查点、自动迁移为无默认 token 上限后继续；更旧的暂停任务不会被同时唤醒。
 - Goal 状态工具已显式放行，因此自动续跑不会询问“是否继续”；OpenCode `doom_loop` 则设为 `deny`，插件还会在同一会话第三次执行完全相同的 shell 命令前拦截。这样无需人工确认，也不会用取消安全阀来换取无人值守。
