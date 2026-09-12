@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+import webbrowser
+from pathlib import Path
+
+from llama_chat_common import ROOT, selected_models, start_selected_server
+import restore
+
+
+def configure(model: Path, context_window: int) -> Path:
+    config = ROOT / ".local" / "opencode.json"
+    config.write_text(json.dumps({
+        "$schema": "https://opencode.ai/config.json",
+        "model": f"qwen-local/{restore.MODEL_ID}",
+        "small_model": f"qwen-local/{restore.MODEL_ID}",
+        "compaction": {
+            "auto": True,
+            "prune": True,
+            "reserved": max(4096, int(context_window * 0.28)),
+        },
+        "instructions": [str((ROOT / ".opencode" / "qwenharness-instructions.md").resolve())],
+        "provider": {
+            "qwen-local": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "QwenHarness local llama.cpp",
+                "options": {
+                    "baseURL": f"http://127.0.0.1:{restore.LLAMA_PORT}/v1",
+                    "apiKey": "local-only",
+                },
+                "models": {
+                    restore.MODEL_ID: {
+                        "name": model.name,
+                        "limit": {"context": context_window, "output": 2048},
+                    }
+                },
+            }
+        },
+        "permission": {"edit": "allow", "bash": "allow"},
+    }, indent=2), encoding="utf-8")
+    return config
+
+
+def main() -> None:
+    model, projector = selected_models()
+    if not model:
+        raise RuntimeError("No saved model selection found; start from start.bat")
+    context_window = min(int(os.getenv("CTX_SIZE", str(restore.MAX_CONTEXT_SIZE))), restore.MAX_CONTEXT_SIZE)
+    start_selected_server(model, projector)
+    opencode = restore.install_opencode()
+    config = configure(model, context_window)
+    env = os.environ.copy()
+    env["OPENCODE_CONFIG"] = str(config)
+    env["OPENCODE_CONFIG_CONTENT"] = "{}"
+    url = f"http://127.0.0.1:{restore.OPENCODE_PORT}/"
+    if not restore.port_open(restore.OPENCODE_PORT):
+        restore.spawn(
+            [str(opencode), "serve", "--hostname", "127.0.0.1", "--port", str(restore.OPENCODE_PORT)],
+            "opencode.log",
+            "opencode-error.log",
+            env,
+        )
+        restore.wait_http(url)
+    print(f"OpenCode Web UI ready with local llama.cpp model: {model.name}")
+    print(f"OpenCode Web UI: {url}")
+    webbrowser.open(url)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        print("\nCancelled.")
+        raise SystemExit(1)
+    except Exception as error:
+        print(f"\n[ERROR] {error}")
+        raise SystemExit(1)

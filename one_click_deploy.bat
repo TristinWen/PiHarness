@@ -11,7 +11,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo Deployment complete. Choose a model and launch mode.
+echo Deployment complete. Choose a model; press Enter at the launch menu for the default OpenCode Agent Web UI.
 py.exe -3.11 "%~dp0scripts\launch.py"
 if errorlevel 1 pause
 exit /b %errorlevel%

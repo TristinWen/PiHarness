@@ -5,12 +5,10 @@ import os
 import re
 import subprocess
 import sys
-import time
-import urllib.request
-import webbrowser
 from pathlib import Path
 
-from llama_chat_common import ROOT, available_models, start_selected_server
+from llama_chat_common import ROOT, available_models
+import restore
 
 
 def choose(items: list[Path], title: str) -> Path:
@@ -50,16 +48,7 @@ def context_size(model: Path) -> str:
     override = os.getenv("CTX_SIZE")
     if override:
         return override
-    return "8192" if model.stat().st_size > 6_500_000_000 else "24576"
-
-
-def harness_url() -> str:
-    log = ROOT / ".local" / "logs" / "deepseek-harness.log"
-    if log.is_file():
-        matches = re.findall(r"http://127\.0\.0\.1:3080/\?token=\S+", log.read_text(encoding="utf-8", errors="replace"))
-        if matches:
-            return matches[-1]
-    return "http://127.0.0.1:3080"
+    return "8192" if model.stat().st_size > 6_500_000_000 else str(restore.MAX_CONTEXT_SIZE)
 
 
 def main() -> None:
@@ -77,25 +66,17 @@ def main() -> None:
     print("\nLaunch mode:")
     print("  [1] CLI chat")
     print("  [2] llama.cpp web UI")
-    print("  [3] QwenHarness agent")
-    mode = input("Select: ").strip()
+    print("  [4] OpenCode Agent")
+    mode = input("Select (default 4): ").strip() or "4"
     scripts = {"1": "launch_llama_cli_chat.py", "2": "launch_llama_ui_chat.py"}
     env = os.environ.copy()
     env.update({"QWENHARNESS_USE_SAVED_SELECTION": "1", "CTX_SIZE": ctx})
     os.environ["CTX_SIZE"] = ctx
     if mode in scripts:
         raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / scripts[mode])], cwd=ROOT, env=env))
-    if mode != "3":
-        raise RuntimeError("Invalid launch mode.")
-
-    start_selected_server(model, projector)
-    result = subprocess.run([sys.executable, str(ROOT / "restore.py")], cwd=ROOT, env=env)
-    if result.returncode:
-        raise RuntimeError("Harness startup failed. Check .local/logs.")
-    url = harness_url()
-    print(f"Opening: {url}")
-    webbrowser.open(url)
-    time.sleep(3)
+    if mode == "4":
+        raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_opencode.py")], cwd=ROOT, env=env))
+    raise RuntimeError("Invalid launch mode.")
 
 
 if __name__ == "__main__":

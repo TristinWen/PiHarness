@@ -18,8 +18,7 @@ LOGS = LOCAL / "logs"
 MODELS = ROOT / "models" / "source"
 WORKSPACE = ROOT / "workspace"
 LLAMA_DIR = ROOT / "llama-bin"
-HARNESS = LOCAL / "harness"
-DSH_HOME = LOCAL / "harness-home"
+OPENCODE = LOCAL / "opencode"
 DEFAULT_MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
 DEFAULT_MMPROJ = MODELS / "mmproj-Qwen3.5-9B-heretic-Q8_0.gguf"
 DEFAULT_MODEL_URL = "https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/Qwen3.5-9B-heretic-Q4_K_M.gguf?download=true"
@@ -28,7 +27,8 @@ DEFAULT_MODEL_SHA256 = "5245e9284f3d07139b0425bd0372e9436044a326c7a7347980bf3ad0
 DEFAULT_MMPROJ_SHA256 = "70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce037bd2f67"
 MODEL_SELECTION = LOCAL / "model-selection.json"
 MODEL_ID = "qwen3.5-9b-heretic-vision"
-LLAMA_PORT, HARNESS_PORT = 18080, 3080
+MAX_CONTEXT_SIZE = 24576
+LLAMA_PORT, OPENCODE_PORT = 18080, 4096
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
@@ -55,6 +55,10 @@ def port_open(port: int) -> bool:
     with socket.socket() as sock:
         sock.settimeout(0.4)
         return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def context_size() -> int:
+    return min(int(os.getenv("CTX_SIZE", str(MAX_CONTEXT_SIZE))), MAX_CONTEXT_SIZE)
 
 
 def wait_http(url: str, seconds: int = 180, accepted: tuple[int, ...] = (200,)) -> None:
@@ -228,126 +232,31 @@ def cuda_llama() -> Path:
     return cuda_llama()
 
 
-def node_runtime() -> tuple[Path, Path]:
-    node_dir = ROOT / "node-bin" / "node-v24.20.0-win-x64"
-    node = node_dir / "node.exe"
-    npm = node_dir / "npm.cmd"
-    if node.exists() and npm.exists():
-        return node, node_dir / "npm.cmd"
-    system_node = command("node.exe")
-    if system_node:
-        system_npm = system_node.parent / "npm.cmd"
-        version = run([system_node, "--version"], capture=True).stdout.strip().lstrip("v")
-        if int(version.split(".")[0]) >= 20 and system_npm.exists():
-            return system_node, system_npm
-    if not node.exists() or not npm.exists():
-        archive = LOCAL / "downloads" / "node.zip"
-        download("https://nodejs.org/dist/v24.20.0/node-v24.20.0-win-x64.zip", archive)
-        node_dir.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(archive) as package:
-            package.extractall(node_dir.parent)
-    return node, node_dir / "npm.cmd"
-
-
-def install_harness(npm: Path) -> Path:
-    dsh = HARNESS / "node_modules" / ".bin" / "dsh.cmd"
-    if not dsh.exists() and command("dsh.cmd"):
-        return command("dsh.cmd")
-    if not dsh.exists():
-        run([npm, "install", "--prefix", HARNESS, "@deepseek-ai/dsh@latest"])
-    return dsh
-
-
-def configure_harness(vision: bool = True, context_window: int = 24576) -> None:
-    plugin_source = ROOT / "plugins" / "dsh-isolated-task"
-    plugin_target = HARNESS / "node_modules" / "@local" / "dsh-isolated-task"
-    if plugin_target.exists():
-        shutil.rmtree(plugin_target)
-    plugin_target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(plugin_source, plugin_target)
-    plugin_url = (plugin_target / "index.js").resolve().as_uri()
-
-    source = HARNESS / "node_modules" / "@deepseek-ai" / "dsh-agent-presets" / "presets" / "minimal"
-    preset = DSH_HOME / ".agent-presets" / "local-efficient"
-    if preset.exists():
-        shutil.rmtree(preset)
-    shutil.copytree(source, preset)
-    agent = preset / "agent.cordis.yml"
-    text = agent.read_text(encoding="utf-8")
-    text = text.replace(
-        "text: You are a helpful software engineer assistant.",
-        'text: "You are a concise autonomous local assistant. Never reveal reasoning or use thinking mode. Continue until complete, but stop immediately once the requested result is verified. Keep shell and editor output minimal. Inspect file type and size before reading, use format-aware parsers for binary documents, and never emit raw binary. Every command must be non-interactive: for ffmpeg, git, package managers, and file operations use flags such as -y, -f, -nostdin, or equivalent so no hidden confirmation can wait for input. Before rerunning a command, inspect whether the requested output already exists and verify it; never delete a plausible successful output merely to retry. After a timeout, first inspect the process and output file because the command may have completed or may be waiting for input. For media, use ffprobe for duration/stream verification rather than interpreting ffmpeg progress timestamps; retry at most once and only with concrete evidence of failure. Preserve this main session for conversation-dependent work. Use isolated_task first for self-contained Git history or status queries, file statistics or inspection, ffprobe or media checks, format conversion, and bounded analysis that needs no prior conversation. Give it one complete task, or split broad independent work into 2-3 standalone subtasks in one call; each must include its own paths and output requirements. Use returned results without repeating the work. Never recursively split inside a child session. Do not isolate tiny direct answers, follow-ups that depend on chat history, or work whose edits depend on the current decision chain. Before context compaction, persist durable requirements, decisions, progress, next steps, and verification evidence in a concise workspace checkpoint; reread it when needed."',
-    )
-    text = text.replace("maxOutputChars: 16000", "maxOutputChars: 4096")
-    text = text.replace("timeoutMs: 300000", "timeoutMs: 180000")
-    text += f"""
-
-- id: isolated-task
-  name: '{plugin_url}'
-  config:
-    routerPath: !!js process.env.DSH_SESSION_ROUTER
-    pythonCommand: py.exe
-    pythonArgs: ['-3.11']
-    timeoutMs: 930000
-    routerTimeoutSeconds: 900
-    maxOutputChars: 8192
-
-- id: repeat-tool-reminder
-  name: '@deepseek-ai/dsh-repeat-tool-reminder'
-  config:
-    thresholds: [2, 3]
-    argumentsPreviewChars: 300
-
-- id: compaction
-  name: cordis:group
-  group: true
-  isolate:
-    compaction: true
-    toolResultPruner: true
-  config:
-    - id: compaction-basic
-      name: '@deepseek-ai/dsh-compaction-basic'
-      config:
-        thresholdRatio: 0.72
-        retainTokens: 4096
-        maxTokens: 1024
-        compactionRetries: 0
-        maxOverflowRetries: 1
-    - id: command-compact
-      name: '@deepseek-ai/dsh-command-compact'
-    - id: tool-result-pruner
-      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-      config:
-        thresholdChars: 4096
-        headChars: 2048
-        tailChars: 512
-"""
-    agent.write_text(text, encoding="utf-8")
-    (preset / "preset.yml").write_text(
-        "name: Local Efficient Mode\ndescription: Minimal direct tools, automatic compaction, durable checkpoints, and bounded output for reliable long sessions.\norder: 1\n", encoding="utf-8"
-    )
-    inputs = "[text, image]" if vision else "[text]"
-    settings = f"""agent-default-model:
-  provider: local-vision
-  model: {MODEL_ID}
-agent-presets:
-  default: local-efficient
-llm-pi-ai:
-  providers:
-    local-vision:
-      displayName: Local Qwen3.5 Heretic Vision
-      apiKeyEnv: LOCAL_LLM_API_KEY
-      api: openai-completions
-      baseURL: http://127.0.0.1:{LLAMA_PORT}/v1
-      defaultInput: {inputs}
-      models:
-        - id: {MODEL_ID}
-          contextWindow: {context_window}
-          maxTokens: 2048
-          input: {inputs}
-"""
-    DSH_HOME.mkdir(parents=True, exist_ok=True)
-    (DSH_HOME / "settings.yaml").write_text(settings, encoding="utf-8")
+def install_opencode() -> Path:
+    opencode = OPENCODE / "opencode.exe"
+    if opencode.exists() and opencode.stat().st_size > 100_000:
+        return opencode
+    release = json.loads(urllib.request.urlopen(
+        urllib.request.Request("https://api.github.com/repos/anomalyco/opencode/releases/latest",
+                               headers={"User-Agent": "QwenHarness-restore"}), timeout=30
+    ).read().decode("utf-8"))
+    assets = {asset["name"]: asset["browser_download_url"] for asset in release["assets"]}
+    url = assets.get("opencode-windows-x64.zip")
+    if not url:
+        raise RuntimeError("OpenCode Windows x64 release asset was not found.")
+    archive = LOCAL / "downloads" / "opencode-windows-x64.zip"
+    download(url, archive)
+    if OPENCODE.exists():
+        shutil.rmtree(OPENCODE)
+    OPENCODE.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as package:
+        package.extractall(OPENCODE)
+    candidates = list(OPENCODE.rglob("opencode.exe"))
+    if not candidates:
+        raise RuntimeError("OpenCode archive did not contain opencode.exe")
+    if candidates[0] != opencode:
+        shutil.copy2(candidates[0], opencode)
+    return opencode
 
 
 def spawn(args: list[str | Path], stdout_name: str, stderr_name: str, env: dict[str, str] | None = None) -> None:
@@ -365,16 +274,13 @@ def main() -> None:
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
     ensure_default_models()
     llama = cuda_llama()
-    _, npm = node_runtime()
-    dsh = install_harness(npm)
     model, mmproj = resolve_models()
-    context_window = int(os.getenv("CTX_SIZE", "24576"))
-    configure_harness(mmproj is not None, context_window)
+    opencode = install_opencode()
 
     if not port_open(LLAMA_PORT):
         server_args = [
             llama, "-m", model, "--alias", MODEL_ID, "--host", "127.0.0.1",
-            "--port", str(LLAMA_PORT), "--ctx-size", os.getenv("CTX_SIZE", "24576"), "--parallel", "1", "--n-gpu-layers", "99",
+            "--port", str(LLAMA_PORT), "--ctx-size", str(context_size()), "--parallel", "1", "--n-gpu-layers", "99",
             "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on",
             "--image-min-tokens", "1024", "--jinja", "--reasoning", "off", "--ui", "--context-shift",
         ]
@@ -387,21 +293,12 @@ def main() -> None:
         spawn([sys.executable, ROOT / "scripts" / "llama_ui_proxy.py"], "llama-ui-proxy.log", "llama-ui-proxy-error.log")
     wait_http("http://127.0.0.1:18081/proxy-health")
 
-    env = os.environ.copy()
-    env.update({
-        "DSH_HOME": str(DSH_HOME),
-        "LOCAL_LLM_API_KEY": "local-only",
-        "DSH_SESSION_ROUTER": str(ROOT / "scripts" / "sdk_task.py"),
-        "DSH_ISOLATED_TASK_PLUGIN": str(HARNESS / "node_modules" / "@local" / "dsh-isolated-task" / "index.js"),
-    })
-    if not port_open(HARNESS_PORT):
-        spawn([dsh, "web", "--no-open"], "deepseek-harness.log", "deepseek-harness-error.log", env)
-    wait_http(f"http://127.0.0.1:{HARNESS_PORT}", accepted=(200, 401))
     print("\nRESTORE COMPLETE")
     print(f"llama.cpp: http://127.0.0.1:{LLAMA_PORT}")
     print("llama.cpp UI + memory proxy: http://127.0.0.1:18081")
-    print(f"Harness: http://127.0.0.1:{HARNESS_PORT}")
-    print("Harness defaults: local llama model + Local Efficient Mode (create a new conversation to apply them).")
+    print(f"OpenCode: {opencode}")
+    print(f"OpenCode Web UI: http://127.0.0.1:{OPENCODE_PORT}")
+    print("OpenCode is configured as the default agent; start.bat opens its Web UI by default.")
 
 
 if __name__ == "__main__":

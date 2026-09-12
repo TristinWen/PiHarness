@@ -1,0 +1,73 @@
+import { spawn } from "node:child_process"
+import { tool } from "@opencode-ai/plugin"
+import path from "node:path"
+
+function runPythonTask(root, workspace, task) {
+  return new Promise((resolve, reject) => {
+    const script = path.join(root, "scripts", "opencode_task.py")
+    const child = spawn("py.exe", ["-3.11", script, "--json", "--workspace", workspace, task], {
+      cwd: root,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    let stdout = ""
+    let stderr = ""
+    child.stdout.on("data", chunk => { stdout += chunk.toString("utf8").slice(-12000) })
+    child.stderr.on("data", chunk => { stderr += chunk.toString("utf8").slice(-4000) })
+    child.on("error", reject)
+    child.on("close", code => {
+      if (code !== 0) {
+        reject(new Error(stderr.trim() || `isolated OpenCode exited with code ${code}`))
+        return
+      }
+      try {
+        const result = JSON.parse(stdout.trim().split(/\r?\n/).at(-1))
+        resolve(`[isolated session ${result.sessionId}; ${result.elapsedMs} ms]\n${result.result}`)
+      } catch {
+        reject(new Error(`isolated OpenCode returned invalid JSON: ${stdout.slice(-1000)}`))
+      }
+    })
+  })
+}
+
+export const QwenHarnessPlugin = async () => ({
+  "chat.params": async (_input, output) => {
+    output.options.chat_template_kwargs = { enable_thinking: false }
+  },
+  tool: {
+    isolated_task: tool({
+      description: "Run a self-contained one-shot task in a fresh OpenCode session so intermediate tool calls do not consume this conversation context. Use for independent Git queries, file inspection/statistics, ffprobe/media checks, format conversion, and bounded analysis. Do not use for tasks that depend on the current conversation or ongoing edit decisions.",
+      args: {
+        task: tool.schema.string().optional().describe("One complete standalone task including paths, constraints, and output requirements."),
+        subtasks: tool.schema.array(tool.schema.string()).max(3).optional().describe("Up to three independent tasks; they run sequentially in fresh sessions."),
+      },
+      async execute(args, context) {
+        if (args.task && args.subtasks) throw new Error("provide task or subtasks, not both")
+        const tasks = args.subtasks ?? (args.task ? [args.task] : [])
+        if (!tasks.length) throw new Error("task or subtasks is required")
+        const root = context.worktree ?? context.directory
+        const workspace = context.directory
+        const results = []
+        for (const task of tasks) {
+          if (!task.trim()) throw new Error("every isolated task must be non-empty")
+          results.push(await runPythonTask(root, workspace, task))
+        }
+        return results.join("\n\n---\n\n")
+      },
+    }),
+  },
+  "experimental.session.compacting": async (_input, output) => {
+    output.context.push(`
+## QwenHarness durable continuation requirements
+
+Before compaction, preserve:
+- the user's exact goal and acceptance criteria
+- decisions, constraints, and important preferences
+- files changed or being inspected, with relevant symbols or line areas
+- commands run and verification evidence
+- blockers, open questions, and the next concrete steps
+
+Keep the summary concise and actionable. Do not include hidden reasoning. After compaction, reread the durable checkpoint in the workspace when one exists.
+`)
+  },
+})
