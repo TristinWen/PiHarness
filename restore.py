@@ -68,6 +68,65 @@ def ensure_python_dependencies() -> None:
         run([sys.executable, "-m", "pip", "install", "ddgs>=9,<10"])
 
 
+def migrate_legacy_goal_budgets() -> list[str]:
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or (os.environ.get("APPDATA", "") if os.name == "nt" else Path.home() / ".local" / "share"))
+    state_file = data_home / "opencode-goal-plugin" / "goals.json"
+    if not state_file.is_file():
+        return []
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"Warning: could not inspect legacy Goal state: {error}")
+        return []
+    migration_detail = "Removed the legacy inherited 80000-token budget and resumed automatically."
+    migrated_active = [goal for goal in state.get("goals", {}).values()
+                       if goal.get("status") == "active"
+                       and any(item.get("detail") == migration_detail for item in goal.get("history", []))]
+    migrated_active.sort(key=lambda goal: goal.get("createdAt", 0), reverse=True)
+    for stale in migrated_active[1:]:
+        stale.update({
+            "status": "budgetLimited", "tokenBudget": 80000,
+            "stopReason": "legacy token budget remains paused; a newer Goal was migrated",
+            "budgetWrapupSent": True,
+            "lastStatus": "Kept paused because a newer legacy-limited Goal was resumed.",
+        })
+    migration_state = state.setdefault("qwenHarness", {})
+    if migration_state.get("legacy80000Migration") == 1:
+        if len(migrated_active) > 1:
+            temporary = state_file.with_suffix(".json.tmp")
+            temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temporary, state_file)
+        return []
+    candidates = [goal for goal in state.get("goals", {}).values()
+                  if goal.get("status") == "budgetLimited" and goal.get("tokenBudget") == 80000
+                  and goal.get("closedAt") is None
+                  and str(goal.get("stopReason", "")).startswith("token budget reached")]
+    candidates.sort(key=lambda goal: goal.get("updatedAt", 0), reverse=True)
+    migrated: list[str] = []
+    now = int(time.time())
+    for goal in candidates[:1]:
+        goal.update({
+            "status": "active", "tokenBudget": None, "maxAutoTurns": 32,
+            "maxDurationSeconds": 14400, "budgetWrapupSent": False,
+            "stopReason": None, "updatedAt": now,
+            "lastStatus": "Migrated from the legacy inherited 80000-token limit; continuation is active.",
+            "awaitingContinuationProgress": False,
+        })
+        goal.setdefault("history", []).append({
+            "type": "resumed",
+            "detail": migration_detail,
+            "timestamp": now,
+        })
+        migrated.append(str(goal.get("sessionID", "")))
+    migration_state["legacy80000Migration"] = 1
+    temporary = state_file.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, state_file)
+    if migrated:
+        print(f"Migrated and resumed {len(migrated)} Goal(s) from the legacy 80000-token default.")
+    return migrated
+
+
 def port_open(port: int) -> bool:
     import socket
     with socket.socket() as sock:

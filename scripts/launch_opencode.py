@@ -28,13 +28,13 @@ def configure(model: Path, context_window: int) -> Path:
             {
                 "auto_continue": True,
                 "defer_while_tasks_active": True,
-                "max_auto_turns": 12,
+                "max_auto_turns": 32,
                 "min_continue_interval_seconds": 5,
                 "max_turn_time": 600,
                 "max_task_block_seconds": 900,
                 "max_prompt_failures": 3,
-                "default_token_budget": 80000,
-                "max_goal_duration_seconds": 3600,
+                "default_token_budget": None,
+                "max_goal_duration_seconds": 14400,
                 "no_progress_token_threshold": 128,
                 "max_no_progress_turns": 2,
                 "restricted_agents": ["plan"],
@@ -73,6 +73,7 @@ def configure(model: Path, context_window: int) -> Path:
             "lsp": "deny",
             "question": "deny",
             "doom_loop": "deny",
+            "external_directory": "allow",
             "create_goal": "allow",
             "get_goal": "allow",
             "get_goal_history": "allow",
@@ -94,6 +95,7 @@ def main() -> None:
     start_selected_server(model, projector)
     restore.ensure_python_dependencies()
     restore.ensure_opencode_plugins()
+    resumed_goal_sessions = restore.migrate_legacy_goal_budgets()
     opencode = restore.install_opencode()
     config = configure(model, context_window)
     env = os.environ.copy()
@@ -112,6 +114,15 @@ def main() -> None:
             env,
         )
         restore.wait_http(url)
+    for session_id in resumed_goal_sessions:
+        if not session_id:
+            continue
+        restore.spawn(
+            [str(opencode), "run", "--attach", url, "--session", session_id,
+             "Continue the active Goal from its persisted checkpoint now. Do not ask whether to continue."],
+            f"goal-resume-{session_id}.log", f"goal-resume-{session_id}-error.log", env,
+        )
+        print(f"Resumed legacy-limited Goal in its existing session: {session_id}")
     print(f"OpenCode Web UI ready with local llama.cpp model: {model.name}")
     print(f"OpenCode Web UI: {url}")
     webbrowser.open(url)
