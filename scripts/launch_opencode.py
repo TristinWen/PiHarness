@@ -11,6 +11,7 @@ import restore
 
 
 def configure(model: Path, context_window: int) -> Path:
+    output_limit = 4096 if context_window >= 24576 else 3072 if context_window >= 16384 else 2048
     config = ROOT / ".local" / "opencode.json"
     config.write_text(json.dumps({
         "$schema": "https://opencode.ai/config.json",
@@ -19,7 +20,7 @@ def configure(model: Path, context_window: int) -> Path:
         "compaction": {
             "auto": True,
             "prune": True,
-            "reserved": 4096,
+            "reserved": output_limit,
         },
         "instructions": [str((ROOT / ".opencode" / "qwenharness-instructions.md").resolve())],
         "plugin": [[
@@ -56,7 +57,7 @@ def configure(model: Path, context_window: int) -> Path:
                             "input": ["text", "image"],
                             "output": ["text"],
                         },
-                        "limit": {"context": context_window, "output": 4096},
+                        "limit": {"context": context_window, "output": output_limit},
                     }
                 },
             }

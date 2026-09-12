@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import ctypes
 import json
 import os
 import re
@@ -36,7 +37,7 @@ DEFAULT_MODEL_SHA256 = "5245e9284f3d07139b0425bd0372e9436044a326c7a7347980bf3ad0
 DEFAULT_MMPROJ_SHA256 = "70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce037bd2f67"
 MODEL_SELECTION = LOCAL / "model-selection.json"
 MODEL_ID = "qwen3.5-9b-heretic-vision"
-MAX_CONTEXT_SIZE = 24576
+MAX_CONTEXT_SIZE = 49152
 LLAMA_PORT, OPENCODE_PORT = 18080, 4096
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -74,8 +75,72 @@ def port_open(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
-def context_size() -> int:
-    return min(int(os.getenv("CTX_SIZE", str(MAX_CONTEXT_SIZE))), MAX_CONTEXT_SIZE)
+def gpu_memory_mb() -> int:
+    try:
+        result = subprocess.run(
+            ["nvidia-smi.exe", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            check=True, capture_output=True, text=True, timeout=10,
+        )
+        return int(result.stdout.strip().splitlines()[0])
+    except (OSError, ValueError, subprocess.SubprocessError, IndexError):
+        return 0
+
+
+def system_memory_mb() -> int:
+    if os.name != "nt":
+        return 0
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [
+            ("length", ctypes.c_ulong), ("memory_load", ctypes.c_ulong),
+            ("total_physical", ctypes.c_ulonglong), ("available_physical", ctypes.c_ulonglong),
+            ("total_page_file", ctypes.c_ulonglong), ("available_page_file", ctypes.c_ulonglong),
+            ("total_virtual", ctypes.c_ulonglong), ("available_virtual", ctypes.c_ulonglong),
+            ("available_extended_virtual", ctypes.c_ulonglong),
+        ]
+
+    status = MemoryStatus()
+    status.length = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return 0
+    return int(status.total_physical / 1024**2)
+
+
+def recommended_context_size(model: Path | None = None) -> int:
+    vram = gpu_memory_mb()
+    ram = system_memory_mb()
+    model_bytes = model.stat().st_size if model and model.is_file() else 0
+
+    if vram >= 15_000 and ram >= 30_000:
+        recommended = 49152
+    elif vram >= 11_000 and ram >= 23_000:
+        recommended = 32768
+    elif vram >= 7_500 and ram >= 15_000:
+        recommended = 24576
+    elif vram >= 5_500 and ram >= 11_000:
+        recommended = 16384
+    else:
+        recommended = 8192
+
+    # Large weights leave less VRAM/RAM headroom for KV cache and vision.
+    if model_bytes > 6_500_000_000 and vram < 11_000:
+        recommended = min(recommended, 16384)
+    return recommended
+
+
+def context_size(model: Path | None = None) -> int:
+    override = os.getenv("CTX_SIZE")
+    selected = int(override) if override else recommended_context_size(model)
+    return min(max(selected, 4096), MAX_CONTEXT_SIZE)
+
+
+def print_hardware_profile(model: Path | None = None) -> None:
+    vram = gpu_memory_mb()
+    ram = system_memory_mb()
+    selected = context_size(model)
+    source = "CTX_SIZE override" if os.getenv("CTX_SIZE") else "automatic profile"
+    print(f"Hardware profile: VRAM {vram or 'unknown'} MiB, RAM {ram or 'unknown'} MiB")
+    print(f"Context window: {selected} tokens ({source})")
 
 
 def wait_http(url: str, seconds: int = 180, accepted: tuple[int, ...] = (200,)) -> None:
@@ -449,12 +514,13 @@ def main() -> None:
     ensure_default_models()
     llama = cuda_llama()
     model, mmproj = resolve_models()
+    print_hardware_profile(model)
     opencode = install_opencode()
 
     if not port_open(LLAMA_PORT):
         server_args = [
             llama, "-m", model, "--alias", MODEL_ID, "--host", "127.0.0.1",
-            "--port", str(LLAMA_PORT), "--ctx-size", str(context_size()), "--parallel", "1", "--n-gpu-layers", "99",
+            "--port", str(LLAMA_PORT), "--ctx-size", str(context_size(model)), "--parallel", "1", "--n-gpu-layers", "99",
             "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on",
             "--image-min-tokens", "1024", "--jinja", "--reasoning", "off", "--ui", "--context-shift",
         ]

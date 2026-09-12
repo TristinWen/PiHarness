@@ -119,7 +119,7 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
     if healthy():
         current = active_model()
         configuration = active_configuration()
-        expected = (projector is not None, restore.context_size())
+        expected = (projector is not None, restore.context_size(model))
         if current and current == model and configuration == expected:
             print(f"[OK] Reusing llama-server with {current.name}")
             return False
@@ -130,7 +130,7 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
     command = [
         str(llama), "--model", str(model), "--alias", MODEL_ALIAS,
         "--host", "127.0.0.1", "--port", str(restore.LLAMA_PORT),
-        "--ctx-size", str(restore.context_size()), "--parallel", "1",
+        "--ctx-size", str(restore.context_size(model)), "--parallel", "1",
         "--n-gpu-layers", "99", "--cache-type-k", "q4_0", "--cache-type-v", "q4_0",
         "--flash-attn", "on", "--image-min-tokens", "1024", "--jinja",
         "--reasoning", "off", "--ui", "--context-shift",

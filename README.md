@@ -119,8 +119,9 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - OpenCode 二进制安装在 `.local/opencode/opencode.exe`，当前启动器使用 `opencode web`，Web UI 监听 `127.0.0.1:4096`。
 - `.local/opencode.json` 使用本地 `qwen-local` OpenAI-compatible provider，底层仍是共享的 `llama-server`，不会额外加载第二个模型服务。
 - OpenCode 模型默认声明 `text + image` 输入、文本输出和附件能力；启动器会把视觉能力写入生成的 provider 配置，避免 Web UI 把图片过滤掉。
-- 当前优化目标设备为 RTX 4070 Laptop 8GB、16GB RAM、i7-13650HX。Qwen3.5 9B Q4_K_M 的稳定上下文上限配置为 24576 tokens；OpenCode 的模型 limit 与 llama-server 使用同一值，超过阈值由自动 compaction 处理。
-- llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出；单步输出上限为 4096 tokens，为复杂工具调用和代码生成保留余量，自动压缩预留 4096 tokens。
+- 启动器根据实际 NVIDIA 显存、系统内存和模型文件大小动态选择上下文，不绑定 GPU 型号；RTX 3070 8GB 与 RTX 4070 Laptop 8GB 在 16GB 系统内存和默认 9B Q4 模型下都会选择经过验证的 24576 tokens。OpenCode 的模型 limit 与 llama-server 始终使用同一值。
+- 自动档位为：低配/未知硬件 8192，6GB 显存与 12GB RAM 16384，8GB 显存与 16GB RAM 24576，12GB 显存与 24GB RAM 32768，16GB 显存与 32GB RAM 49152。超过约 6.5GB 的模型在不足 12GB 显存时自动限制到 16384。可用 `CTX_SIZE` 覆盖，最终值限制在 4096–49152。
+- llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出。上下文达到 24576 时单步输出和 compaction 预留为 4096；16384 档为 3072；更低档为 2048。
 - OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 保留 4096 tokens。QwenHarness 保留针对小模型优化的短格式 continuation checkpoint，避免压缩后重复总结、输出 `Objective/object` 或遗失下一步。
 - 固定安装 `@prevalentware/opencode-goal-plugin@0.1.48`。只有用户明确创建长期 Goal 时才持续运行；插件负责持久目标、完成证据、空闲续跑、重启恢复、Plan 模式保护以及轮数/时间/Token/无进展刹车。原先简单的全局 autocontinue 已移除，避免两套续跑控制器冲突。
 - Goal 参数针对本机串行推理收紧为最多 12 次自动续跑、80,000 token、1 小时、连续 2 次无进展暂停；普通任务不会因此自动循环。
@@ -162,7 +163,7 @@ OpenCode 只在新建会话时读取默认模型和配置。完成还原或修�
 
 ## 已验证基线
 
-本规范当前针对 NVIDIA RTX 4070 Laptop 8GB、16GB RAM、i7-13650HX、Windows、Qwen3.5-9B Heretic Q4_K_M 优化。24,576 token 上下文使用单并发、全 GPU offload、Q4 KV cache 和 Flash Attention；关闭模型原生 thinking，把有限输出预算用于工具选择、证据验证和多轮 Goal 执行。
+本规范支持按实际硬件动态配置，并已在 NVIDIA RTX 4070 Laptop 8GB、16GB RAM、i7-13650HX 上验证；另一台 RTX 3070 8GB 设备会按其实际系统内存与模型大小选择同一套档位。8GB/16GB 默认档使用 24,576 token、单并发、全 GPU offload、Q4 KV cache 和 Flash Attention；关闭模型原生 thinking，把有限输出预算用于工具选择、证据验证和多轮 Goal 执行。
 
 ## 上游项目
 

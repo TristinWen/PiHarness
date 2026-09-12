@@ -47,9 +47,8 @@ def save_selection(model: Path, projector: Path | None) -> None:
 def context_size(model: Path) -> str:
     override = os.getenv("CTX_SIZE")
     if override:
-        return override
-    # For systems with 16GB+ RAM and 6GB+ VRAM, enable larger context
-    return "16384" if model.stat().st_size > 6_500_000_000 else str(restore.MAX_CONTEXT_SIZE)
+        return str(restore.context_size(model))
+    return str(restore.recommended_context_size(model))
 
 
 def main() -> None:
@@ -61,6 +60,7 @@ def main() -> None:
     projector = matching_projector(model, projectors)
     save_selection(model, projector)
     ctx = context_size(model)
+    restore.print_hardware_profile(model)
     print(f"\nSelected model: {model.name}")
     print(f"Vision projector: {projector.name if projector else 'OFF (text only)'}")
     print(f"Context size: {ctx}")
