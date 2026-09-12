@@ -101,6 +101,7 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 
 - OpenCode 二进制安装在 `.local/opencode/opencode.exe`，当前启动器使用 `opencode web`，Web UI 监听 `127.0.0.1:4096`。
 - `.local/opencode.json` 使用本地 `qwen-local` OpenAI-compatible provider，底层仍是共享的 `llama-server`，不会额外加载第二个模型服务。
+- OpenCode 模型默认声明 `text + image` 输入、文本输出和附件能力；启动器会把视觉能力写入生成的 provider 配置，避免 Web UI 把图片过滤掉。
 - 当前设备为 RTX 3060 8GB，稳定上下文上限配置为 24576 tokens；OpenCode 的模型 limit 与 llama-server 使用同一值，超过阈值由自动 compaction 处理。
 - llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出。
 - OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 至少保留 8192 tokens。压缩摘要使用短格式 continuation checkpoint，压缩后的自动 continuation 会立即执行 checkpoint 的 `NEXT ACTION`，避免模型重复输出 `Objective/object` 或再次压缩；正常情况下无需用户额外发送一条“继续”。

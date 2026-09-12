@@ -33,6 +33,11 @@ def configure(model: Path, context_window: int) -> Path:
                 "models": {
                     restore.MODEL_ID: {
                         "name": model.name,
+                        "attachment": True,
+                        "modalities": {
+                            "input": ["text", "image"],
+                            "output": ["text"],
+                        },
                         "limit": {"context": context_window, "output": 2048},
                     }
                 },
