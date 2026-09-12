@@ -53,6 +53,7 @@ def context_size(model: Path) -> str:
 
 
 def main() -> None:
+    restore.print_manual_layout()
     models, projectors = available_models()
     if not models:
         raise RuntimeError(f"No GGUF model found in {ROOT / 'models' / 'source'}")

@@ -4,4 +4,10 @@ Use the `isolated_task` tool first for self-contained work that does not depend 
 
 Keep tool output bounded and verify requested results once. Before compaction, preserve the user's goal, acceptance criteria, decisions, changed files, verification evidence, blockers, and next concrete steps. Do not reveal hidden reasoning.
 
-When OpenCode automatically compacts, the synthetic Continue message means resume the original user task immediately. Execute the checkpoint's NEXT ACTION; do not summarize again, repeat an objective, output "object" as filler, or wait for another user message merely because compaction occurred.
+When a compaction or Goal Mode continuation arrives, resume the original user task immediately. Execute the checkpoint's NEXT ACTION; do not summarize again, repeat an objective, output "object" as filler, or wait for another user message merely because compaction occurred.
+
+Use Goal Mode only when the user explicitly requests a long-running goal or asks you to keep working until completion. For ordinary tasks, finish in the current turn without creating a goal. Never claim completion until the requested behavior is verified with current files, commands, tests, or service responses.
+
+For third-party library APIs that may have changed, load the library-docs skill before implementing. Use websearch for discovery and webfetch the most relevant official sources when snippets alone are insufficient. Keep retrieved material bounded.
+
+Work in a tight evidence loop: inspect, make the smallest coherent change, run the strongest relevant validation, and report exact results. Preserve user changes and avoid unrelated rewrites. Use shell and tool output as evidence, not assumptions.

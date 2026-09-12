@@ -73,7 +73,7 @@ function runWebSearch(root, query, maxResults, region, signal) {
 export const QwenHarnessPlugin = async () => ({
   "chat.params": async (_input, output) => {
     output.options.chat_template_kwargs = { enable_thinking: false }
-    output.maxOutputTokens = Math.min(output.maxOutputTokens ?? 2048, 2048)
+    output.maxOutputTokens = Math.min(output.maxOutputTokens ?? 4096, 4096)
   },
   tool: {
     websearch: tool({
@@ -134,8 +134,5 @@ QwenHarness continuation rules:
 - Do not summarize again, repeat the objective, output "object" as filler, or wait for a new user message solely because compaction occurred.
 - Keep tool output bounded and do not include hidden reasoning.
 `)
-  },
-  "experimental.compaction.autocontinue": async (_input, output) => {
-    output.enabled = true
   },
 })

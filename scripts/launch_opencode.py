@@ -19,9 +19,27 @@ def configure(model: Path, context_window: int) -> Path:
         "compaction": {
             "auto": True,
             "prune": True,
-            "reserved": max(8192, int(context_window * 0.32)),
+            "reserved": 4096,
         },
         "instructions": [str((ROOT / ".opencode" / "qwenharness-instructions.md").resolve())],
+        "plugin": [[
+            "@prevalentware/opencode-goal-plugin@0.1.48",
+            {
+                "auto_continue": True,
+                "defer_while_tasks_active": True,
+                "max_auto_turns": 12,
+                "min_continue_interval_seconds": 5,
+                "max_turn_time": 600,
+                "max_task_block_seconds": 900,
+                "max_prompt_failures": 3,
+                "default_token_budget": 80000,
+                "max_goal_duration_seconds": 3600,
+                "no_progress_token_threshold": 40,
+                "max_no_progress_turns": 2,
+                "restricted_agents": ["plan"],
+                "allow_goal_execution_from_plan": False,
+            },
+        ]],
         "provider": {
             "qwen-local": {
                 "npm": "@ai-sdk/openai-compatible",
@@ -38,7 +56,7 @@ def configure(model: Path, context_window: int) -> Path:
                             "input": ["text", "image"],
                             "output": ["text"],
                         },
-                        "limit": {"context": context_window, "output": 2048},
+                        "limit": {"context": context_window, "output": 4096},
                     }
                 },
             }
@@ -48,6 +66,11 @@ def configure(model: Path, context_window: int) -> Path:
             "bash": "allow",
             "websearch": "allow",
             "webfetch": "allow",
+            "skill": "allow",
+            "task": "deny",
+            "todowrite": "deny",
+            "lsp": "deny",
+            "question": "deny",
         },
     }, indent=2), encoding="utf-8")
     return config
@@ -59,6 +82,8 @@ def main() -> None:
         raise RuntimeError("No saved model selection found; start from start.bat")
     context_window = min(int(os.getenv("CTX_SIZE", str(restore.MAX_CONTEXT_SIZE))), restore.MAX_CONTEXT_SIZE)
     start_selected_server(model, projector)
+    restore.ensure_python_dependencies()
+    restore.ensure_opencode_plugins()
     opencode = restore.install_opencode()
     config = configure(model, context_window)
     env = os.environ.copy()

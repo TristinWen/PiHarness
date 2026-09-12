@@ -12,7 +12,7 @@
 py -3.11 restore.py
 ```
 
-仓库通过 `models/source/.gitkeep` 固定保留空目录，因此全新 clone 后即可直接把 GGUF 文件放进 `models/source`。还原程序严格按“仓库中已复制的资源 → 环境变量/PATH → 自动下载”的顺序处理；有效资源会被复用。启动 `restore.py` 时也会先创建目录再扫描；如果没有任何主模型，则自动下载并校验默认 Qwen3.5 Heretic 主模型，默认视觉投影缺失时也会自动补齐。统一启动器会保存本次模型选择；切换模型时会安全重启本项目的共享 llama-server。
+仓库预建了模型及离线下载目录。还原程序严格按“已安装文件 → 手动下载/缓存 → 环境变量/PATH → 自动下载”的顺序处理；有效资源会被复用。每次启动都会先打印可放置文件的目录树。网络下载显示 MiB、总大小和百分比，失败时保留 `.part` 文件供下次断点续传。统一启动器会保存本次模型选择；切换模型时会安全重启本项目的共享 llama-server。
 
 如自动还原遇到目标电脑特有问题，在本仓库根目录打开 Codex 或其他具备终端和文件操作能力的 AI，然后发送：
 
@@ -37,11 +37,28 @@ AI 必须按以下顺序执行，并根据实际环境调整命令。
 ```text
 llama-bin/
 .local/
+  downloads/
+    opencode/       # opencode.exe 或 Windows x64 ZIP
+    llama.cpp/      # 官方 Windows CUDA ZIP（可放两个依赖包）
+    models/         # 可选 GGUF 暂存区，启动时移入 models/source
+    node/           # 官方 Node.js Windows x64 ZIP
   opencode/
   logs/
 models/source/
 workspace/
 ```
+
+也兼容把压缩包直接放在 `.local/downloads/`。推荐的手动放置方式：
+
+```text
+models/source/*.gguf
+.local/downloads/opencode/opencode.exe
+# 或 .local/downloads/opencode/opencode-windows-x64.zip
+.local/downloads/llama.cpp/*llama*win*cuda*.zip
+.local/downloads/node/node-v24.20.0-win-x64.zip
+```
+
+复制后重新运行 `one_click_deploy.bat`。程序会先验证 ZIP 和其中的目标文件，再决定是否联网；不会因为文件名略有不同就直接重复下载。
 
 `.local`、`models` 和 `workspace` 必须保持在 `.gitignore` 中。不得提交模型、运行时、密钥、数据库、日志或聊天记录。
 
@@ -102,9 +119,14 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - OpenCode 二进制安装在 `.local/opencode/opencode.exe`，当前启动器使用 `opencode web`，Web UI 监听 `127.0.0.1:4096`。
 - `.local/opencode.json` 使用本地 `qwen-local` OpenAI-compatible provider，底层仍是共享的 `llama-server`，不会额外加载第二个模型服务。
 - OpenCode 模型默认声明 `text + image` 输入、文本输出和附件能力；启动器会把视觉能力写入生成的 provider 配置，避免 Web UI 把图片过滤掉。
-- 当前设备为 RTX 3060 8GB，稳定上下文上限配置为 24576 tokens；OpenCode 的模型 limit 与 llama-server 使用同一值，超过阈值由自动 compaction 处理。
-- llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出。
-- OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 至少保留 8192 tokens。压缩摘要使用短格式 continuation checkpoint，压缩后的自动 continuation 会立即执行 checkpoint 的 `NEXT ACTION`，避免模型重复输出 `Objective/object` 或再次压缩；正常情况下无需用户额外发送一条“继续”。
+- 当前优化目标设备为 RTX 4070 Laptop 8GB、16GB RAM、i7-13650HX。Qwen3.5 9B Q4_K_M 的稳定上下文上限配置为 24576 tokens；OpenCode 的模型 limit 与 llama-server 使用同一值，超过阈值由自动 compaction 处理。
+- llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出；单步输出上限为 4096 tokens，为复杂工具调用和代码生成保留余量，自动压缩预留 4096 tokens。
+- OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 保留 4096 tokens。QwenHarness 保留针对小模型优化的短格式 continuation checkpoint，避免压缩后重复总结、输出 `Objective/object` 或遗失下一步。
+- 固定安装 `@prevalentware/opencode-goal-plugin@0.1.48`。只有用户明确创建长期 Goal 时才持续运行；插件负责持久目标、完成证据、空闲续跑、重启恢复、Plan 模式保护以及轮数/时间/Token/无进展刹车。原先简单的全局 autocontinue 已移除，避免两套续跑控制器冲突。
+- Goal 参数针对本机串行推理收紧为最多 12 次自动续跑、80,000 token、1 小时、连续 2 次无进展暂停；普通任务不会因此自动循环。
+- 不常驻 Context7 MCP：实测它会让每次请求额外增加约 1555 输入 tokens。改用 `library-docs` Skill 调度现有 `websearch + webfetch` 查询官方文档，只在需要时产生上下文成本。
+- 禁用与当前单 GPU 串行方案重复或低收益的内置 `task`、`todowrite`、`lsp`、`question` 工具；独立任务统一走受控的 `isolated_task`。实测完整 Agent 的空请求输入从 11854 降至约 8773 tokens。
+- `.opencode/skills` 提供按需加载的库文档、诊断、验证和发布工作流；完整说明只在相关任务中进入上下文。
 - `.opencode/plugins/qwenharness.js` 注册 `isolated_task` 工具。主 OpenCode 会把独立任务路由到 `scripts/opencode_task.py`，每次启动全新的 `opencode run --pure` session，最多顺序执行 3 个子任务，默认超时 15 分钟，结果记录在 `.local/logs/opencode-router.jsonl`。
 - OpenCode 提供免费的 `websearch`：一键部署会自动安装 Python `ddgs`，本地插件通过它搜索 DuckDuckGo，无需 API Key，并以 UTF-8 管道/ASCII JSON 协议返回中文结果，绕过 Windows PowerShell 的 GBK 乱码；启动器同时启用 OpenCode 官方免密搜索能力作为兼容后备。
 - OpenCode 的独立 session 不递归加载插件，避免无限委派和 GPU 并发争抢。
@@ -140,7 +162,7 @@ OpenCode 只在新建会话时读取默认模型和配置。完成还原或修�
 
 ## 已验证基线
 
-本规范曾在 NVIDIA RTX 3060 8 GB、Windows 10、Qwen3.5-9B Heretic Q4_K_M 上验证：24,576 token 上下文可启动，文本请求成功，llama.cpp 使用 GPU并提供原生 UI，OpenCode Web UI 正常监听并可调用本地模型。
+本规范当前针对 NVIDIA RTX 4070 Laptop 8GB、16GB RAM、i7-13650HX、Windows、Qwen3.5-9B Heretic Q4_K_M 优化。24,576 token 上下文使用单并发、全 GPU offload、Q4 KV cache 和 Flash Attention；关闭模型原生 thinking，把有限输出预算用于工具选择、证据验证和多轮 Goal 执行。
 
 ## 上游项目
 
