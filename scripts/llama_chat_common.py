@@ -52,6 +52,12 @@ def selected_models() -> tuple[Path, Path | None]:
     models, projectors = available_models()
     if not models:
         raise RuntimeError(f"No main .gguf model found under {restore.MODELS}")
+    if os.getenv("QWENHARNESS_USE_SAVED_SELECTION") == "1" and restore.MODEL_SELECTION.is_file():
+        saved = json.loads(restore.MODEL_SELECTION.read_text(encoding="utf-8"))
+        model = Path(saved["model"]).resolve()
+        projector = Path(saved["mmproj"]).resolve() if saved.get("mmproj") else None
+        if model in models and (projector is None or projector in projectors):
+            return model, projector
     model = select(models, "Models")
     projector = projectors[0] if len(projectors) == 1 else select(projectors, "Vision projectors", optional=True)
     assert model
@@ -80,6 +86,17 @@ def active_model() -> Path | None:
         return None
 
 
+def active_configuration() -> tuple[bool, int] | None:
+    try:
+        with urllib.request.urlopen(SERVER_URL + "/props", timeout=2) as response:
+            props = json.load(response)
+        vision = bool(props.get("modalities", {}).get("vision"))
+        context = int(props.get("default_generation_settings", {}).get("n_ctx", 0))
+        return vision, context
+    except Exception:
+        return None
+
+
 def stop_owned_server() -> None:
     script = (
         f"$c=Get-NetTCPConnection -LocalPort {restore.LLAMA_PORT} -State Listen -ErrorAction SilentlyContinue; "
@@ -101,10 +118,12 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
     global server_process, server_log
     if healthy():
         current = active_model()
-        if current and current == model:
+        configuration = active_configuration()
+        expected = (projector is not None, int(os.getenv("CTX_SIZE", "24576")))
+        if current and current == model and configuration == expected:
             print(f"[OK] Reusing llama-server with {current.name}")
             return False
-        print("Switching the shared llama-server to the selected model...")
+        print("Switching the shared llama-server to the selected model and settings...")
         stop_owned_server()
 
     llama = restore.cuda_llama()

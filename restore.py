@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -114,7 +115,12 @@ def valid_gguf(path: Path | None, *, projector: bool) -> bool:
     return is_projector if projector else not is_projector
 
 
-def resolve_models() -> tuple[Path, Path]:
+def model_family(path: Path) -> str:
+    match = re.search(r"qwen\s*([0-9]+(?:\.[0-9]+)?)", path.name.lower())
+    return f"qwen{match.group(1)}" if match else ""
+
+
+def resolve_models() -> tuple[Path, Path | None]:
     saved: dict[str, str] = {}
     if MODEL_SELECTION.is_file():
         try:
@@ -122,8 +128,8 @@ def resolve_models() -> tuple[Path, Path]:
         except (OSError, ValueError):
             print(f"Ignoring invalid model selection: {MODEL_SELECTION}")
 
-    model_candidates = [DEFAULT_MODEL]
-    mmproj_candidates = [DEFAULT_MMPROJ]
+    model_candidates = []
+    mmproj_candidates = []
     if os.getenv("LLAMA_MODEL"):
         model_candidates.append(Path(os.environ["LLAMA_MODEL"]))
     if os.getenv("LLAMA_MMPROJ"):
@@ -132,23 +138,25 @@ def resolve_models() -> tuple[Path, Path]:
         model_candidates.append(Path(saved["model"]))
     if saved.get("mmproj"):
         mmproj_candidates.append(Path(saved["mmproj"]))
+    model_candidates.append(DEFAULT_MODEL)
+    mmproj_candidates.append(DEFAULT_MMPROJ)
 
     model = next((path.resolve() for path in model_candidates if valid_gguf(path, projector=False)), None)
-    mmproj = next((path.resolve() for path in mmproj_candidates if valid_gguf(path, projector=True)), None)
     if not model:
         model = choose_gguf("Select the main GGUF model", MODELS)
     if not valid_gguf(model, projector=False):
         raise RuntimeError("A main GGUF model was not selected (its name must not start with mmproj-).")
-    if not mmproj:
-        mmproj = choose_gguf("Select the vision mmproj GGUF", model.parent)
-    if not valid_gguf(mmproj, projector=True):
-        raise RuntimeError("A vision GGUF was not selected (its name must start with mmproj-).")
+    family = model_family(model)
+    mmproj = next((
+        path.resolve() for path in mmproj_candidates
+        if valid_gguf(path, projector=True) and family and family in path.name.lower().replace(" ", "")
+    ), None)
 
     MODEL_SELECTION.parent.mkdir(parents=True, exist_ok=True)
     MODEL_SELECTION.write_text(
-        json.dumps({"model": str(model), "mmproj": str(mmproj)}, indent=2), encoding="utf-8"
+        json.dumps({"model": str(model), "mmproj": str(mmproj) if mmproj else ""}, indent=2), encoding="utf-8"
     )
-    print(f"Main model: {model}\nVision projector: {mmproj}")
+    print(f"Main model: {model}\nVision projector: {mmproj or 'OFF'}")
     return model, mmproj
 
 
@@ -217,7 +225,7 @@ def install_harness(npm: Path) -> Path:
     return dsh
 
 
-def configure_harness() -> None:
+def configure_harness(vision: bool = True, context_window: int = 24576) -> None:
     plugin_source = ROOT / "plugins" / "dsh-isolated-task"
     plugin_target = HARNESS / "node_modules" / "@local" / "dsh-isolated-task"
     if plugin_target.exists():
@@ -285,6 +293,7 @@ def configure_harness() -> None:
     (preset / "preset.yml").write_text(
         "name: Local Efficient Mode\ndescription: Minimal direct tools, automatic compaction, durable checkpoints, and bounded output for reliable long sessions.\norder: 1\n", encoding="utf-8"
     )
+    inputs = "[text, image]" if vision else "[text]"
     settings = f"""agent-default-model:
   provider: local-vision
   model: {MODEL_ID}
@@ -297,12 +306,12 @@ llm-pi-ai:
       apiKeyEnv: LOCAL_LLM_API_KEY
       api: openai-completions
       baseURL: http://127.0.0.1:{LLAMA_PORT}/v1
-      defaultInput: [text, image]
+      defaultInput: {inputs}
       models:
         - id: {MODEL_ID}
-          contextWindow: 24576
+          contextWindow: {context_window}
           maxTokens: 2048
-          input: [text, image]
+          input: {inputs}
 """
     DSH_HOME.mkdir(parents=True, exist_ok=True)
     (DSH_HOME / "settings.yaml").write_text(settings, encoding="utf-8")
@@ -324,16 +333,20 @@ def main() -> None:
     llama = cuda_llama()
     _, npm = node_runtime()
     dsh = install_harness(npm)
-    configure_harness()
     model, mmproj = resolve_models()
+    context_window = int(os.getenv("CTX_SIZE", "24576"))
+    configure_harness(mmproj is not None, context_window)
 
     if not port_open(LLAMA_PORT):
-        spawn([
-            llama, "-m", model, "--mmproj", mmproj, "--alias", MODEL_ID, "--host", "127.0.0.1",
-            "--port", str(LLAMA_PORT), "--ctx-size", "24576", "--parallel", "1", "--n-gpu-layers", "99",
+        server_args = [
+            llama, "-m", model, "--alias", MODEL_ID, "--host", "127.0.0.1",
+            "--port", str(LLAMA_PORT), "--ctx-size", os.getenv("CTX_SIZE", "24576"), "--parallel", "1", "--n-gpu-layers", "99",
             "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on",
             "--image-min-tokens", "1024", "--jinja", "--reasoning", "off", "--ui", "--context-shift",
-        ], "llama-server.log", "llama-server-error.log")
+        ]
+        if mmproj:
+            server_args[3:3] = ["--mmproj", mmproj]
+        spawn(server_args, "llama-server.log", "llama-server-error.log")
     wait_http(f"http://127.0.0.1:{LLAMA_PORT}/health")
 
     if not port_open(18081):

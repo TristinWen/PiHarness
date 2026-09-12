@@ -6,13 +6,13 @@
 
 ## 交给 AI 的任务
 
-首次部署或修复环境，直接双击 `one_click_deploy.bat`；部署成功后会自动打开 Harness 页面和 llama.cpp 原生聊天 UI。以后可按用途双击 `start_harness.bat`、`start_llama_ui_chat.bat` 或 `start_llama_cli_chat.bat`；`stop_harness.bat` 停止 Agent 界面，`stop_llama.bat` 停止共享的模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
+首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后双击 `start.bat`：程序先列出 `models/source` 中的模型供选择，再选择 CLI chat、llama.cpp web UI 或 QwenHarness agent。`stop_harness.bat` 停止 Agent 界面，`stop_llama.bat` 停止共享模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
 
 ```powershell
 py -3.11 restore.py
 ```
 
-还原程序严格按“仓库中已复制的资源 → 环境变量/PATH → 自动下载”的顺序处理。可直接把已有的 `models/source` 和 `llama-bin` 复制到仓库根目录；有效资源会被复用，只有缺失或不兼容时才下载。双击 `start_harness.bat` 会幂等检查服务：已运行时直接打开当前带 token 的 Harness 地址，未运行时先恢复并启动服务再打开。
+还原程序严格按“仓库中已复制的资源 → 环境变量/PATH → 自动下载”的顺序处理。可直接把已有的 `models/source` 和 `llama-bin` 复制到仓库根目录；有效资源会被复用，只有缺失或不兼容时才下载。统一启动器会保存本次模型选择；切换模型时会安全重启本项目的共享 llama-server。
 
 如自动还原遇到目标电脑特有问题，在本仓库根目录打开 Codex 或其他具备终端和文件操作能力的 AI，然后发送：
 
@@ -88,10 +88,11 @@ SHA-256：
 --context-shift
 ```
 
-模型别名使用 `qwen3.5-9b-heretic-vision`。不得开启 thinking/reasoning。
+API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实际加载模型以启动菜单选择为准。不得开启 thinking/reasoning。
 
 ### 4. 三种运行入口
 
+- `start.bat`：推荐的统一入口；先选择模型，再选择下面三种运行方式。Qwen3.5 会自动匹配视觉投影，当前 Qwen3.8 没有匹配投影，因此按纯文本模式运行。
 - `start_harness.bat`：启动 llama-server 与 DeepSeek Harness，适合 Agent、工具调用和自动上下文压缩。
 - `start_llama_ui_chat.bat`：选择模型后打开 `http://127.0.0.1:18081/`。页面仍是原版 llama.cpp UI，透明 Python 代理仅在后台关闭 thinking 并压缩过长历史。
 - `start_llama_cli_chat.bat`：选择同一目录中的模型，在终端流式聊天；支持 `/image "路径" 问题`、`/clear` 和 `/quit`。
@@ -105,7 +106,7 @@ SHA-256：
 - 安装 `@deepseek-ai/dsh@latest` 到 `.local/harness`。
 - Harness Home 使用 `.local/harness-home`，工作目录使用 `workspace`，监听 `127.0.0.1:3080`。
 - 模型 Provider 使用 `openai-completions`，Base URL 为 `http://127.0.0.1:18080/v1`。
-- 模型能力声明为 `[text, image]`，`contextWindow: 24576`，`maxTokens: 2048`。
+- 模型能力根据是否存在匹配的 `mmproj` 自动声明为 `[text, image]` 或 `[text]`；9B 默认上下文 24576，超过 6.5 GB 的模型默认使用 8192 以适配本机 8 GB 显存，`maxTokens: 2048`。
 
 主会话通过专用 `isolated_task` 工具把无需历史上下文的一次性任务交给 `scripts/sdk_task.py` 和独立的 `sdk-minimal` session。Windows 没有官方 Python runtime wheel，因此本脚本使用官方公开的换行 JSON-RPC SDK 协议驱动仓库已安装的 DSH Node runtime；它不安装第二套 Harness。默认每次生成新的 session ID，结果经工具返回主 Agent，避免把独立任务的中间过程塞进主聊天上下文。Git 查询、文件统计、ffprobe 检测和独立格式转换会优先路由；需要历史、用户偏好或当前决策链的任务必须留在主会话。路由执行记录保存在 `.local/logs/sdk-router.jsonl`，不记录 prompt 正文，只记录哈希、长度、session ID、耗时和结果状态。
 
