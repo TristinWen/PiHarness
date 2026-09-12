@@ -48,7 +48,8 @@ def context_size(model: Path) -> str:
     override = os.getenv("CTX_SIZE")
     if override:
         return override
-    return "8192" if model.stat().st_size > 6_500_000_000 else str(restore.MAX_CONTEXT_SIZE)
+    # For systems with 16GB+ RAM and 6GB+ VRAM, enable larger context
+    return "16384" if model.stat().st_size > 6_500_000_000 else str(restore.MAX_CONTEXT_SIZE)
 
 
 def main() -> None:
