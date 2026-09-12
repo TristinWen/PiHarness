@@ -19,7 +19,7 @@ def configure(model: Path, context_window: int) -> Path:
         "compaction": {
             "auto": True,
             "prune": True,
-            "reserved": max(4096, int(context_window * 0.28)),
+            "reserved": max(8192, int(context_window * 0.32)),
         },
         "instructions": [str((ROOT / ".opencode" / "qwenharness-instructions.md").resolve())],
         "provider": {

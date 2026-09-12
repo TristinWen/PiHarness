@@ -33,6 +33,7 @@ function runPythonTask(root, workspace, task) {
 export const QwenHarnessPlugin = async () => ({
   "chat.params": async (_input, output) => {
     output.options.chat_template_kwargs = { enable_thinking: false }
+    output.maxOutputTokens = Math.min(output.maxOutputTokens ?? 2048, 2048)
   },
   tool: {
     isolated_task: tool({
@@ -57,17 +58,32 @@ export const QwenHarnessPlugin = async () => ({
     }),
   },
   "experimental.session.compacting": async (_input, output) => {
+    output.prompt = `
+You are writing a compact continuation checkpoint for a coding agent.
+
+The next agent turn will automatically continue the user's unfinished task. Produce only one concise checkpoint from the supplied conversation; do not answer the user, do not perform another compaction, and do not emit tool calls or JSON.
+
+Do not repeat the words "objective" or "object" as a template, filler, or loop. Do not copy the conversation. Preserve exact paths, identifiers, commands, errors, constraints, and acceptance criteria when they matter.
+
+Use exactly these labels:
+GOAL: the user's current request and acceptance criteria
+CONSTRAINTS: decisions, preferences, and safety limits
+COMPLETED: verified work and evidence
+IN PROGRESS: unfinished work or the current diagnosis
+NEXT ACTION: one imperative action the agent must execute immediately after compaction
+FILES: relevant paths and why they matter
+
+The NEXT ACTION must tell the continuing agent to resume execution of the original request. If work remains, never choose "summarize again" or "ask the user" merely because compaction occurred. Keep the checkpoint short and actionable. Do not mention this checkpoint or the compaction process in the checkpoint itself.
+`
     output.context.push(`
-## QwenHarness durable continuation requirements
-
-Before compaction, preserve:
-- the user's exact goal and acceptance criteria
-- decisions, constraints, and important preferences
-- files changed or being inspected, with relevant symbols or line areas
-- commands run and verification evidence
-- blockers, open questions, and the next concrete steps
-
-Keep the summary concise and actionable. Do not include hidden reasoning. After compaction, reread the durable checkpoint in the workspace when one exists.
+QwenHarness continuation rules:
+- Preserve the user's exact goal, acceptance criteria, constraints, and next concrete action.
+- After automatic compaction, the synthetic Continue message is a control signal: immediately execute NEXT ACTION for the original user request.
+- Do not summarize again, repeat the objective, output "object" as filler, or wait for a new user message solely because compaction occurred.
+- Keep tool output bounded and do not include hidden reasoning.
 `)
+  },
+  "experimental.compaction.autocontinue": async (_input, output) => {
+    output.enabled = true
   },
 })

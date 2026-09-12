@@ -103,7 +103,7 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - `.local/opencode.json` 使用本地 `qwen-local` OpenAI-compatible provider，底层仍是共享的 `llama-server`，不会额外加载第二个模型服务。
 - 当前设备为 RTX 3060 8GB，稳定上下文上限配置为 24576 tokens；OpenCode 的模型 limit 与 llama-server 使用同一值，超过阈值由自动 compaction 处理。
 - llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出。
-- OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 按 24576 上下文的 28% 配置，触发点接近原先的 72% 阈值，并在压缩提示中保留任务、决策、变更文件、验证证据和下一步。
+- OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 至少保留 8192 tokens。压缩摘要使用短格式 continuation checkpoint，压缩后的自动 continuation 会立即执行 checkpoint 的 `NEXT ACTION`，避免模型重复输出 `Objective/object` 或再次压缩；正常情况下无需用户额外发送一条“继续”。
 - `.opencode/plugins/qwenharness.js` 注册 `isolated_task` 工具。主 OpenCode 会把独立任务路由到 `scripts/opencode_task.py`，每次启动全新的 `opencode run --pure` session，最多顺序执行 3 个子任务，默认超时 15 分钟，结果记录在 `.local/logs/opencode-router.jsonl`。
 - OpenCode 的独立 session 不递归加载插件，避免无限委派和 GPU 并发争抢。
 
