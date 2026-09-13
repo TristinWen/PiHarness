@@ -60,7 +60,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
                     },
                     "input": ["text", "image"] if projector else ["text"],
                     "contextWindow": context_window,
-                    "maxTokens": min(4096, max(2048, context_window // 6)),
+                    "maxTokens": min(2048, max(1024, context_window // 8)),
                     "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
                 }],
             }
@@ -109,7 +109,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
 - Before claiming that a file was created, changed, moved, or deleted, verify the exact Windows target path. Preserve unrelated user files and changes.
 - Durable files are the source of truth for development work; chat history is not a cache. Write useful work to the target file early instead of composing a complete large artifact only in the response or inside a shell command.
 - For a new large HTML page, program, document, configuration, or other artifact, first use the `write` tool to save the smallest valid scaffold. Then use `edit` for small, logically complete sections and verify each saved section with `read`, `grep`, or a relevant test before continuing.
-- Keep each write or edit comfortably below the remaining response budget. Never generate an entire large file in one tool call when it can be built section by section, and never embed a large source file in a PowerShell or Bash command.
+- Keep every `write` or `edit` content payload below 12,000 characters (preferably below 6,000). The runtime rejects larger mutations. Never generate an entire large file in one tool call when it can be built section by section, and never embed a large source file in a PowerShell or Bash command.
 - Before compaction or when a task has several milestones, save a concise progress checkpoint in the target project (for example `.piharness-progress.md`) containing the objective, completed files/sections, verification results, and exact next action. Update it after each milestone and remove it after the task is fully verified unless the user wants to keep it.
 - After compaction, interruption, or retry, inspect the existing target files and checkpoint first, then continue from the first incomplete section. Never restart from zero or overwrite verified work merely because earlier chat content is no longer visible.
 """,

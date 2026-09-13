@@ -5,6 +5,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const MAX_FILE_MUTATION_CHARS = 12000;
 
 function python(script: string, args: string[], signal?: AbortSignal, timeoutMs = 30000): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -93,6 +94,25 @@ export default function (pi: ExtensionAPI) {
     `${toolName}:${JSON.stringify(input)}`.replace(/\s+/g, " ").trim();
 
   pi.on("tool_call", event => {
+    if (event.toolName === "write") {
+      const content = event.input?.content;
+      if (typeof content === "string" && content.length > MAX_FILE_MUTATION_CHARS) {
+        return {
+          block: true,
+          reason: `This write contains ${content.length} characters. Split it into a small valid scaffold and separate edits below ${MAX_FILE_MUTATION_CHARS} characters; write the scaffold first, then verify it before continuing.`,
+        };
+      }
+    }
+    if (event.toolName === "edit") {
+      const oldText = typeof event.input?.oldText === "string" ? event.input.oldText : "";
+      const newText = typeof event.input?.newText === "string" ? event.input.newText : "";
+      if (oldText.length + newText.length > MAX_FILE_MUTATION_CHARS) {
+        return {
+          block: true,
+          reason: `This edit contains ${oldText.length + newText.length} characters. Split it into focused edits below ${MAX_FILE_MUTATION_CHARS} characters and verify each edit.`,
+        };
+      }
+    }
     if (event.toolName !== "bash" && event.toolName !== "powershell") return;
     const current = signature(event.toolName, event.input);
     if (current === lastFailed && consecutiveFailures >= 2) {
