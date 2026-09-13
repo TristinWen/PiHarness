@@ -189,7 +189,7 @@ def download(url: str, target: Path) -> None:
     for attempt in range(1, 4):
         try:
             offset = partial.stat().st_size if partial.exists() else 0
-            headers = {"User-Agent": "QwenHarness-restore"}
+            headers = {"User-Agent": "PiHarness-restore"}
             if offset:
                 headers["Range"] = f"bytes={offset}-"
                 print(f"Resuming cached partial download at {offset / 1024**2:.1f} MiB...")

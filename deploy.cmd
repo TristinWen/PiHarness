@@ -17,7 +17,7 @@ py.exe -3.11 --version >nul 2>&1
 if errorlevel 1 goto python_failed
 
 :run_restore
-echo Deploying QwenHarness local model runtime...
+echo Deploying PiHarness local model runtime...
 py.exe -3.11 "%~dp0restore.py"
 if errorlevel 1 goto restore_failed
 echo.

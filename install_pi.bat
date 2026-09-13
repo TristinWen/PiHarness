@@ -1,5 +1,5 @@
 @echo off
-title QwenHarness Pi Agent installer
+title PiHarness Pi Agent installer
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"

@@ -1,9 +1,9 @@
 ---
-name: qwenharness-debug
-description: Diagnose QwenHarness startup, Pi/Pi Web, llama.cpp, GPU, models, vision, downloads, encoding and logs without touching unrelated processes or model files.
+name: pi-harness-debug
+description: Diagnose PiHarness startup, Pi/Pi Web, llama.cpp, GPU, models, vision, downloads, encoding and logs without touching unrelated processes or model files.
 ---
 
-# QwenHarness diagnosis
+# PiHarness diagnosis
 
 1. Read `README.md` and inspect `git status` before editing.
 2. Check ports 18080, 18081 and 31415 and identify owners. Stop only processes whose executable/command line belongs to this repository or Pi Web.

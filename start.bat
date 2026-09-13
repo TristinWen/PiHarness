@@ -1,5 +1,5 @@
 @echo off
-title qwenharness model launcher
+title PiHarness model launcher
 setlocal EnableExtensions
 cd /d "%~dp0"
 py.exe -3.11 --version >nul 2>&1

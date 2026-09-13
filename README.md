@@ -1,4 +1,4 @@
-# QwenHarness
+# PiHarness
 
 面向 Windows + NVIDIA GPU 的本地 Agent 启动器。llama.cpp 只加载一份 GGUF 模型，Pi Agent、Pi Web 和 llama.cpp Chat 共用 `http://127.0.0.1:18080`，不需要在线 API Key。
 
@@ -34,7 +34,7 @@ node-bin/                     便携 Node.js
 .local/downloads/pi/          npm 持久缓存
 .local/downloads/llama.cpp/   llama.cpp 离线包
 .local/downloads/models/      手动模型暂存区
-pi-extensions/                QwenHarness 的 Pi 工具扩展
+pi-extensions/                PiHarness 的 Pi 工具扩展
 workspace/                    默认工作目录
 ```
 
