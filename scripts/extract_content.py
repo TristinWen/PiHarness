@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".local" / "content-cache"
+CACHE_FORMAT = b"qwenharness-content-v2"
 
 
 def ensure(module: str, requirement: str) -> None:
@@ -47,6 +48,7 @@ def extract_pdf(source: Path, key: str) -> tuple[str, list[str]]:
 
 def cache_key(source: Path) -> str:
     digest = hashlib.sha256()
+    digest.update(CACHE_FORMAT)
     with source.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
@@ -56,7 +58,9 @@ def cache_key(source: Path) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("path")
-    parser.add_argument("--max-chars", type=int, default=50000)
+    # Keep a single document result small enough for the local 24K-token model.
+    # Large PDFs must be read in pages/chunks instead of flooding the session.
+    parser.add_argument("--max-chars", type=int, default=16000)
     args = parser.parse_args()
     try:
         source = Path(args.path).expanduser().resolve(strict=True)
@@ -71,7 +75,11 @@ def main() -> int:
             text, rendered_pages = extract_pdf(source, key)
             cached.write_text(text, encoding="utf-8")
         elif source.suffix.lower() in {".txt", ".md", ".json", ".csv", ".js", ".ts", ".py", ".html", ".xml"}:
-            text = source.read_text(encoding="utf-8", errors="replace")
+            raw = source.read_bytes()
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                text = raw.decode("gb18030", errors="replace")
             cached.write_text(text, encoding="utf-8")
         else:
             raise ValueError(f"no content adapter for {source.suffix or 'this file type'}; use capability-recovery to install a free parser and extend extract_content")
@@ -81,10 +89,12 @@ def main() -> int:
         payload = {"source": str(source), "cache": str(cached), "cacheHit": hit,
                    "renderedPages": rendered_pages, "needsVisionOcr": bool(rendered_pages),
                    "text": text[:args.max_chars], "truncated": len(text) > args.max_chars}
-        print(json.dumps(payload, ensure_ascii=False))
+        # ASCII escapes keep the JSON transport safe in legacy GBK cmd/PowerShell;
+        # the Pi extension decodes JSON back into normal Unicode.
+        print(json.dumps(payload, ensure_ascii=True))
         return 0
     except Exception as error:
-        print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
+        print(json.dumps({"error": str(error)}, ensure_ascii=True), file=sys.stderr)
         return 1
 
 

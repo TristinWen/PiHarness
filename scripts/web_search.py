@@ -11,7 +11,7 @@ from ddgs import DDGS
 def main() -> int:
     parser = argparse.ArgumentParser(description="Return DuckDuckGo search results as JSON.")
     parser.add_argument("query")
-    parser.add_argument("--max-results", type=int, default=5)
+    parser.add_argument("--max-results", type=int, default=3)
     parser.add_argument("--region", default="wt-wt")
     args = parser.parse_args()
 
@@ -22,12 +22,12 @@ def main() -> int:
             results.append({
                 "title": unescape(str(item.get("title", ""))),
                 "url": str(item.get("href", "")),
-                "snippet": unescape(str(item.get("body", ""))),
+                "snippet": unescape(str(item.get("body", "")))[:500],
                 "published": str(item.get("published", "")),
             })
 
     # stdout is a machine protocol. ASCII escapes also make direct invocation safe
-    # in legacy GBK PowerShell/cmd consoles; the OpenCode plugin parses them back
+    # in legacy GBK PowerShell/cmd consoles; the Pi extension parses them back
     # into normal Unicode strings.
     sys.stdout.write(json.dumps({"query": args.query, "results": results}, ensure_ascii=True))
     return 0

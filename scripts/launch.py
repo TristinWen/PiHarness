@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 
 from llama_chat_common import ROOT, available_models
-from freetoken_common import available_models as available_freetoken_models
 import restore
 
 
@@ -22,16 +21,6 @@ def choose(items: list[Path], title: str) -> Path:
         if raw.isdigit() and 1 <= int(raw) <= len(items):
             return items[int(raw) - 1]
         print("Invalid selection. Try again.")
-
-
-def choose_engine() -> str:
-    print("\nInference engine:")
-    print("  [1] llama.cpp (GGUF; text + vision)")
-    print("  [2] FreeToken (HF/FTW; text-only in this harness)")
-    choice = input("Select (default 1): ").strip() or "1"
-    if choice not in {"1", "2"}:
-        raise RuntimeError("Invalid inference engine.")
-    return "llama" if choice == "1" else "freetoken"
 
 
 def model_family(name: str) -> str:
@@ -64,35 +53,6 @@ def context_size(model: Path) -> str:
 
 def main() -> None:
     restore.print_manual_layout()
-    engine = choose_engine()
-    if engine == "freetoken":
-        ft_models = available_freetoken_models()
-        if not ft_models:
-            raise RuntimeError(
-                f"No FreeToken model found. Put one complete HF/FTW model folder under {restore.FREETOKEN_MODELS}"
-            )
-        print("\nAvailable FreeToken models:")
-        for index, item in enumerate(ft_models, 1):
-            total = sum(path.stat().st_size for path in item.rglob("*") if path.is_file()) / 1024**3
-            print(f"  [{index}] {item.name}  ({total:.2f} GB)")
-        raw = input("Select: ").strip()
-        if not raw.isdigit() or not 1 <= int(raw) <= len(ft_models):
-            raise RuntimeError("Invalid model selection.")
-        model = ft_models[int(raw) - 1]
-        ctx = str(min(int(os.getenv("CTX_SIZE", "8192")), 16384))
-        print(f"\nSelected model: {model.name}\nContext size: {ctx}")
-        print("\nLaunch mode:\n  [1] WebUI chat\n  [2] OpenCode Agent")
-        mode = input("Select (default 2): ").strip() or "2"
-        env = os.environ.copy()
-        env.update({
-            "QWENHARNESS_ENGINE": "freetoken", "FREETOKEN_MODEL": str(model),
-            "QWENHARNESS_MODEL_ID": model.name, "CTX_SIZE": ctx,
-        })
-        script = {"1": "launch_freetoken_ui_chat.py", "2": "launch_opencode.py"}.get(mode)
-        if not script:
-            raise RuntimeError("Invalid launch mode.")
-        raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / script)], cwd=ROOT, env=env))
-
     models, projectors = available_models()
     if not models:
         raise RuntimeError(f"No GGUF model found in {ROOT / 'models' / 'source'}")
@@ -106,18 +66,22 @@ def main() -> None:
     print(f"Context size: {ctx}")
 
     print("\nLaunch mode:")
-    print("  [1] CLI chat")
-    print("  [2] llama.cpp web UI")
-    print("  [3] OpenCode Agent")
-    mode = input("Select (default 3): ").strip() or "3"
-    scripts = {"1": "launch_llama_cli_chat.py", "2": "launch_llama_ui_chat.py"}
+    print("  [1] Pi Agent (recommended; terminal UI)")
+    print("  [2] Pi Agent Web UI")
+    print("  [3] llama.cpp WebUI chat")
+    print("  [4] CLI chat")
+    mode = input("Select (default 1): ").strip() or "1"
     env = os.environ.copy()
     env.update({"QWENHARNESS_ENGINE": "llama", "QWENHARNESS_USE_SAVED_SELECTION": "1", "CTX_SIZE": ctx})
     os.environ["CTX_SIZE"] = ctx
-    if mode in scripts:
-        raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / scripts[mode])], cwd=ROOT, env=env))
+    if mode == "1":
+        raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_pi.py")], cwd=ROOT, env=env))
+    if mode == "2":
+        raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_pi_web.py")], cwd=ROOT, env=env))
     if mode == "3":
-        raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_opencode.py")], cwd=ROOT, env=env))
+        raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_llama_ui_chat.py")], cwd=ROOT, env=env))
+    if mode == "4":
+        raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_llama_cli_chat.py")], cwd=ROOT, env=env))
     raise RuntimeError("Invalid launch mode.")
 
 

@@ -19,16 +19,13 @@ LOGS = LOCAL / "logs"
 MODELS = ROOT / "models" / "source"
 WORKSPACE = ROOT / "workspace"
 LLAMA_DIR = ROOT / "llama-bin"
-OPENCODE = LOCAL / "opencode"
-OPENCODE_VERSION = "1.18.30"
 LLAMA_VERSION = "b10894"
 DOWNLOADS = LOCAL / "downloads"
-MANUAL_OPENCODE = DOWNLOADS / "opencode"
 MANUAL_LLAMA = DOWNLOADS / "llama.cpp"
-MANUAL_FREETOKEN = DOWNLOADS / "freetoken"
 MANUAL_MODELS = DOWNLOADS / "models"
 MANUAL_NODE = DOWNLOADS / "node"
-FREETOKEN_MODELS = ROOT / "models" / "freetoken"
+PI_DIR = LOCAL / "pi"
+PI_DATA = LOCAL / "pi-data"
 NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
 DEFAULT_MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
@@ -40,7 +37,7 @@ DEFAULT_MMPROJ_SHA256 = "70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce
 MODEL_SELECTION = LOCAL / "model-selection.json"
 MODEL_ID = "qwen3.5-9b-heretic-vision"
 MAX_CONTEXT_SIZE = 49152
-LLAMA_PORT, FREETOKEN_PORT, OPENCODE_PORT = 18080, 1919, 4096
+LLAMA_PORT = 18080
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
@@ -166,11 +163,8 @@ def print_manual_layout() -> None:
     locations = [
         (MODELS, "main GGUF and mmproj-*.gguf"),
         (MANUAL_MODELS, "optional GGUF staging area"),
-        (MANUAL_OPENCODE, "opencode.exe or OpenCode Windows x64 ZIP"),
         (MANUAL_LLAMA, "llama.cpp Windows CUDA ZIP archive(s)"),
-        (MANUAL_FREETOKEN, "FreeToken Windows installer or standalone ft.exe runtime"),
         (MANUAL_NODE, "official Node.js Windows x64 ZIP"),
-        (FREETOKEN_MODELS, "complete FreeToken HF/FTW model folders"),
         (DOWNLOADS, "compatible legacy cache location"),
     ]
     for folder, purpose in locations:
@@ -181,11 +175,11 @@ def print_manual_layout() -> None:
         folders = sorted(path.name + "/" for path in folder.iterdir() if path.is_dir()) if folder.is_dir() else []
         state = ", ".join([*(f"{path.name} ({path.stat().st_size / 1024**2:.1f} MiB)" for path in files), *folders]) or "empty"
         print(f"  {folder}\\\n    purpose: {purpose}\n    found:   {state}")
-    installed_opencode = OPENCODE / "opencode.exe"
     installed_llama = next(iter(LLAMA_DIR.glob("**/llama-server.exe")), None) if LLAMA_DIR.exists() else None
     print("Installed runtimes:")
-    print(f"  OpenCode: {installed_opencode if installed_opencode.is_file() else 'missing'}")
     print(f"  llama.cpp: {installed_llama or 'missing'}")
+    pi_cmd = PI_DIR / "node_modules" / ".bin" / "pi.cmd"
+    print(f"  Pi Agent: {pi_cmd if pi_cmd.is_file() else 'missing (run install_pi.bat)'}")
 
 
 def download(url: str, target: Path) -> None:
@@ -259,7 +253,8 @@ def find_node_runtime() -> tuple[Path, Path] | None:
         candidates.append(global_node)
     for node in candidates:
         npm = node.parent / "npm.cmd"
-        if node.is_file() and npm.is_file():
+        npm_cli = node.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
+        if node.is_file() and npm.is_file() and npm_cli.is_file():
             return node.resolve(), npm.resolve()
     return None
 
@@ -279,15 +274,6 @@ def ensure_node_runtime() -> tuple[Path, Path]:
     if not installed:
         raise RuntimeError(f"Node.js archive did not provide node.exe and npm.cmd: {archive}")
     return installed
-
-
-def ensure_opencode_plugins() -> None:
-    installed = ROOT / ".opencode" / "node_modules" / "@opencode-ai" / "plugin" / "package.json"
-    if installed.is_file():
-        return
-    _, npm = ensure_node_runtime()
-    print("Installing pinned OpenCode plugin dependencies...")
-    run([npm, "--prefix", ROOT / ".opencode", "ci", "--no-audit", "--no-fund"], check=True)
 
 
 def sha256(path: Path) -> str:
@@ -445,58 +431,6 @@ def cuda_llama() -> Path:
     return cuda_llama()
 
 
-def install_opencode() -> Path:
-    opencode = OPENCODE / "opencode.exe"
-    if opencode.exists() and opencode.stat().st_size > 100_000:
-        return opencode
-
-    manual_executables = [
-        MANUAL_OPENCODE / "opencode.exe",
-        DOWNLOADS / "opencode.exe",
-        *MANUAL_OPENCODE.glob("**/opencode.exe"),
-    ]
-    manual_executable = next((path for path in manual_executables if path.is_file() and path.stat().st_size > 100_000), None)
-    if manual_executable:
-        print(f"Using manually downloaded OpenCode executable: {manual_executable}")
-        OPENCODE.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(manual_executable, opencode)
-        return opencode
-
-    cached_archives = sorted({
-        *MANUAL_OPENCODE.glob("*.zip"),
-        *DOWNLOADS.glob("*opencode*.zip"),
-    })
-    archive = next((path for path in cached_archives if valid_zip(path, "opencode.exe")), None)
-    if archive:
-        print(f"Using manually downloaded OpenCode archive: {archive}")
-        OPENCODE.mkdir(parents=True, exist_ok=True)
-        safe_extract(archive, OPENCODE)
-        candidates = list(OPENCODE.rglob("opencode.exe"))
-        if candidates and candidates[0] != opencode:
-            shutil.copy2(candidates[0], opencode)
-        if opencode.is_file() and opencode.stat().st_size > 100_000:
-            return opencode
-
-    print(f"No valid local OpenCode executable/archive found under {MANUAL_OPENCODE} or {DOWNLOADS}.")
-    url = (
-        f"https://github.com/anomalyco/opencode/releases/download/v{OPENCODE_VERSION}/"
-        "opencode-windows-x64.zip"
-    )
-    archive = LOCAL / "downloads" / "opencode-windows-x64.zip"
-    if not valid_zip(archive, "opencode.exe"):
-        download(url, archive)
-    if not valid_zip(archive, "opencode.exe"):
-        raise RuntimeError(f"Downloaded OpenCode archive is invalid: {archive}")
-    OPENCODE.mkdir(parents=True, exist_ok=True)
-    safe_extract(archive, OPENCODE)
-    candidates = list(OPENCODE.rglob("opencode.exe"))
-    if not candidates:
-        raise RuntimeError("OpenCode archive did not contain opencode.exe")
-    if candidates[0] != opencode:
-        shutil.copy2(candidates[0], opencode)
-    return opencode
-
-
 def spawn(args: list[str | Path], stdout_name: str, stderr_name: str, env: dict[str, str] | None = None) -> None:
     LOGS.mkdir(parents=True, exist_ok=True)
     output = (LOGS / stdout_name).open("w", encoding="utf-8")
@@ -506,21 +440,19 @@ def spawn(args: list[str | Path], stdout_name: str, stderr_name: str, env: dict[
 
 def main() -> None:
     for folder in (
-        LOCAL, LOGS, DOWNLOADS, MANUAL_OPENCODE, MANUAL_LLAMA,
-        MANUAL_MODELS, MANUAL_NODE, MANUAL_FREETOKEN, FREETOKEN_MODELS, MODELS, WORKSPACE,
+        LOCAL, LOGS, DOWNLOADS, MANUAL_LLAMA,
+        MANUAL_MODELS, MANUAL_NODE, PI_DIR, PI_DATA, MODELS, WORKSPACE,
     ):
         folder.mkdir(parents=True, exist_ok=True)
     print_manual_layout()
     if not command("nvidia-smi.exe"):
         raise RuntimeError("NVIDIA driver was not detected.")
     ensure_python_dependencies()
-    ensure_opencode_plugins()
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
     ensure_default_models()
     llama = cuda_llama()
     model, mmproj = resolve_models()
     print_hardware_profile(model)
-    opencode = install_opencode()
 
     if not port_open(LLAMA_PORT):
         server_args = [
@@ -541,9 +473,7 @@ def main() -> None:
     print("\nRESTORE COMPLETE")
     print(f"llama.cpp: http://127.0.0.1:{LLAMA_PORT}")
     print("llama.cpp UI + memory proxy: http://127.0.0.1:18081")
-    print(f"OpenCode: {opencode}")
-    print(f"OpenCode Web UI: http://127.0.0.1:{OPENCODE_PORT}")
-    print("OpenCode is configured as the default agent; start.bat opens its Web UI by default.")
+    print("Pi Agent is the default agent; run install_pi.bat if it is not installed yet.")
 
 
 if __name__ == "__main__":

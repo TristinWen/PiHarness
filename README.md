@@ -1,192 +1,86 @@
 # QwenHarness
 
-本仓库使用 `one_click_deploy.bat` 一键还原。BAT 会自动解决 Python 3.11 缺失问题，再调用 `restore.py` 检查、安装、配置并启动全部服务。
+面向 Windows + NVIDIA GPU 的本地 Agent 启动器。llama.cpp 只加载一份 GGUF 模型，Pi Agent、Pi Web 和 llama.cpp Chat 共用 `http://127.0.0.1:18080`，不需要在线 API Key。
 
-目标环境：Windows 10/11、NVIDIA GPU、无 Docker。一个仓库同时提供 llama.cpp 原生 UI、CLI 纯聊天和 OpenCode Agent Web UI，并复用同一个 GPU 模型服务，支持文本与图片输入。
+## 快速使用
 
-## 交给 AI 的任务
+首次部署或修复 llama.cpp：双击 `deploy.cmd`。
 
-首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后双击 `start.bat`：先选择 llama.cpp 或 FreeToken，再选择对应模型，最后选择 WebUI 聊天或 OpenCode Agent；llama.cpp 另外保留 CLI chat。双击 `stop.bat` 一次关闭 OpenCode、聊天代理和模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
+安装/更新 Pi Agent：双击 `install_pi.bat`。安装器使用项目内 Node.js，优先 `registry.npmmirror.com`，失败自动回退 npm 官方源，显示下载进度且不修改全局 PATH。
 
-```powershell
-py -3.11 restore.py
-```
+安装 Pi Web（可选）：先安装 Pi，再双击 `install_pi_web.bat`。Pi Web 使用 `@ygncode/pi-web@beta`，默认监听 `127.0.0.1:31415`。
 
-只下载全部安装包和模型、暂不安装时，双击 `download_all.bat`。下载器显示实时进度，网络断开会自动重试；再次运行会校验并跳过完整文件、续传未完成文件。也可以只下载一种后端：
-
-```powershell
-download_all.bat freetoken
-download_all.bat llama
-```
-
-仓库预建了模型及离线下载目录。还原程序严格按“已安装文件 → 手动下载/缓存 → 环境变量/PATH → 自动下载”的顺序处理；有效资源会被复用。每次启动都会先打印可放置文件的目录树。网络下载显示 MiB、总大小和百分比，失败时保留 `.part` 文件供下次断点续传。统一启动器会保存本次模型选择；切换模型时会安全重启本项目的共享 llama-server。
-
-如自动还原遇到目标电脑特有问题，在本仓库根目录打开 Codex 或其他具备终端和文件操作能力的 AI，然后发送：
-
-> 先运行并检查 restore.py，再严格按照本 README 的“部署契约”修复本机部署。只安装缺失组件；不得覆盖模型和用户数据，不得扫描或依赖无关项目目录。解决所有安装、端口、配置和启动错误，执行验收测试，并在全部通过后报告实际路径、端口、进程、GPU 加速证据和测试结果。
-
-## 部署契约
-
-AI 必须按以下顺序执行，并根据实际环境调整命令。
-
-### 1. 检查系统和端口
-
-- 使用 `nvidia-smi` 验证 NVIDIA 驱动、GPU 型号和显存。
-- 检查 `18080`、`4096` 是否被占用，并识别占用进程，不能只凭端口存在就假定服务正确。
-- 不得停止无关服务。Unity MCP 常用 `8080`，本项目不得占用它。
-- 优先使用环境变量明确指定或 PATH 中的全局工具；否则将依赖安装到本仓库 `.local`。
-- 不递归扫描其他磁盘，不依赖 `D:\Llama` 或其他便携项目。
-
-### 2. 目录布局
-
-所有项目数据使用仓库相对路径：
+日常双击 `start.bat`，依次选择模型和界面：
 
 ```text
-llama-bin/
-.local/
-  downloads/
-    opencode/       # opencode.exe 或 Windows x64 ZIP
-    llama.cpp/      # 官方 Windows CUDA ZIP（可放两个依赖包）
-    freetoken/      # 官方 Windows 安装器，或含 ft.exe 的完整 CLI 运行时
-    models/         # 可选 GGUF 暂存区，启动时移入 models/source
-    node/           # 官方 Node.js Windows x64 ZIP
-  opencode/
-  logs/
-models/source/
-models/freetoken/   # 每个 HF/FTW 模型放在独立子目录
-workspace/
+[1] Pi Agent（默认，终端 UI）
+[2] Pi Agent Web UI
+[3] llama.cpp WebUI chat
+[4] CLI chat
 ```
 
-也兼容把压缩包直接放在 `.local/downloads/`。推荐的手动放置方式：
+`stop.bat` 关闭 Pi Web、聊天代理和本项目的 llama-server；不会停止占用相同端口的无关程序。
+
+## 目录
 
 ```text
-models/source/*.gguf
-.local/downloads/opencode/opencode.exe
-# 或 .local/downloads/opencode/opencode-windows-x64.zip
-.local/downloads/llama.cpp/*llama*win*cuda*.zip
-.local/downloads/freetoken/FreeToken-Setup-win-x64.exe
-.local/downloads/node/node-v24.20.0-win-x64.zip
+models/source/                GGUF 主模型与 mmproj 视觉投影
+llama-bin/                    llama.cpp CUDA 运行时
+node-bin/                     便携 Node.js
+.local/pi/                    Pi Agent 安装
+.local/pi-data/               Pi 配置、扩展状态和 sessions
+.local/content-cache/         文档哈希缓存和低文本密度 PDF 页面
+.local/downloads/node/        Node.js 离线包
+.local/downloads/pi/          npm 持久缓存
+.local/downloads/llama.cpp/   llama.cpp 离线包
+.local/downloads/models/      手动模型暂存区
+pi-extensions/                QwenHarness 的 Pi 工具扩展
+workspace/                    默认工作目录
 ```
 
-复制后重新运行 `one_click_deploy.bat`。程序会先验证 ZIP 和其中的目标文件，再决定是否联网；不会因为文件名略有不同就直接重复下载。
+这些运行时、模型、日志和会话均被 `.gitignore` 排除。
 
-`.local`、`models` 和 `workspace` 必须保持在 `.gitignore` 中。不得提交模型、运行时、密钥、数据库、日志或聊天记录。
+## 动态硬件配置
 
-### 3. llama.cpp 与模型
+启动器按显存、内存和模型大小决定上下文，而不是写死 GPU 型号：
 
-- 使用带 NVIDIA CUDA 后端的 64 位 Windows `llama-server.exe`；同目录必须包含 `ggml-cuda.dll` 及发行包附带 DLL。
-- 找不到仓库根目录 `llama-bin`、兼容旧目录或可用全局运行时时，才下载官方 CUDA 12.4 Windows x64 包。
-- 默认在以下位置查找模型：
+- 8GB 显存 + 16GB RAM、9B Q4：24,576 tokens。
+- 6GB 显存 + 12GB RAM：16,384 tokens。
+- 12GB 显存 + 24GB RAM：32,768 tokens。
+- 16GB 显存 + 32GB RAM：49,152 tokens。
+- 大于约 6.5GB 的模型在不足 12GB 显存时限制到 16,384。
 
-```text
-models/source/Qwen3.5-9B-heretic-Q4_K_M.gguf
-models/source/mmproj-Qwen3.5-9B-heretic-Q8_0.gguf
-```
+可在启动前设置 `CTX_SIZE` 覆盖，最终范围为 4,096–49,152。llama.cpp 使用单并发、全 GPU offload、Q4 KV cache、Flash Attention、context shift，并关闭模型原生 thinking。
 
-模型也可存放在任意位置。默认文件不存在时，`restore.py` 会分别要求选择主模型和 `mmproj-` 视觉投影，并持久化选择；也可通过 `LLAMA_MODEL` 与 `LLAMA_MMPROJ` 环境变量无交互指定。优先级为项目默认文件、环境变量、已保存选择。删除 `.local/model-selection.json` 即可重新选择。模型路径可以是绝对路径，但不会写入 Git 仓库。
+## Pi Agent 能力
 
-下载地址：
+每次启动根据所选模型生成 `.local/pi-data/models.json` 和 `settings.json`：
 
-- [Qwen3.5-9B Heretic Q4_K_M](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/Qwen3.5-9B-heretic-Q4_K_M.gguf?download=true)
-- [Qwen3.5-9B Heretic Vision Projector Q8_0](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/mmproj-Qwen3.5-9B-heretic-Q8_0.gguf?download=true)
+- Provider 指向本地 llama.cpp。
+- 默认关闭 thinking，最大输出 4,096 tokens。
+- 自动 compaction 开启并预留最多 4,096 tokens。
+- sessions 固定保存在 `.local/pi-data/sessions`。
+- Windows shell 使用 Git for Windows Bash。
+- 视觉投影匹配时声明文本和图片输入，否则只声明文本。
 
-SHA-256：
+Pi 只加载一个小型本地扩展 `pi-extensions/qwenharness-tools.ts`：
 
-```text
-5245e9284f3d07139b0425bd0372e9436044a326c7a7347980bf3ad0aa461a4b  Qwen3.5-9B-heretic-Q4_K_M.gguf
-70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce037bd2f67  mmproj-Qwen3.5-9B-heretic-Q8_0.gguf
-```
+- `websearch`：DuckDuckGo 免费搜索，无 API Key；默认 3 条、最多 5 条短结果。
+- `webfetch`：提取单个网页正文，默认最多 16,000 字符。
+- `document_read`：PDF/文本写入 SHA-256 命名的 UTF-8 缓存。PDF 优先文本层，文本不足才渲染逐页图片供视觉/OCR；压缩后复用缓存。
+- 循环保护：同一 Bash/PowerShell 命令连续失败两次后，第三次被阻止，要求更换命令、工具、参数或假设。
 
-服务监听 `127.0.0.1:18080`，核心参数如下：
+Agent 规则还要求保留用户给出的绝对路径、压缩后直接继续下一步、限制工具输出，并在缺能力时优先安装免费/开源的最小依赖后重试原任务。
 
-```text
---ctx-size 24576
---parallel 1
---n-gpu-layers 99
---cache-type-k q4_0
---cache-type-v q4_0
---flash-attn on
---image-min-tokens 1024
---jinja
---reasoning off
---ui
---context-shift
-```
+## Pi Web 性能
 
-API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实际加载模型以启动菜单选择为准。不得开启 thinking/reasoning。
-
-### 4. 统一启动和停止
-
-- `start.bat`：唯一日常启动入口；先选择推理引擎，再选择兼容模型和 WebUI 聊天/OpenCode Agent。匹配到 llama.cpp 视觉投影时自动启用图片输入。
-- FreeToken 运行时缺失时会从官方 GitHub 地址断点下载 Windows 安装器并启动安装；模型绝不自动下载。完整模型放在 `models/freetoken/<模型名>/`，首次测试推荐 `openai/gpt-oss-20b`。
-- OpenCode Web UI 使用 `http://127.0.0.1:4096/`，底层复用本仓库的 llama-server；如果端口属于其他程序则拒绝启动或停止，避免误杀。
-- `stop.bat`：整体关闭本仓库的 OpenCode、llama UI 代理和 llama-server。
-- `one_click_deploy.bat`：只用于首次部署或修复依赖，完成后进入相同的模型与界面选择菜单。
-
-纯聊天不依赖 Agent：`18080` 是 GPU 推理服务，`18081` 是保持原版界面的透明记忆代理。原版 UI 自己保存和切换多个聊天；相关内容继续当前聊天，无关内容新建聊天。单个聊天接近约 16,500 token 时，代理把较早内容压缩成摘要并保留约 6,500 token 近期原文，摘要缓存保存在 `.local/llama-memory.sqlite3`。原生 `context-shift` 仍作为最终安全兜底。
-
-### 5. OpenCode Agent
-
-- OpenCode 二进制安装在 `.local/opencode/opencode.exe`，当前启动器使用 `opencode web`，Web UI 监听 `127.0.0.1:4096`。
-- `.local/opencode.json` 使用本地 `qwen-local` OpenAI-compatible provider，底层仍是共享的 `llama-server`，不会额外加载第二个模型服务。
-- OpenCode 模型默认声明 `text + image` 输入、文本输出和附件能力；启动器会把视觉能力写入生成的 provider 配置，避免 Web UI 把图片过滤掉。
-- 启动器根据实际 NVIDIA 显存、系统内存和模型文件大小动态选择上下文，不绑定 GPU 型号；RTX 3070 8GB 与 RTX 4070 Laptop 8GB 在 16GB 系统内存和默认 9B Q4 模型下都会选择经过验证的 24576 tokens。OpenCode 的模型 limit 与 llama-server 始终使用同一值。
-- 自动档位为：低配/未知硬件 8192，6GB 显存与 12GB RAM 16384，8GB 显存与 16GB RAM 24576，12GB 显存与 24GB RAM 32768，16GB 显存与 32GB RAM 49152。超过约 6.5GB 的模型在不足 12GB 显存时自动限制到 16384。可用 `CTX_SIZE` 覆盖，最终值限制在 4096–49152。
-- llama-server 使用 `--reasoning off`，并通过 OpenCode 指令文件关闭 thinking/reasoning 输出。上下文达到 24576 时单步输出和 compaction 预留为 4096；16384 档为 3072；更低档为 2048。
-- OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 保留 4096 tokens。QwenHarness 保留针对小模型优化的短格式 continuation checkpoint，避免压缩后重复总结、输出 `Objective/object` 或遗失下一步。
-- 压缩检查点使用 `TASK` 标签，并要求普通任务依据 `NEXT ACTION` 继续。
-- compaction 删除的是对话附件，不是磁盘文件；检查点现在明确要求依据其中的绝对路径、缓存路径和已完成清单重新扫描并继续，不能把 QwenHarness 工作区为空误判成用户项目不存在，也不能要求用户重新上传仍在磁盘上的文件。
-- 普通长任务使用 OpenCode 内置 compaction 加 QwenHarness continuation checkpoint，不创建额外任务 session，也不运行第二套续跑控制器。
-- OpenCode 服务与待处理项目可以位于不同目录；`external_directory` 已显式允许，因此用户指定 `D:\UOL\...` 等外部工作区后不会因权限询问而拒绝读取。
-- 不常驻 Context7 MCP：实测它会让每次请求额外增加约 1555 输入 tokens。改用 `library-docs` Skill 调度现有 `websearch + webfetch` 查询官方文档，只在需要时产生上下文成本。
-- 内置通用能力恢复策略：遇到缺工具、格式不支持或本机能力不足时，Agent 必须先盘点现有环境、用免费网络搜索寻找开源方案、在项目或用户范围安装最小依赖、验证并重试原任务。只有免费方案和合理降级方案均失败，或确需凭据/付费许可/管理员权限/用户决策时才允许暂停。
-- 大型/二进制资料通过 `document_read` 转为按 SHA-256 缓存的 UTF-8 文本，缓存位于 `.local/content-cache` 并跨 compaction 复用。PDF 的内置 `read` 被路径权限拒绝，防止“附件撑满上下文 -> 压缩 -> 再读附件”的循环；解析器仍按通用能力恢复机制免费按需安装。本地文档内容禁止用网络搜索结果替代。
-- 文档采用混合提取：优先读取原生文本层；仅当每页有效字符密度过低时才缓存渲染 PNG，交给本地视觉模型逐页 OCR。每页结果必须先持久化再处理下一页，避免截图上下文和重复 OCR。
-- Windows 下拒绝包含 Bash `&&`/`||` 的 shell 调用，并禁止 shell 命令直接处理 PDF；这会把本地 PDF 的处理收敛到缓存式 `document_read`，避免小模型在错误命令之间反复试探。
-- 禁用与当前单 GPU 串行方案重复或低收益的内置 `task`、`todowrite`、`lsp`、`question` 工具；独立任务统一走受控的 `isolated_task`。实测完整 Agent 的空请求输入从 11854 降至约 8773 tokens。
-- `.opencode/skills` 提供按需加载的库文档、诊断、验证和发布工作流；完整说明只在相关任务中进入上下文。
-- `.opencode/plugins/qwenharness.js` 注册 `isolated_task` 工具。主 OpenCode 会把独立任务路由到 `scripts/opencode_task.py`，每次启动全新的 `opencode run --pure` 临时 session，最多顺序执行 3 个子任务，默认超时 15 分钟。临时会话使用 `[QwenHarness isolated]` 标题；成功、失败或超时后都会删除真实 OpenCode session，下一次运行还会清理因断电/崩溃遗留的同前缀会话，避免污染 Web UI。结果摘要和被删除的 session ID 记录在 `.local/logs/opencode-router.jsonl`。
-- continuation 在原 session 中继续，不创建额外窗口或 session。
-- OpenCode 提供免费的 `websearch`：一键部署会自动安装 Python `ddgs`，本地插件通过它搜索 DuckDuckGo，无需 API Key，并以 UTF-8 管道/ASCII JSON 协议返回中文结果，绕过 Windows PowerShell 的 GBK 乱码；启动器同时启用 OpenCode 官方免密搜索能力作为兼容后备。
-- OpenCode 的独立 session 不递归加载插件，避免无限委派和 GPU 并发争抢。
-
-手动测试：
-
-```powershell
-py scripts/opencode_task.py "Reply only: OPENCODE_OK"
-```
-
-## 验收标准
-
-AI 只有在以下项目全部通过后才能宣告完成：
-
-1. `GET http://127.0.0.1:18080/health` 返回 200。
-2. `GET http://127.0.0.1:18080/v1/models` 包含 `qwen3.5-9b-heretic-vision`，并声明 multimodal 能力。
-3. 文本聊天测试准确返回指定短文本，响应中不出现 thinking 内容。
-4. 使用一张测试图片完成视觉输入请求。
-5. `nvidia-smi` 能看到本仓库的 `llama-server.exe` 计算进程；启动日志确认模型与 mmproj 已加载。
-6. `GET http://127.0.0.1:18080/` 在声明 gzip 支持时返回原生 HTML UI。
-7. CLI 文本请求能够流式输出并正常退出。
-8. `4096` 由本仓库的 OpenCode Web UI 监听，页面可正常打开并使用本地模型。
-9. 使用超过 8192 tokens、低于 24576 tokens 的测试请求，确认自动 compaction 生效且不出现 `exceed_context_size_error`。
-10. 用 OpenCode 的 `isolated_task` 读取一个 ODS 文件，只返回指定单元格或摘要，不得把压缩包内容作为 CSV 输出。
-
-## 长时间对话与自动压缩
-
-OpenCode 会在上下文接近 24576 上限时自动压缩历史，并提前裁剪过大的工具结果，因此可以持续进行很长的多轮任务，而不需要每到 8192 tokens 就新建会话。
-
-OpenCode 只在新建会话时读取默认模型和配置。完成还原或修改配置后，请在 Web UI 中新建会话以获得 `qwen3.5-9b-heretic-vision` 和本地 OpenCode Agent 配置。
-
-它不是无限且完全无损的记忆：压缩会把旧对话转换成摘要，细节可能逐步丢失。对于长期任务，AI 应把关键需求、文件路径、已完成事项、未解决问题和验证结果写入 `workspace` 中的项目记录；后续压缩后重新读取该记录，才能稳定持续数小时或更久。
-
-## 已验证基线
-
-本规范支持按实际硬件动态配置，并已在 NVIDIA RTX 4070 Laptop 8GB、16GB RAM、i7-13650HX 上验证；另一台 RTX 3070 8GB 设备会按其实际系统内存与模型大小选择同一套档位。8GB/16GB 默认档使用 24,576 token、单并发、全 GPU offload、Q4 KV cache 和 Flash Attention；关闭模型原生 thinking，把有限输出预算用于工具选择、证据验证和多轮任务执行。
+Pi Web 是浏览器前端、session 文件观察器和按需 RPC worker，不会加载第二份模型。空闲时对 GPU 推理速度几乎没有影响，只增加少量内存和后台进程；浏览器交互时会比终端多一点 CPU/内存开销。当前 16GB RAM 机器追求最小开销时使用 Pi 终端，追求会话管理时使用 Pi Web。
 
 ## 上游项目
 
-- [Qwen3.5-9B Heretic GGUF](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF)
+- [Pi Agent](https://github.com/earendil-works/pi)
+- [Pi Web](https://github.com/ygncode/pi-web)
 - [llama.cpp](https://github.com/ggml-org/llama.cpp)
-- [OpenCode](https://github.com/anomalyco/opencode)
+- [Qwen3.5-9B Heretic GGUF](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF)
 
-模型、llama.cpp 和 OpenCode 分别遵循其上游许可证。本仓库不存储或分发这些二进制资源。
+各组件遵循其上游许可证。本仓库不提交或分发模型与二进制运行时。
