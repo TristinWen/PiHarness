@@ -12,11 +12,13 @@
 
 日常双击 `start.bat`，依次选择模型和界面：
 
+启动器默认会先清理 Pi Agent 旧 sessions，仅保留最新的 1 个 session；清理失败只会显示警告，不会阻止模型启动。
+
 ```text
-[1] Pi Agent（默认，终端 UI）
-[2] Pi Agent Web UI
-[3] llama.cpp WebUI chat
-[4] CLI chat
+[1] Pi Agent CLI（默认）
+[2] Pi Agent Web
+[3] Llama CLI
+[4] Llama Web
 ```
 
 `stop.bat` 关闭 Pi Web、聊天代理和本项目的 llama-server；不会停止占用相同端口的无关程序。
@@ -61,13 +63,15 @@ workspace/                    默认工作目录
 - 自动 compaction 开启并预留最多 4,096 tokens。
 - sessions 固定保存在 `.local/pi-data/sessions`。
 - Windows shell 使用 Git for Windows Bash。
+- Agent 规则明确宿主始终是 Windows；Git Bash 仅是兼容层。Windows 文件、进程、服务和权限操作优先使用 PowerShell，并要求操作后验证准确的 Windows 路径。
+- 默认启用 `read`/`write`/`edit`/`powershell`/`grep`/`find`/`ls`，不向模型暴露 Bash 工具。大型开发任务要求先写入最小可用骨架，再分段编辑和验证；压缩前写入 `.piharness-progress.md` 检查点，压缩后从现有文件继续。
 - 视觉投影匹配时声明文本和图片输入，否则只声明文本。
 
-Pi 只加载一个小型本地扩展 `pi-extensions/qwenharness-tools.ts`：
+Pi 只加载一个小型本地扩展 `pi-extensions/piharness-tools.ts`：
 
 - `websearch`：DuckDuckGo 免费搜索，无 API Key；默认 3 条、最多 5 条短结果。
 - `webfetch`：提取单个网页正文，默认最多 16,000 字符。
-- `document_read`：PDF/文本写入 SHA-256 命名的 UTF-8 缓存。PDF 优先文本层，文本不足才渲染逐页图片供视觉/OCR；压缩后复用缓存。
+- `document_read`：PDF/文本写入 SHA-256 命名的持久缓存，支持 `startPage`/`endPage` 按页读取，以及用返回的 `nextOffset` 继续同一页段。PDF 优先文本层，文本不足才渲染逐页图片供视觉/OCR。
 - 循环保护：同一 Bash/PowerShell 命令连续失败两次后，第三次被阻止，要求更换命令、工具、参数或假设。
 
 Agent 规则还要求保留用户给出的绝对路径、压缩后直接继续下一步、限制工具输出，并在缺能力时优先安装免费/开源的最小依赖后重试原任务。

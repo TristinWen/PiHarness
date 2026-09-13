@@ -6,8 +6,8 @@ py.exe -3.11 --version >nul 2>&1
 if errorlevel 1 call "%~dp0deploy.cmd" --no-pause
 if errorlevel 1 goto failed
 
-REM Run Pi Agent with automatic session cleanup
-py.exe -3.11 "%~dp0scripts\launch_with_cleanup.py"
+REM The main launcher cleans old Pi sessions before showing its selectors.
+py.exe -3.11 "%~dp0scripts\launch.py"
 
 if errorlevel 1 goto failed
 exit /b 0

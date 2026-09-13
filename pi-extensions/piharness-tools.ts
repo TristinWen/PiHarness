@@ -61,15 +61,24 @@ const webfetch = defineTool({
 
 const documentRead = defineTool({
   name: "document_read", label: "Document Read",
-  description: "Extract a local PDF/text document into a persistent hash cache. Repeated calls reuse cached UTF-8 text; use bounded maxChars and never restart a large document after compaction.",
+  description: "Read a cached local PDF/text document in resumable chunks. For PDFs, select a page range; use nextOffset to continue a truncated range without rereading it.",
   parameters: Type.Object({
     path: Type.String({ description: "Absolute local path" }),
     maxChars: Type.Optional(Type.Integer({ minimum: 1000, maximum: 100000, default: 30000 })),
+    offset: Type.Optional(Type.Integer({ minimum: 0, default: 0, description: "Character offset within the selected page range" })),
+    startPage: Type.Optional(Type.Integer({ minimum: 1, description: "First PDF page, starting at 1" })),
+    endPage: Type.Optional(Type.Integer({ minimum: 1, description: "Last PDF page, inclusive" })),
   }),
   async execute(_id, params, signal) {
-    const data = await python("extract_content.py", ["--max-chars", String(params.maxChars ?? 30000), params.path], signal, 120000);
+    const args = ["--max-chars", String(params.maxChars ?? 30000), "--offset", String(params.offset ?? 0)];
+    if (params.startPage !== undefined) args.push("--start-page", String(params.startPage));
+    if (params.endPage !== undefined) args.push("--end-page", String(params.endPage));
+    args.push(params.path);
+    const data = await python("extract_content.py", args, signal, 120000);
     const ocr = data.needsVisionOcr ? `\nLow text density. Inspect cached page images one at a time and persist findings: ${data.renderedPages.join(", ")}` : "";
-    return { content: [{ type: "text" as const, text: `[cache=${data.cache}; hit=${data.cacheHit}; truncated=${data.truncated}]${ocr}\n${data.text}` }], details: { cache: data.cache, pages: data.renderedPages } };
+    const range = data.totalPages ? `; pages=${data.startPage}-${data.endPage}/${data.totalPages}` : "";
+    const resume = data.nextOffset === null ? "complete" : `continue with offset=${data.nextOffset}`;
+    return { content: [{ type: "text" as const, text: `[cache=${data.cache}; hit=${data.cacheHit}${range}; ${resume}]${ocr}\n${data.text}` }], details: data };
   },
 });
 

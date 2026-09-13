@@ -35,7 +35,7 @@ def main() -> int:
     parser.add_argument("--max-chars", type=int, default=16000)
     args = parser.parse_args()
     limit = min(max(args.max_chars, 1000), 50000)
-    request = urllib.request.Request(args.url, headers={"User-Agent": "Mozilla/5.0 QwenHarness/1.0"})
+    request = urllib.request.Request(args.url, headers={"User-Agent": "Mozilla/5.0 PiHarness/1.0"})
     with urllib.request.urlopen(request, timeout=25) as response:
         content_type = response.headers.get_content_type()
         charset = response.headers.get_content_charset() or "utf-8"

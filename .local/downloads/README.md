@@ -1,6 +1,6 @@
 # Manual downloads
 
-Files in this directory are ignored by Git. QwenHarness checks these locations
+Files in this directory are ignored by Git. PiHarness checks these locations
 before downloading anything:
 
 ```text

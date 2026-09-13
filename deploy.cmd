@@ -1,5 +1,5 @@
 @echo off
-title qwenharness one-click deployment
+title PiHarness one-click deployment
 setlocal EnableExtensions
 cd /d "%~dp0"
 

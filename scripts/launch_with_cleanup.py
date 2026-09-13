@@ -1,21 +1,16 @@
 #!/usr/bin/env python3
-"""
-Pi Agent Launch Wrapper with Automatic Session Cleanup
-每次启动 Pi Agent 时自动清理旧会话
-"""
+"""Launch the main selector after cleaning old Pi Agent sessions."""
 
 import subprocess
 import sys
 from pathlib import Path
 
-# Cleanup script path
-CLEANUP_SCRIPT = Path("D:/Softwares/QwenHarness/scripts/clean_sessions_auto.py")
-PI_CMD = Path("D:/Softwares/QwenHarness/.local/pi/node_modules/.bin/pi.cmd")
-ROOT = Path("D:/Softwares/QwenHarness")
+ROOT = Path(__file__).resolve().parent.parent
+CLEANUP_SCRIPT = ROOT / "scripts" / "clean_sessions_auto.py"
 
 
 def main():
-    """Launch Pi Agent with automatic session cleanup"""
+    """Clean old sessions and open the model/run-mode selector."""
     print("=" * 60)
     print("Pi Agent Launch with Session Cleanup")
     print("=" * 60)
@@ -34,12 +29,13 @@ def main():
         print("[OK] Session cleanup completed.")
         print()
     
-    # Launch Pi Agent
-    print("[Step 2] Launching Pi Agent...")
+    # Open the selector after cleanup.
+    print("[Step 2] Opening PiHarness launcher...")
     print()
     
     try:
-        subprocess.run([sys.executable, str(ROOT / "scripts" / "launch_pi.py")])
+        result = subprocess.run([sys.executable, str(ROOT / "scripts" / "launch.py")], cwd=ROOT)
+        raise SystemExit(result.returncode)
     except KeyboardInterrupt:
         print("\n\n[OK] Pi Agent cancelled by user.")
     except Exception as e:
@@ -47,7 +43,7 @@ def main():
     finally:
         print()
         print("=" * 60)
-        print("Pi Agent session ended")
+        print("PiHarness launcher ended")
         print("=" * 60)
 
 
