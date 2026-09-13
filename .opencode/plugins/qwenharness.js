@@ -187,7 +187,7 @@ TASK is a continuation checkpoint for the current conversation. The NEXT ACTION 
 `
     output.context.push(`
 QwenHarness continuation rules:
-- Preserve the user's exact goal, acceptance criteria, constraints, and next concrete action.
+- Preserve the user's exact task, acceptance criteria, constraints, and next concrete action.
 - After automatic compaction, the synthetic Continue message is a control signal: immediately execute NEXT ACTION for the original user request.
 - Conversation attachments may be removed by compaction, but filesystem paths and cached artifacts remain valid. Re-scan the absolute paths listed in FILES and continue; never infer an empty workspace or request re-attachments solely from missing conversation attachments.
 - The TASK/checkpoint is the authoritative continuation state. Never replace or discard checkpoint state based on an unrelated status lookup.

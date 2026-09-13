@@ -6,7 +6,7 @@
 
 ## 交给 AI 的任务
 
-首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后双击 `start.bat`：程序先列出 `models/source` 中的模型供选择，再选择 CLI chat、llama.cpp web UI 或 OpenCode Agent；启动模式直接回车默认进入 OpenCode Web UI。双击 `stop.bat` 一次关闭 OpenCode、llama UI 代理和共享模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
+首次部署或修复环境，直接双击 `one_click_deploy.bat`。以后双击 `start.bat`：先选择 llama.cpp 或 FreeToken，再选择对应模型，最后选择 WebUI 聊天或 OpenCode Agent；llama.cpp 另外保留 CLI chat。双击 `stop.bat` 一次关闭 OpenCode、聊天代理和模型服务。所有 BAT 都是仓库固定入口，实际逻辑由 Python 实现。也可在终端直接还原：
 
 ```powershell
 py -3.11 restore.py
@@ -40,11 +40,13 @@ llama-bin/
   downloads/
     opencode/       # opencode.exe 或 Windows x64 ZIP
     llama.cpp/      # 官方 Windows CUDA ZIP（可放两个依赖包）
+    freetoken/      # 官方 Windows 安装器，或含 ft.exe 的完整 CLI 运行时
     models/         # 可选 GGUF 暂存区，启动时移入 models/source
     node/           # 官方 Node.js Windows x64 ZIP
   opencode/
   logs/
 models/source/
+models/freetoken/   # 每个 HF/FTW 模型放在独立子目录
 workspace/
 ```
 
@@ -55,6 +57,7 @@ models/source/*.gguf
 .local/downloads/opencode/opencode.exe
 # 或 .local/downloads/opencode/opencode-windows-x64.zip
 .local/downloads/llama.cpp/*llama*win*cuda*.zip
+.local/downloads/freetoken/FreeToken-Setup-win-x64.exe
 .local/downloads/node/node-v24.20.0-win-x64.zip
 ```
 
@@ -107,7 +110,8 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 
 ### 4. 统一启动和停止
 
-- `start.bat`：唯一日常启动入口；先选择模型，再选择 CLI chat、llama.cpp web UI 或 OpenCode Agent。匹配到视觉投影时自动启用图片输入。
+- `start.bat`：唯一日常启动入口；先选择推理引擎，再选择兼容模型和 WebUI 聊天/OpenCode Agent。匹配到 llama.cpp 视觉投影时自动启用图片输入。
+- FreeToken 运行时缺失时会从官方 GitHub 地址断点下载 Windows 安装器并启动安装；模型绝不自动下载。完整模型放在 `models/freetoken/<模型名>/`，首次测试推荐 `openai/gpt-oss-20b`。
 - OpenCode Web UI 使用 `http://127.0.0.1:4096/`，底层复用本仓库的 llama-server；如果端口属于其他程序则拒绝启动或停止，避免误杀。
 - `stop.bat`：整体关闭本仓库的 OpenCode、llama UI 代理和 llama-server。
 - `one_click_deploy.bat`：只用于首次部署或修复依赖，完成后进入相同的模型与界面选择菜单。
@@ -125,7 +129,7 @@ API 使用稳定别名 `qwen3.5-9b-heretic-vision` 以兼容现有会话，实�
 - OpenCode 默认开启自动 compaction 和旧工具结果裁剪；`reserved` 保留 4096 tokens。QwenHarness 保留针对小模型优化的短格式 continuation checkpoint，避免压缩后重复总结、输出 `Objective/object` 或遗失下一步。
 - 压缩检查点使用 `TASK` 标签，并要求普通任务依据 `NEXT ACTION` 继续。
 - compaction 删除的是对话附件，不是磁盘文件；检查点现在明确要求依据其中的绝对路径、缓存路径和已完成清单重新扫描并继续，不能把 QwenHarness 工作区为空误判成用户项目不存在，也不能要求用户重新上传仍在磁盘上的文件。
-- 默认不安装 Goal 插件。普通长任务使用 OpenCode 内置 compaction 加 QwenHarness continuation checkpoint；这样不会创建额外 Goal session，也不会触发重复续跑。只有确实需要跨重启的长期计划时，才应单独启用 Goal 插件。
+- 普通长任务使用 OpenCode 内置 compaction 加 QwenHarness continuation checkpoint，不创建额外任务 session，也不运行第二套续跑控制器。
 - OpenCode 服务与待处理项目可以位于不同目录；`external_directory` 已显式允许，因此用户指定 `D:\UOL\...` 等外部工作区后不会因权限询问而拒绝读取。
 - 不常驻 Context7 MCP：实测它会让每次请求额外增加约 1555 输入 tokens。改用 `library-docs` Skill 调度现有 `websearch + webfetch` 查询官方文档，只在需要时产生上下文成本。
 - 内置通用能力恢复策略：遇到缺工具、格式不支持或本机能力不足时，Agent 必须先盘点现有环境、用免费网络搜索寻找开源方案、在项目或用户范围安装最小依赖、验证并重试原任务。只有免费方案和合理降级方案均失败，或确需凭据/付费许可/管理员权限/用户决策时才允许暂停。

@@ -25,8 +25,10 @@ LLAMA_VERSION = "b10894"
 DOWNLOADS = LOCAL / "downloads"
 MANUAL_OPENCODE = DOWNLOADS / "opencode"
 MANUAL_LLAMA = DOWNLOADS / "llama.cpp"
+MANUAL_FREETOKEN = DOWNLOADS / "freetoken"
 MANUAL_MODELS = DOWNLOADS / "models"
 MANUAL_NODE = DOWNLOADS / "node"
+FREETOKEN_MODELS = ROOT / "models" / "freetoken"
 NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
 DEFAULT_MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
@@ -38,7 +40,7 @@ DEFAULT_MMPROJ_SHA256 = "70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce
 MODEL_SELECTION = LOCAL / "model-selection.json"
 MODEL_ID = "qwen3.5-9b-heretic-vision"
 MAX_CONTEXT_SIZE = 49152
-LLAMA_PORT, OPENCODE_PORT = 18080, 4096
+LLAMA_PORT, FREETOKEN_PORT, OPENCODE_PORT = 18080, 1919, 4096
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
@@ -66,65 +68,6 @@ def ensure_python_dependencies() -> None:
     except ImportError:
         print("Installing the free DuckDuckGo search dependency...")
         run([sys.executable, "-m", "pip", "install", "ddgs>=9,<10"])
-
-
-def migrate_legacy_goal_budgets() -> list[str]:
-    data_home = Path(os.environ.get("XDG_DATA_HOME") or (os.environ.get("APPDATA", "") if os.name == "nt" else Path.home() / ".local" / "share"))
-    state_file = data_home / "opencode-goal-plugin" / "goals.json"
-    if not state_file.is_file():
-        return []
-    try:
-        state = json.loads(state_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        print(f"Warning: could not inspect legacy Goal state: {error}")
-        return []
-    migration_detail = "Removed the legacy inherited 80000-token budget and resumed automatically."
-    migrated_active = [goal for goal in state.get("goals", {}).values()
-                       if goal.get("status") == "active"
-                       and any(item.get("detail") == migration_detail for item in goal.get("history", []))]
-    migrated_active.sort(key=lambda goal: goal.get("createdAt", 0), reverse=True)
-    for stale in migrated_active[1:]:
-        stale.update({
-            "status": "budgetLimited", "tokenBudget": 80000,
-            "stopReason": "legacy token budget remains paused; a newer Goal was migrated",
-            "budgetWrapupSent": True,
-            "lastStatus": "Kept paused because a newer legacy-limited Goal was resumed.",
-        })
-    migration_state = state.setdefault("qwenHarness", {})
-    if migration_state.get("legacy80000Migration") == 1:
-        if len(migrated_active) > 1:
-            temporary = state_file.with_suffix(".json.tmp")
-            temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(temporary, state_file)
-        return []
-    candidates = [goal for goal in state.get("goals", {}).values()
-                  if goal.get("status") == "budgetLimited" and goal.get("tokenBudget") == 80000
-                  and goal.get("closedAt") is None
-                  and str(goal.get("stopReason", "")).startswith("token budget reached")]
-    candidates.sort(key=lambda goal: goal.get("updatedAt", 0), reverse=True)
-    migrated: list[str] = []
-    now = int(time.time())
-    for goal in candidates[:1]:
-        goal.update({
-            "status": "active", "tokenBudget": None, "maxAutoTurns": 32,
-            "maxDurationSeconds": 14400, "budgetWrapupSent": False,
-            "stopReason": None, "updatedAt": now,
-            "lastStatus": "Migrated from the legacy inherited 80000-token limit; continuation is active.",
-            "awaitingContinuationProgress": False,
-        })
-        goal.setdefault("history", []).append({
-            "type": "resumed",
-            "detail": migration_detail,
-            "timestamp": now,
-        })
-        migrated.append(str(goal.get("sessionID", "")))
-    migration_state["legacy80000Migration"] = 1
-    temporary = state_file.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temporary, state_file)
-    if migrated:
-        print(f"Migrated and resumed {len(migrated)} Goal(s) from the legacy 80000-token default.")
-    return migrated
 
 
 def port_open(port: int) -> bool:
@@ -225,7 +168,9 @@ def print_manual_layout() -> None:
         (MANUAL_MODELS, "optional GGUF staging area"),
         (MANUAL_OPENCODE, "opencode.exe or OpenCode Windows x64 ZIP"),
         (MANUAL_LLAMA, "llama.cpp Windows CUDA ZIP archive(s)"),
+        (MANUAL_FREETOKEN, "FreeToken Windows installer or standalone ft.exe runtime"),
         (MANUAL_NODE, "official Node.js Windows x64 ZIP"),
+        (FREETOKEN_MODELS, "complete FreeToken HF/FTW model folders"),
         (DOWNLOADS, "compatible legacy cache location"),
     ]
     for folder, purpose in locations:
@@ -233,7 +178,8 @@ def print_manual_layout() -> None:
             path for path in folder.glob("*")
             if path.is_file() and not path.name.startswith(".") and path.suffix.lower() != ".md"
         )
-        state = ", ".join(f"{path.name} ({path.stat().st_size / 1024**2:.1f} MiB)" for path in files) or "empty"
+        folders = sorted(path.name + "/" for path in folder.iterdir() if path.is_dir()) if folder.is_dir() else []
+        state = ", ".join([*(f"{path.name} ({path.stat().st_size / 1024**2:.1f} MiB)" for path in files), *folders]) or "empty"
         print(f"  {folder}\\\n    purpose: {purpose}\n    found:   {state}")
     installed_opencode = OPENCODE / "opencode.exe"
     installed_llama = next(iter(LLAMA_DIR.glob("**/llama-server.exe")), None) if LLAMA_DIR.exists() else None
@@ -336,7 +282,7 @@ def ensure_node_runtime() -> tuple[Path, Path]:
 
 
 def ensure_opencode_plugins() -> None:
-    installed = ROOT / ".opencode" / "node_modules" / "@prevalentware" / "opencode-goal-plugin" / "dist" / "server.js"
+    installed = ROOT / ".opencode" / "node_modules" / "@opencode-ai" / "plugin" / "package.json"
     if installed.is_file():
         return
     _, npm = ensure_node_runtime()
@@ -561,7 +507,7 @@ def spawn(args: list[str | Path], stdout_name: str, stderr_name: str, env: dict[
 def main() -> None:
     for folder in (
         LOCAL, LOGS, DOWNLOADS, MANUAL_OPENCODE, MANUAL_LLAMA,
-        MANUAL_MODELS, MANUAL_NODE, MODELS, WORKSPACE,
+        MANUAL_MODELS, MANUAL_NODE, MANUAL_FREETOKEN, FREETOKEN_MODELS, MODELS, WORKSPACE,
     ):
         folder.mkdir(parents=True, exist_ok=True)
     print_manual_layout()
