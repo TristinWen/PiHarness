@@ -112,6 +112,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
 - Keep every `write` or `edit` content payload below 12,000 characters (preferably below 6,000). The runtime rejects larger mutations. Never generate an entire large file in one tool call when it can be built section by section, and never embed a large source file in a PowerShell or Bash command.
 - Before compaction or when a task has several milestones, save a concise progress checkpoint in the target project (for example `.piharness-progress.md`) containing the objective, completed files/sections, verification results, and exact next action. Update it after each milestone and remove it after the task is fully verified unless the user wants to keep it.
 - After compaction, interruption, or retry, inspect the existing target files and checkpoint first, then continue from the first incomplete section. Never restart from zero or overwrite verified work merely because earlier chat content is no longer visible.
+- `write` is for a new or empty file only. An existing non-empty artifact must never be rewritten from scratch; read it and use focused `edit` operations, even when it appears incomplete after compaction.
 """,
         encoding="utf-8",
     )

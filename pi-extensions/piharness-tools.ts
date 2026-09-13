@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
@@ -96,6 +97,13 @@ export default function (pi: ExtensionAPI) {
   pi.on("tool_call", event => {
     if (event.toolName === "write") {
       const content = event.input?.content;
+      const target = typeof event.input?.path === "string" ? event.input.path : "";
+      if (target && existsSync(target) && statSync(target).size > 0) {
+        return {
+          block: true,
+          reason: "The target file already contains data. Do not overwrite an existing artifact with write. Read it first and use focused edit operations so verified work survives compaction.",
+        };
+      }
       if (typeof content === "string" && content.length > MAX_FILE_MUTATION_CHARS) {
         return {
           block: true,

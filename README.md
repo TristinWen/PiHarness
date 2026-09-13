@@ -65,6 +65,7 @@ workspace/                    默认工作目录
 - Windows shell 使用 Git for Windows Bash。
 - Agent 规则明确宿主始终是 Windows；Git Bash 仅是兼容层。Windows 文件、进程、服务和权限操作优先使用 PowerShell，并要求操作后验证准确的 Windows 路径。
 - 默认启用 `read`/`write`/`edit`/`powershell`/`grep`/`find`/`ls`，不向模型暴露 Bash 工具。单次模型输出上限为 2,048 tokens，单次 `write`/`edit` 不得超过 12,000 字符。大型开发任务要求先写入最小可用骨架，再分段编辑和验证；压缩前写入 `.piharness-progress.md` 检查点，压缩后从现有文件继续。
+- 已有非空文件禁止使用 `write` 整体覆盖，必须先读取后用小范围 `edit`。
 - 视觉投影匹配时声明文本和图片输入，否则只声明文本。
 
 Pi 只加载一个小型本地扩展 `pi-extensions/piharness-tools.ts`：
