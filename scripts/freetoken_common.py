@@ -84,16 +84,27 @@ def runtime() -> Path:
         subprocess.run([str(installer), "/S"], check=True)
     if not install_script.is_file():
         raise RuntimeError(f"FreeToken engine installer was not found after Desktop setup: {install_script}")
-    with urllib.request.urlopen(
-        "https://github.com/FlashML-org/FreeToken-Web/releases/download/beta/engine-win_amd64.json",
-        timeout=60,
-    ) as response:
-        manifest = json.load(response)
+    runtime_wheel = next(restore.MANUAL_FREETOKEN.glob("freetoken-*.whl"), None)
+    kernel_wheel = next(restore.MANUAL_FREETOKEN.glob("freetoken_kernel_cache-*.whl"), None)
+    if runtime_wheel and kernel_wheel:
+        wheel_source, kernel_source = str(runtime_wheel.resolve()), str(kernel_wheel.resolve())
+        print("Using downloaded FreeToken wheels from the repository cache.")
+    else:
+        with urllib.request.urlopen(
+            "https://github.com/FlashML-org/FreeToken-Web/releases/download/beta/engine-win_amd64.json",
+            timeout=60,
+        ) as response:
+            manifest = json.load(response)
+        wheel_source = manifest["runtime"]["url"]
+        kernel_source = manifest["kernel_cache"]["url"]
     print("Installing the official FreeToken Windows engine (this downloads CUDA/PyTorch dependencies once)...")
+    install_env = os.environ.copy()
+    install_env.setdefault("UV_HTTP_RETRIES", "999")
+    install_env.setdefault("UV_HTTP_TIMEOUT", "45")
     subprocess.run([
         "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(install_script),
-        "-Wheel", manifest["runtime"]["url"], "-KernelCacheWheel", manifest["kernel_cache"]["url"],
-    ], check=True)
+        "-Wheel", wheel_source, "-KernelCacheWheel", kernel_source,
+    ], check=True, env=install_env)
     return runtime_after_install()
 
 
