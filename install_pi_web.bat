@@ -4,9 +4,9 @@ setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
 
-echo Installing the Pi Web beta package into the current project-local Pi Agent...
+echo Installing the official agegr Pi Web package into .local\pi-web...
 echo This uses the npm China mirror first and falls back to the official registry.
-echo Pi Web listens on 127.0.0.1:31415 and does not load another AI model.
+echo Pi Web listens on 127.0.0.1:30141 and shares the local Pi Agent configuration.
 echo.
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\install_pi_web.ps1"
 set "exit_code=%errorlevel%"

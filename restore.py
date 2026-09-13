@@ -26,6 +26,7 @@ MANUAL_MODELS = DOWNLOADS / "models"
 MANUAL_NODE = DOWNLOADS / "node"
 PI_DIR = LOCAL / "pi"
 PI_DATA = LOCAL / "pi-data"
+PI_WEB_DIR = LOCAL / "pi-web"
 NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
 DEFAULT_MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
@@ -38,6 +39,7 @@ MODEL_SELECTION = LOCAL / "model-selection.json"
 MODEL_ID = "qwen3.5-9b-heretic-vision"
 MAX_CONTEXT_SIZE = 49152
 LLAMA_PORT = 18080
+PI_WEB_PORT = 30141
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
@@ -178,8 +180,12 @@ def print_manual_layout() -> None:
     installed_llama = next(iter(LLAMA_DIR.glob("**/llama-server.exe")), None) if LLAMA_DIR.exists() else None
     print("Installed runtimes:")
     print(f"  llama.cpp: {installed_llama or 'missing'}")
+    node_runtime = find_node_runtime()
+    print(f"  Node.js: {node_runtime[0] if node_runtime else 'missing (restored automatically)'}")
     pi_cmd = PI_DIR / "node_modules" / ".bin" / "pi.cmd"
     print(f"  Pi Agent: {pi_cmd if pi_cmd.is_file() else 'missing (run install_pi.bat)'}")
+    pi_web = find_pi_web_command()
+    print(f"  Pi Web: {pi_web or 'missing (run install_pi_web.bat)'}")
 
 
 def download(url: str, target: Path) -> None:
@@ -256,6 +262,15 @@ def find_node_runtime() -> tuple[Path, Path] | None:
         npm_cli = node.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
         if node.is_file() and npm.is_file() and npm_cli.is_file():
             return node.resolve(), npm.resolve()
+    return None
+
+
+def find_pi_web_command() -> Path | None:
+    names = ("pi-web.cmd", "pi-web") if os.name == "nt" else ("pi-web", "pi-web.cmd")
+    for name in names:
+        candidate = PI_WEB_DIR / "node_modules" / ".bin" / name
+        if candidate.is_file():
+            return candidate.resolve()
     return None
 
 
@@ -441,13 +456,15 @@ def spawn(args: list[str | Path], stdout_name: str, stderr_name: str, env: dict[
 def main() -> None:
     for folder in (
         LOCAL, LOGS, DOWNLOADS, MANUAL_LLAMA,
-        MANUAL_MODELS, MANUAL_NODE, PI_DIR, PI_DATA, MODELS, WORKSPACE,
+        MANUAL_MODELS, MANUAL_NODE, PI_DIR, PI_DATA, PI_WEB_DIR, MODELS, WORKSPACE,
     ):
         folder.mkdir(parents=True, exist_ok=True)
     print_manual_layout()
     if not command("nvidia-smi.exe"):
         raise RuntimeError("NVIDIA driver was not detected.")
     ensure_python_dependencies()
+    node, _ = ensure_node_runtime()
+    print(f"Node.js runtime: {node}")
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
     ensure_default_models()
     llama = cuda_llama()
@@ -474,6 +491,11 @@ def main() -> None:
     print(f"llama.cpp: http://127.0.0.1:{LLAMA_PORT}")
     print("llama.cpp UI + memory proxy: http://127.0.0.1:18081")
     print("Pi Agent is the default agent; run install_pi.bat if it is not installed yet.")
+    pi_web = find_pi_web_command()
+    if pi_web:
+        print(f"Pi Web: installed ({pi_web}); launcher URL is http://127.0.0.1:{PI_WEB_PORT}")
+    else:
+        print("Pi Web: optional and not installed; run install_pi_web.bat to restore it.")
 
 
 if __name__ == "__main__":

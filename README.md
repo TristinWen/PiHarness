@@ -8,7 +8,7 @@
 
 安装/更新 Pi Agent：双击 `install_pi.bat`。安装器使用项目内 Node.js，优先 `registry.npmmirror.com`，失败自动回退 npm 官方源，显示下载进度且不修改全局 PATH。
 
-安装 Pi Web（可选）：先安装 Pi，再双击 `install_pi_web.bat`。Pi Web 使用 `@ygncode/pi-web@beta`，默认监听 `127.0.0.1:31415`。
+安装 Pi Web（可选）：先安装 Pi，再双击 `install_pi_web.bat`。Pi Web 使用官方 [`@agegr/pi-web`](https://github.com/agegr/pi-web) 的 latest 版本，项目内安装到 `.local/pi-web`，默认监听 `127.0.0.1:30141`。
 
 日常双击 `start.bat`，依次选择模型和界面：
 
@@ -30,6 +30,7 @@ models/source/                GGUF 主模型与 mmproj 视觉投影
 llama-bin/                    llama.cpp CUDA 运行时
 node-bin/                     便携 Node.js
 .local/pi/                    Pi Agent 安装
+.local/pi-web/                @agegr/pi-web 项目内安装
 .local/pi-data/               Pi 配置、扩展状态和 sessions
 .local/content-cache/         文档哈希缓存和低文本密度 PDF 页面
 .local/downloads/node/        Node.js 离线包
@@ -79,12 +80,12 @@ Agent 规则还要求保留用户给出的绝对路径、压缩后直接继续�
 
 ## Pi Web 性能
 
-Pi Web 是浏览器前端、session 文件观察器和按需 RPC worker，不会加载第二份模型。空闲时对 GPU 推理速度几乎没有影响，只增加少量内存和后台进程；浏览器交互时会比终端多一点 CPU/内存开销。当前 16GB RAM 机器追求最小开销时使用 Pi 终端，追求会话管理时使用 Pi Web。
+Pi Web 是独立浏览器前端，通过 `PI_CODING_AGENT_DIR` 与 Pi CLI 共享模型、设置和 sessions，不会加载第二份模型。默认仅绑定 `127.0.0.1:30141`。
 
 ## 上游项目
 
 - [Pi Agent](https://github.com/earendil-works/pi)
-- [Pi Web](https://github.com/ygncode/pi-web)
+- [Pi Web](https://github.com/agegr/pi-web)
 - [llama.cpp](https://github.com/ggml-org/llama.cpp)
 - [Qwen3.5-9B Heretic GGUF](https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF)
 

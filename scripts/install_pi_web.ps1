@@ -6,6 +6,8 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Pi = Join-Path $Root '.local\pi\node_modules\.bin\pi.cmd'
 $PiData = Join-Path $Root '.local\pi-data'
+$WebRoot = Join-Path $Root '.local\pi-web'
+$CacheRoot = Join-Path $Root '.local\downloads\pi-web\npm-cache'
 $Node = Get-ChildItem -LiteralPath (Join-Path $Root 'node-bin') -Filter node.exe -Recurse -File -ErrorAction SilentlyContinue |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.Directory.FullName 'node_modules\npm\bin\npm-cli.js') } |
     Select-Object -First 1
@@ -14,12 +16,17 @@ if (-not $Node) { throw 'Complete portable Node.js runtime is missing. Run insta
 
 $env:PATH = "$($Node.Directory.FullName);$env:PATH"
 $env:PI_CODING_AGENT_DIR = $PiData
+$Npm = Join-Path $Node.Directory.FullName 'npm.cmd'
+$WebCommand = Join-Path $WebRoot 'node_modules\.bin\pi-web.cmd'
 $registries = @('https://registry.npmmirror.com', 'https://registry.npmjs.org')
 foreach ($registry in $registries) {
-    Write-Host "Installing @ygncode/pi-web@beta from $registry" -ForegroundColor Cyan
-    $env:npm_config_registry = $registry
-    & $Pi install 'npm:@ygncode/pi-web@beta'
-    if ($LASTEXITCODE -eq 0) {
+    Write-Host "Installing @agegr/pi-web@latest from $registry" -ForegroundColor Cyan
+    & $Npm install --prefix $WebRoot --cache $CacheRoot --registry $registry --no-audit --no-fund '@agegr/pi-web@latest'
+    if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $WebCommand)) {
+        & $Pi remove 'npm:@ygncode/pi-web@beta' 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host 'The legacy Pi Web package was not registered; continuing.' -ForegroundColor DarkGray
+        }
         Write-Host 'PI_WEB_READY' -ForegroundColor Green
         exit 0
     }

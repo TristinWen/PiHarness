@@ -66,10 +66,10 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
             }
         }
     }
-    installed_packages = list(previous_settings.get("packages", []))
-    pi_web_package = data / "npm" / "node_modules" / "@ygncode" / "pi-web" / "package.json"
-    if pi_web_package.is_file() and "npm:@ygncode/pi-web@beta" not in installed_packages:
-        installed_packages.append("npm:@ygncode/pi-web@beta")
+    installed_packages = [
+        package for package in previous_settings.get("packages", [])
+        if package != "npm:@ygncode/pi-web@beta"
+    ]
     settings = {
         "defaultProvider": "piharness",
         "defaultModel": restore.MODEL_ID,
