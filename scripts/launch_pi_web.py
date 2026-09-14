@@ -38,6 +38,8 @@ def main() -> None:
     env["PI_CODING_AGENT_DIR"] = str(data)
     env["PIHARNESS_ROOT"] = str(ROOT)
     env["PI_WEB_NO_OPEN"] = "1"
+    # Keep long-running coding sessions alive; PiHarness owns the local server lifecycle.
+    env["PI_WEB_IDLE_TIMEOUT_MS"] = "0"
     runtime = restore.find_node_runtime()
     if not runtime:
         raise RuntimeError("Portable Node.js is incomplete. Run install_pi.bat first.")
