@@ -190,7 +190,7 @@ export default function (pi: ExtensionAPI) {
       if (target && existsSync(target) && statSync(target).size > 0) {
         return {
           block: true,
-          reason: "The target file already contains data. Do not overwrite an existing artifact with write. Read it first and use focused edit operations so verified work survives compaction.",
+          reason: `WRITE BLOCKED: ${target} already contains data. Your next tool call MUST be read with this exact path. Do not inspect another file, retry write, or create a replacement. After reading it, use a focused edit; only use write when the file is confirmed empty or new.`,
         };
       }
       if (typeof content === "string" && content.length > MAX_FILE_MUTATION_CHARS) {
