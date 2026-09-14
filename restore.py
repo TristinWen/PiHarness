@@ -29,14 +29,14 @@ PI_DATA = LOCAL / "pi-data"
 PI_WEB_DIR = LOCAL / "pi-web"
 NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
-DEFAULT_MODEL = MODELS / "Qwen3.5-9B-heretic-Q4_K_M.gguf"
-DEFAULT_MMPROJ = MODELS / "mmproj-Qwen3.5-9B-heretic-Q8_0.gguf"
-DEFAULT_MODEL_URL = "https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/Qwen3.5-9B-heretic-Q4_K_M.gguf?download=true"
-DEFAULT_MMPROJ_URL = "https://huggingface.co/FadedRedStar/Qwen3.5-9B-heretic-GGUF/resolve/main/mmproj-Qwen3.5-9B-heretic-Q8_0.gguf?download=true"
-DEFAULT_MODEL_SHA256 = "5245e9284f3d07139b0425bd0372e9436044a326c7a7347980bf3ad0aa461a4b"
-DEFAULT_MMPROJ_SHA256 = "70ddd3ae0ba31ef4260493fa8df507d5f58a90727215a4217c21bce037bd2f67"
+DEFAULT_MODEL = MODELS / "Ornith-1.5-9B-Q4_K_M.gguf"
+DEFAULT_MMPROJ = MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
+DEFAULT_MODEL_URL = "https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF/resolve/main/Ornith-1.5-9B-Q4_K_M.gguf?download=true"
+DEFAULT_MMPROJ_URL = "https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF/resolve/main/mmproj-Ornith-1.5-9B-BF16.gguf?download=true"
+DEFAULT_MODEL_SHA256 = "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6"
+DEFAULT_MMPROJ_SHA256 = "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d"
 MODEL_SELECTION = LOCAL / "model-selection.json"
-MODEL_ID = "qwen3.5-9b-heretic-vision"
+MODEL_ID = "ornith-1.5-9b"
 MAX_CONTEXT_SIZE = 49152
 LLAMA_PORT = 18080
 PI_WEB_PORT = 30141
@@ -136,7 +136,7 @@ def is_ornith_15_9b(model: Path) -> bool:
 
 def recommended_max_tokens(model: Path, context_window: int) -> int:
     if is_ornith_15_9b(model):
-        return min(8192, max(4096, context_window // 3))
+        return min(6144, max(1024, context_window // 4))
     return min(2048, max(1024, context_window // 8))
 
 
@@ -336,9 +336,8 @@ def ensure_default_models() -> None:
         if not target.exists():
             print(f"Using manually staged model: {staged}")
             shutil.move(str(staged), target)
-    main_models = [path for path in MODELS.rglob("*.gguf") if not path.name.lower().startswith("mmproj-")]
-    if not main_models:
-        print("No local model found; downloading the verified default Qwen3.5 model.")
+    if not DEFAULT_MODEL.is_file():
+        print("Default model is missing; downloading the verified Ornith 1.5 9B model.")
         download_verified(DEFAULT_MODEL_URL, DEFAULT_MODEL, DEFAULT_MODEL_SHA256)
     if DEFAULT_MODEL.is_file() and not DEFAULT_MMPROJ.is_file():
         print("Default vision projector is missing; downloading it.")
@@ -375,10 +374,7 @@ def valid_gguf(path: Path | None, *, projector: bool) -> bool:
 def model_family(path: Path) -> str:
     if is_ornith_15_9b(path):
         return "ornith159b"
-    if path.name.lower().startswith("rvn-"):
-        return "qwen38"
-    match = re.search(r"qwen\s*([0-9]+(?:\.[0-9]+)?)", path.name.lower())
-    return f"qwen{match.group(1).replace('.', '')}" if match else ""
+    return ""
 
 
 def projector_matches(model: Path, projector: Path) -> bool:
@@ -401,12 +397,12 @@ def resolve_models() -> tuple[Path, Path | None]:
         model_candidates.append(Path(os.environ["LLAMA_MODEL"]))
     if os.getenv("LLAMA_MMPROJ"):
         mmproj_candidates.append(Path(os.environ["LLAMA_MMPROJ"]))
+    model_candidates.append(DEFAULT_MODEL)
+    mmproj_candidates.append(DEFAULT_MMPROJ)
     if saved.get("model"):
         model_candidates.append(Path(saved["model"]))
     if saved.get("mmproj"):
         mmproj_candidates.append(Path(saved["mmproj"]))
-    model_candidates.append(DEFAULT_MODEL)
-    mmproj_candidates.append(DEFAULT_MMPROJ)
 
     model = next((path.resolve() for path in model_candidates if valid_gguf(path, projector=False)), None)
     if not model:

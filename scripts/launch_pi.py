@@ -69,6 +69,9 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         package for package in previous_settings.get("packages", [])
         if package != "npm:@ygncode/pi-web@beta"
     ]
+    max_tokens = restore.recommended_max_tokens(model, context_window)
+    reserve_tokens = min(context_window - 1024, max(max_tokens + 2048, context_window * 5 // 12))
+    keep_recent_tokens = min(4096, max(1024, (context_window - reserve_tokens) // 2))
     settings = {
         "defaultProvider": "piharness",
         "defaultModel": restore.MODEL_ID,
@@ -81,8 +84,8 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         "shellPath": str(git_bash()),
         "compaction": {
             "enabled": True,
-            "reserveTokens": min(6144, max(4096, context_window // 5)),
-            "keepRecentTokens": min(8192, max(4096, context_window // 3)),
+            "reserveTokens": reserve_tokens,
+            "keepRecentTokens": keep_recent_tokens,
         },
         "extensions": [str((ROOT / "pi-extensions" / "piharness-tools.ts").resolve())],
         "skills": [str((ROOT / "pi-skills").resolve())],
@@ -95,7 +98,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
 
 - Complete the user's task autonomously. Do not create or require a goal/todo subsystem and do not ask for confirmation merely to continue.
 - Treat every absolute target path from the user as authoritative. Never replace it with the current PiHarness directory after compaction.
-- Before context compaction, preserve the exact objective, constraints, absolute paths, completed work, evidence, and one concrete next action. Resume that next action without rescanning completed inputs.
+- PiHarness creates a deterministic durable checkpoint during context compaction. Treat that checkpoint as authoritative: resume its exact next action, inspect only the current target and its end when needed, and never restart completed work.
 - Keep tool output small: search narrowly, read files in bounded chunks, and persist large intermediate results to disk. Never reread a large PDF or media file from the beginning after compaction.
 - When a needed capability is missing, first look for an installed tool, then use a free/open-source package or a small project-local dependency, verify it, and retry the original task. Ask the user only for credentials, paid access, administrator action, or a choice that changes the intended result.
 - Free `websearch`, bounded `webfetch`, and cached `document_read` tools are installed. Search only when current external information is needed, fetch only the most relevant pages, and never substitute web content for a local document.
@@ -109,7 +112,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
 - Durable files are the source of truth for development work; chat history is not a cache. Write useful work to the target file early instead of composing a complete large artifact only in the response or inside a shell command.
 - For a new large HTML page, program, document, configuration, or other artifact, first use the `write` tool to save the smallest valid scaffold. Then use `edit` for small, logically complete sections and verify each saved section with `read`, `grep`, or a relevant test before continuing.
 - Keep every `write` or `edit` content payload below 12,000 characters (preferably below 6,000). The runtime rejects larger mutations. Never generate an entire large file in one tool call when it can be built section by section, and never embed a large source file in a PowerShell or Bash command.
-- Before compaction or when a task has several milestones, save a concise progress checkpoint in the target project (for example `.piharness-progress.md`) containing the objective, completed files/sections, verification results, and exact next action. Update it after each milestone and remove it after the task is fully verified unless the user wants to keep it.
+- For tasks with several milestones, save a concise `.piharness-progress.md` checkpoint containing the objective, completed files/sections, verification results, and exact next action. Update it after each milestone and remove it after the task is fully verified unless the user wants to keep it.
 - After compaction, interruption, or retry, inspect the existing target files and checkpoint first, then continue from the first incomplete section. Never restart from zero or overwrite verified work merely because earlier chat content is no longer visible.
 - `write` is for a new or empty file only. An existing non-empty artifact must never be rewritten from scratch; read it and use focused `edit` operations, even when it appears incomplete after compaction.
 """,

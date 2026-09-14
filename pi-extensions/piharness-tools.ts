@@ -7,6 +7,80 @@ import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
+const MAX_TOOL_CALLS_PER_REQUEST = 30;
+const MAX_SUMMARY_SECTION_CHARS = 6000;
+
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((block: any) => block?.type === "text" && typeof block.text === "string")
+    .map((block: any) => block.text)
+    .join("\n");
+}
+
+function bounded(text: string, limit = MAX_SUMMARY_SECTION_CHARS): string {
+  if (text.length <= limit) return text;
+  const head = Math.floor(limit * 0.65);
+  const tail = limit - head;
+  return `${text.slice(0, head)}\n[...middle omitted by PiHarness...]\n${text.slice(-tail)}`;
+}
+
+function durableCompaction(event: any) {
+  const preparation = event.preparation;
+  const messages = [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages];
+  const userRequests = messages
+    .filter((message: any) => message?.role === "user")
+    .map((message: any) => contentText(message.content).trim())
+    .filter(Boolean)
+    .slice(-3);
+  const assistantProgress = messages
+    .filter((message: any) => message?.role === "assistant")
+    .map((message: any) => contentText(message.content).trim())
+    .filter(Boolean)
+    .slice(-3);
+  const toolCalls: string[] = [];
+  for (const message of messages) {
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block?.type !== "toolCall") continue;
+      const target = typeof block.arguments?.path === "string" ? ` path=${block.arguments.path}` : "";
+      toolCalls.push(`${block.name}${target}`);
+    }
+  }
+  const readFiles = [...(preparation.fileOps?.read ?? [])].map(String).sort();
+  const modifiedFiles = [
+    ...(preparation.fileOps?.written ?? []),
+    ...(preparation.fileOps?.edited ?? []),
+  ].map(String).sort();
+  const previous = preparation.previousSummary ? bounded(String(preparation.previousSummary), 5000) : "None";
+  const summary = `# PiHarness durable compaction checkpoint
+
+## Previous durable state
+${previous}
+
+## Latest user requests
+${bounded(userRequests.map((value, index) => `${index + 1}. ${value}`).join("\n\n") || "No user request was available.")}
+
+## Recent reported progress
+${bounded(assistantProgress.map(value => `- ${value}`).join("\n") || "No completed progress was reported.")}
+
+## Tool and file state
+- Recent tool calls: ${bounded(toolCalls.slice(-20).join(", ") || "none", 2500)}
+- Read files: ${bounded(readFiles.join(", ") || "none", 2500)}
+- Modified files: ${bounded([...new Set(modifiedFiles)].join(", ") || "none", 2500)}
+
+## Required continuation behavior
+The filesystem is the source of truth. Continue the latest unfinished request from existing files. Read only the relevant target and its end or checkpoint, make one focused change, validate it, and then proceed. Never recreate, restore, or rewrite completed work merely because earlier chat was compacted. Do not investigate unrelated files or create backup/test files unless the user requested them. If the same approach already failed, change the approach instead of repeating it.`;
+  return {
+    compaction: {
+      summary,
+      firstKeptEntryId: preparation.firstKeptEntryId,
+      tokensBefore: preparation.tokensBefore,
+      details: { readFiles, modifiedFiles: [...new Set(modifiedFiles)] },
+    },
+  };
+}
 
 function python(script: string, args: string[], signal?: AbortSignal, timeoutMs = 30000): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -91,10 +165,25 @@ export default function (pi: ExtensionAPI) {
 
   let lastFailed = "";
   let consecutiveFailures = 0;
+  let toolCallsThisRequest = 0;
   const signature = (toolName: string, input: Record<string, unknown>) =>
     `${toolName}:${JSON.stringify(input)}`.replace(/\s+/g, " ").trim();
 
+  pi.on("before_agent_start", () => {
+    toolCallsThisRequest = 0;
+  });
+
+  pi.on("session_before_compact", event => durableCompaction(event));
+
   pi.on("tool_call", event => {
+    toolCallsThisRequest++;
+    if (toolCallsThisRequest > MAX_TOOL_CALLS_PER_REQUEST) {
+      return {
+        block: true,
+        terminate: true,
+        reason: `This request exceeded ${MAX_TOOL_CALLS_PER_REQUEST} tool calls. Stop the loop, preserve the current files, report completed work and the exact unfinished step, and wait for a new user request.`,
+      };
+    }
     if (event.toolName === "write") {
       const content = event.input?.content;
       const target = typeof event.input?.path === "string" ? event.input.path : "";

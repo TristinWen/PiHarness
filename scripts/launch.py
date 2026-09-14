@@ -12,12 +12,14 @@ import restore
 
 
 def choose(items: list[Path], title: str) -> Path:
+    items = sorted(items, key=lambda item: (item.resolve() != restore.DEFAULT_MODEL.resolve(), item.name.lower()))
     print(f"\n{title}")
     for index, item in enumerate(items, 1):
         size = item.stat().st_size / (1024 ** 3)
-        print(f"  [{index}] {item.name}  ({size:.2f} GB)")
+        default = " (default)" if item.resolve() == restore.DEFAULT_MODEL.resolve() else ""
+        print(f"  [{index}] {item.name}  ({size:.2f} GB){default}")
     while True:
-        raw = input("Select: ").strip()
+        raw = input("Select (default 1): ").strip() or "1"
         if raw.isdigit() and 1 <= int(raw) <= len(items):
             return items[int(raw) - 1]
         print("Invalid selection. Try again.")
@@ -60,6 +62,26 @@ def context_size(model: Path) -> str:
     return str(restore.recommended_context_size(model))
 
 
+def run_installer(script_name: str) -> None:
+    script = ROOT / "scripts" / script_name
+    print(f"\nMissing runtime detected. Installing with {script.name}...")
+    result = subprocess.run(
+        ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        cwd=ROOT,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Automatic installation failed ({script.name}, exit {result.returncode}).")
+
+
+def ensure_runtime(mode: str) -> None:
+    pi_command = restore.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
+    node_ready = restore.find_node_runtime() is not None
+    if mode in {"1", "2"} and (not node_ready or not pi_command.is_file()):
+        run_installer("install_pi.ps1")
+    if mode == "2" and restore.find_pi_web_command() is None:
+        run_installer("install_pi_web.ps1")
+
+
 def main() -> None:
     print("Cleaning old Pi Agent sessions...")
     try:
@@ -86,6 +108,9 @@ def main() -> None:
     print("  [3] Llama CLI")
     print("  [4] Llama Web")
     mode = input("Select (default 1): ").strip() or "1"
+    if mode not in {"1", "2", "3", "4"}:
+        raise RuntimeError("Invalid launch mode.")
+    ensure_runtime(mode)
     env = os.environ.copy()
     env.update({"PIHARNESS_ENGINE": "llama", "PIHARNESS_USE_SAVED_SELECTION": "1", "CTX_SIZE": ctx})
     os.environ["CTX_SIZE"] = ctx
@@ -97,7 +122,7 @@ def main() -> None:
         raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_llama_cli_chat.py")], cwd=ROOT, env=env))
     if mode == "4":
         raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_llama_ui_chat.py")], cwd=ROOT, env=env))
-    raise RuntimeError("Invalid launch mode.")
+    raise RuntimeError("Unsupported launch mode.")
 
 
 if __name__ == "__main__":

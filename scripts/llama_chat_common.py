@@ -52,7 +52,7 @@ def selected_models() -> tuple[Path, Path | None]:
     models, projectors = available_models()
     if not models:
         raise RuntimeError(f"No main .gguf model found under {restore.MODELS}")
-    use_saved = os.getenv("PIHARNESS_USE_SAVED_SELECTION", os.getenv("QWENHARNESS_USE_SAVED_SELECTION"))
+    use_saved = os.getenv("PIHARNESS_USE_SAVED_SELECTION")
     if use_saved == "1" and restore.MODEL_SELECTION.is_file():
         saved = json.loads(restore.MODEL_SELECTION.read_text(encoding="utf-8"))
         model = Path(saved["model"]).resolve()

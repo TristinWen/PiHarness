@@ -34,7 +34,7 @@ def database() -> sqlite3.Connection:
 
 def request_json(messages: list[dict]) -> str:
     body = json.dumps({
-        "model": "qwen3.5-9b-heretic-vision", "messages": messages, "stream": False,
+        "model": "ornith-1.5-9b", "messages": messages, "stream": False,
         "max_tokens": SUMMARY_MAX, "temperature": 0.2,
         "chat_template_kwargs": {"enable_thinking": False},
     }).encode("utf-8")
