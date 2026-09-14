@@ -210,18 +210,16 @@ export default function (pi: ExtensionAPI) {
         };
       }
     }
-    if (event.toolName !== "bash" && event.toolName !== "powershell") return;
     const current = signature(event.toolName, event.input);
     if (current === lastFailed && consecutiveFailures >= 2) {
       return {
         block: true,
-        reason: "The identical command already failed twice. Do not execute it again: inspect the errors, change the hypothesis/tool/parameters, or report the concrete blocker.",
+        reason: "The identical tool call already failed twice. Do not execute it again: inspect the error, change the tool or parameters, or report the concrete blocker.",
       };
     }
   });
 
   pi.on("tool_result", event => {
-    if (event.toolName !== "bash" && event.toolName !== "powershell") return;
     const current = signature(event.toolName, event.input);
     if (event.isError) {
       consecutiveFailures = current === lastFailed ? consecutiveFailures + 1 : 1;
