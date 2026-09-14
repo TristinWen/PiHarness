@@ -59,6 +59,9 @@ workspace/                    默认工作目录
 
 每次启动根据所选模型生成 `.local/pi-data/models.json` 和 `settings.json`：
 
+- `Ornith-1.5-9B-*.gguf` 会自动匹配 `mmproj-Ornith-1.5-9B-*.gguf`，使用 24K 级自动上下文、Q4 KV cache、原生视觉分辨率、reasoning 解析和官方编码采样参数。
+- Ornith 的 Pi Agent 单次输出上限提高到 8192 tokens；其他模型保留原有保守配置。
+
 - Provider 指向本地 llama.cpp。
 - 默认关闭 thinking，最大输出 4,096 tokens。
 - 自动 compaction 开启并预留最多 4,096 tokens。

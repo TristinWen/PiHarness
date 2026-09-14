@@ -34,6 +34,12 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
             previous_settings = json.loads(settings_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
+    ornith = restore.is_ornith_15_9b(model)
+    sampling_params = (
+        {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
+        if ornith else
+        {"chat_template_kwargs": {"enable_thinking": False, "preserve_thinking": False}}
+    )
     models = {
         "providers": {
             "piharness": {
@@ -48,19 +54,12 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
                 "models": [{
                     "id": restore.MODEL_ID,
                     "name": model.name,
-                    "reasoning": False,
-                    # Force Qwen's native chat template to stay out of thinking mode.
-                    # samplingParams is merged last by Pi, so this remains effective
-                    # even if a session or provider supplies a reasoning preference.
-                    "samplingParams": {
-                        "chat_template_kwargs": {
-                            "enable_thinking": False,
-                            "preserve_thinking": False,
-                        }
-                    },
+                    "reasoning": ornith,
+                    # Pi merges these fields into the OpenAI-compatible request body.
+                    "samplingParams": sampling_params,
                     "input": ["text", "image"] if projector else ["text"],
                     "contextWindow": context_window,
-                    "maxTokens": min(2048, max(1024, context_window // 8)),
+                    "maxTokens": restore.recommended_max_tokens(model, context_window),
                     "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
                 }],
             }
@@ -73,7 +72,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     settings = {
         "defaultProvider": "piharness",
         "defaultModel": restore.MODEL_ID,
-        "defaultThinkingLevel": "off",
+        "defaultThinkingLevel": "medium" if ornith else "off",
         "hideThinkingBlock": True,
         "quietStartup": False,
         "enableInstallTelemetry": False,

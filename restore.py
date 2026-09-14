@@ -129,6 +129,28 @@ def recommended_context_size(model: Path | None = None) -> int:
     return recommended
 
 
+def is_ornith_15_9b(model: Path) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", model.name.lower())
+    return "ornith159b" in normalized
+
+
+def recommended_max_tokens(model: Path, context_window: int) -> int:
+    if is_ornith_15_9b(model):
+        return min(8192, max(4096, context_window // 3))
+    return min(2048, max(1024, context_window // 8))
+
+
+def llama_model_args(model: Path) -> list[str]:
+    if is_ornith_15_9b(model):
+        return [
+            "--temp", "0.6", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0",
+            "--presence-penalty", "0.0", "--reasoning", "on",
+            "--reasoning-format", "deepseek", "--no-reasoning-preserve",
+            "--image-min-tokens", "1024",
+        ]
+    return ["--image-min-tokens", "1024", "--reasoning", "off", "--context-shift"]
+
+
 def context_size(model: Path | None = None) -> int:
     override = os.getenv("CTX_SIZE")
     selected = int(override) if override else recommended_context_size(model)
@@ -351,10 +373,18 @@ def valid_gguf(path: Path | None, *, projector: bool) -> bool:
 
 
 def model_family(path: Path) -> str:
+    if is_ornith_15_9b(path):
+        return "ornith159b"
     if path.name.lower().startswith("rvn-"):
-        return "qwen3.8"
+        return "qwen38"
     match = re.search(r"qwen\s*([0-9]+(?:\.[0-9]+)?)", path.name.lower())
-    return f"qwen{match.group(1)}" if match else ""
+    return f"qwen{match.group(1).replace('.', '')}" if match else ""
+
+
+def projector_matches(model: Path, projector: Path) -> bool:
+    family = model_family(model)
+    projector_name = re.sub(r"[^a-z0-9]", "", projector.name.lower())
+    return bool(family and family in projector_name)
 
 
 def resolve_models() -> tuple[Path, Path | None]:
@@ -383,10 +413,9 @@ def resolve_models() -> tuple[Path, Path | None]:
         model = choose_gguf("Select the main GGUF model", MODELS)
     if not valid_gguf(model, projector=False):
         raise RuntimeError("A main GGUF model was not selected (its name must not start with mmproj-).")
-    family = model_family(model)
     mmproj = next((
         path.resolve() for path in mmproj_candidates
-        if valid_gguf(path, projector=True) and family and family in path.name.lower().replace(" ", "")
+        if valid_gguf(path, projector=True) and projector_matches(model, path)
     ), None)
 
     MODEL_SELECTION.parent.mkdir(parents=True, exist_ok=True)
@@ -476,7 +505,7 @@ def main() -> None:
             llama, "-m", model, "--alias", MODEL_ID, "--host", "127.0.0.1",
             "--port", str(LLAMA_PORT), "--ctx-size", str(context_size(model)), "--parallel", "1", "--n-gpu-layers", "99",
             "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on",
-            "--image-min-tokens", "1024", "--jinja", "--reasoning", "off", "--ui", "--context-shift",
+            "--jinja", "--ui", *llama_model_args(model),
         ]
         if mmproj:
             server_args[3:3] = ["--mmproj", mmproj]

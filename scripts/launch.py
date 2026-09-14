@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,16 +23,8 @@ def choose(items: list[Path], title: str) -> Path:
         print("Invalid selection. Try again.")
 
 
-def model_family(name: str) -> str:
-    if name.lower().startswith("rvn-"):
-        return "qwen3.8"
-    match = re.search(r"qwen\s*([0-9]+(?:\.[0-9]+)?)", name.lower())
-    return f"qwen{match.group(1)}" if match else ""
-
-
 def matching_projector(model: Path, projectors: list[Path]) -> Path | None:
-    family = model_family(model.name)
-    matches = [item for item in projectors if family and family in item.name.lower().replace(" ", "")]
+    matches = [item for item in projectors if restore.projector_matches(model, item)]
     if len(matches) == 1:
         return matches[0]
     return None

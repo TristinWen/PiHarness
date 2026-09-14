@@ -133,8 +133,8 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
         "--host", "127.0.0.1", "--port", str(restore.LLAMA_PORT),
         "--ctx-size", str(restore.context_size(model)), "--parallel", "1",
         "--n-gpu-layers", "99", "--cache-type-k", "q4_0", "--cache-type-v", "q4_0",
-        "--flash-attn", "on", "--image-min-tokens", "1024", "--jinja",
-        "--reasoning", "off", "--ui", "--context-shift",
+        "--flash-attn", "on", "--jinja", "--ui",
+        *restore.llama_model_args(model),
     ]
     if projector:
         command[3:3] = ["--mmproj", str(projector)]
