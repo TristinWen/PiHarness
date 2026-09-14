@@ -68,7 +68,7 @@ workspace/                    默认工作目录
 - Ornith 单次输出上限为 6,144 tokens，默认思考强度为 medium。
 - 自动 compaction 在 24,576 上下文下提前预留 10,240 tokens，并仅保留最近约 4,096 tokens。
 - 压缩摘要由 PiHarness 扩展确定性生成，不再要求 Ornith 自己总结自己。摘要保留最近请求、已报告进度、工具与文件状态，并强制从现有文件继续。
-- 每个用户请求最多允许 30 次工具调用；超过上限会终止当前循环并保留磁盘成果，避免压缩后无限重复编辑。
+- 每个用户请求最多允许 120 次工具调用；超过上限会终止当前循环并保留磁盘成果。重复失败命令仍会更早被阻止，避免压缩后无限重复编辑。
 - sessions 固定保存在 `.local/pi-data/sessions`。
 - Windows shell 使用 Git for Windows Bash。
 - Agent 规则明确宿主始终是 Windows；Git Bash 仅是兼容层。Windows 文件、进程、服务和权限操作优先使用 PowerShell，并要求操作后验证准确的 Windows 路径。

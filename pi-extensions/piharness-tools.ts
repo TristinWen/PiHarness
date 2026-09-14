@@ -7,7 +7,7 @@ import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
-const MAX_TOOL_CALLS_PER_REQUEST = 30;
+const MAX_TOOL_CALLS_PER_REQUEST = 120;
 const MAX_SUMMARY_SECTION_CHARS = 6000;
 
 function contentText(content: unknown): string {

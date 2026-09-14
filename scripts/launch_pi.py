@@ -98,7 +98,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
 
 - Complete the user's task autonomously. Do not create or require a goal/todo subsystem and do not ask for confirmation merely to continue.
 - Treat every absolute target path from the user as authoritative. Never replace it with the current PiHarness directory after compaction.
-- PiHarness creates a deterministic durable checkpoint during context compaction. Treat that checkpoint as authoritative: resume its exact next action, inspect only the current target and its end when needed, and never restart completed work.
+- PiHarness creates a deterministic durable checkpoint during context compaction. Treat that checkpoint as authoritative: resume its exact next action, inspect only the current target and its end when needed, and never restart completed work. Long tasks may use many focused tool calls without requiring a manual "continue" message.
 - Keep tool output small: search narrowly, read files in bounded chunks, and persist large intermediate results to disk. Never reread a large PDF or media file from the beginning after compaction.
 - When a needed capability is missing, first look for an installed tool, then use a free/open-source package or a small project-local dependency, verify it, and retry the original task. Ask the user only for credentials, paid access, administrator action, or a choice that changes the intended result.
 - Free `websearch`, bounded `webfetch`, and cached `document_read` tools are installed. Search only when current external information is needed, fetch only the most relevant pages, and never substitute web content for a local document.
