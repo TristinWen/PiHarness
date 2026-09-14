@@ -30,6 +30,23 @@ def matching_projector(model: Path, projectors: list[Path]) -> Path | None:
     return None
 
 
+def choose_projector(model: Path, projectors: list[Path]) -> Path | None:
+    projector = matching_projector(model, projectors)
+    if not projector:
+        print("Vision projector: unavailable for this model")
+        return None
+    print(f"\nMatching vision projector: {projector.name}")
+    print("  [1] Enable vision (recommended for image input)")
+    print("  [2] Disable vision (faster loading and more free memory)")
+    while True:
+        choice = input("Select (default 1): ").strip() or "1"
+        if choice == "1":
+            return projector
+        if choice == "2":
+            return None
+        print("Invalid selection. Try again.")
+
+
 def save_selection(model: Path, projector: Path | None) -> None:
     target = ROOT / ".local" / "model-selection.json"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -55,7 +72,7 @@ def main() -> None:
     if not models:
         raise RuntimeError(f"No GGUF model found in {ROOT / 'models' / 'source'}")
     model = choose(models, "Available models:")
-    projector = matching_projector(model, projectors)
+    projector = choose_projector(model, projectors)
     save_selection(model, projector)
     ctx = context_size(model)
     restore.print_hardware_profile(model)

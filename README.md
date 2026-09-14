@@ -12,6 +12,8 @@
 
 日常双击 `start.bat`，依次选择模型和界面：
 
+如果所选模型存在匹配的视觉投影，启动器会先显示英文开关：`Enable vision` 加载 mmproj，`Disable vision` 跳过 mmproj、缩短加载时间并释放显存。
+
 启动器默认会先清理 Pi Agent 旧 sessions，仅保留最新的 1 个 session；清理失败只会显示警告，不会阻止模型启动。
 
 ```text
