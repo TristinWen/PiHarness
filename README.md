@@ -6,7 +6,7 @@
 
 首次部署或修复 llama.cpp：双击 `deploy.cmd`。
 
-日常只需双击 `start.bat`。启动器会在选择界面后自动检查并下载缺少的便携 Node.js、Pi Agent 或 Pi Web，然后继续启动；不需要手动执行安装 BAT。
+日常只需双击 `start.bat`。启动器会自动检查并下载缺少的便携 Node.js、Pi Agent 或 Pi Web。若默认 Ornith 模型缺失，启动器会先询问你是自动下载约 5.8 GB 模型，还是自己下载后放入 `models/source`；默认选择手动放置。视觉投影不会自动下载。不需要手动执行安装 BAT。
 
 `install_pi.bat` 和 `install_pi_web.bat` 仍保留为手动修复/更新入口。安装器使用项目内 Node.js，优先 `registry.npmmirror.com`，失败自动回退 npm 官方源，显示下载进度且不修改全局 PATH。
 

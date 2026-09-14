@@ -82,6 +82,18 @@ def ensure_runtime(mode: str) -> None:
         run_installer("install_pi_web.ps1")
 
 
+def ensure_user_model_choice() -> None:
+    if restore.DEFAULT_MODEL.is_file():
+        return
+    print("\nThe default Ornith model is not present in models/source.")
+    print("  [1] Download the default model automatically (about 5.8 GB)")
+    print("  [2] I will download and place the model manually (default)")
+    choice = input("Select (default 2): ").strip() or "2"
+    if choice not in {"1", "2"}:
+        raise RuntimeError("Invalid model download choice.")
+    restore.ensure_default_models(download_missing=choice == "1")
+
+
 def main() -> None:
     print("Cleaning old Pi Agent sessions...")
     try:
@@ -90,6 +102,7 @@ def main() -> None:
         print(f"[WARN] Session cleanup failed; startup will continue: {error}")
 
     restore.print_manual_layout()
+    ensure_user_model_choice()
     models, projectors = available_models()
     if not models:
         raise RuntimeError(f"No GGUF model found in {ROOT / 'models' / 'source'}")

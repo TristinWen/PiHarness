@@ -330,18 +330,20 @@ def download_verified(url: str, target: Path, expected_sha256: str) -> None:
         raise RuntimeError(f"SHA-256 verification failed for {target.name}: {actual}")
 
 
-def ensure_default_models() -> None:
+def ensure_default_models(*, download_missing: bool = False) -> None:
     for staged in MANUAL_MODELS.glob("*.gguf"):
         target = MODELS / staged.name
         if not target.exists():
             print(f"Using manually staged model: {staged}")
             shutil.move(str(staged), target)
     if not DEFAULT_MODEL.is_file():
-        print("Default model is missing; downloading the verified Ornith 1.5 9B model.")
-        download_verified(DEFAULT_MODEL_URL, DEFAULT_MODEL, DEFAULT_MODEL_SHA256)
-    if DEFAULT_MODEL.is_file() and not DEFAULT_MMPROJ.is_file():
-        print("Default vision projector is missing; downloading it.")
-        download_verified(DEFAULT_MMPROJ_URL, DEFAULT_MMPROJ, DEFAULT_MMPROJ_SHA256)
+        if download_missing:
+            print("Downloading the verified Ornith 1.5 9B model...")
+            download_verified(DEFAULT_MODEL_URL, DEFAULT_MODEL, DEFAULT_MODEL_SHA256)
+        else:
+            print(f"Default model is missing. Download it manually and place it at: {DEFAULT_MODEL}")
+    if not DEFAULT_MMPROJ.is_file():
+        print(f"Optional vision projector is missing. Place it at: {DEFAULT_MMPROJ}")
 
 
 def choose_gguf(title: str, initial: Path) -> Path | None:
