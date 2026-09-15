@@ -29,6 +29,30 @@ def ready() -> bool:
         return False
 
 
+def stop_existing_pi_web() -> None:
+    """Stop only a Pi Web/Next.js listener on the configured local port."""
+    if os.name != "nt" or not ready():
+        return
+    script = (
+        f"$c=Get-NetTCPConnection -LocalPort {restore.PI_WEB_PORT} -State Listen -ErrorAction SilentlyContinue | "
+        "Select-Object -First 1; if(-not $c){exit 0}; "
+        "$p=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $c.OwningProcess); "
+        "$cmd=[string]$p.CommandLine; "
+        "if($p.Name -ne 'node.exe' -or ($cmd -notmatch 'pi-web|next-server')){exit 42}; "
+        "Stop-Process -Id $c.OwningProcess -Force"
+    )
+    result = subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-Command", script])
+    if result.returncode == 42:
+        raise RuntimeError(f"Port {restore.PI_WEB_PORT} belongs to another program; refusing to stop it.")
+    if result.returncode != 0:
+        raise RuntimeError("Unable to stop the existing Pi Web process safely.")
+    for _ in range(30):
+        if not ready():
+            return
+        time.sleep(0.1)
+    raise RuntimeError("The previous Pi Web process did not stop.")
+
+
 def main() -> None:
     model, projector = selected_models()
     context_window = restore.context_size(model)
@@ -49,6 +73,8 @@ def main() -> None:
     pi_bin = ROOT / ".local" / "pi" / "node_modules" / ".bin"
     env[path_key] = os.pathsep.join([str(node.parent), str(pi_bin), env.get(path_key, "")])
 
+    # Never reuse a server started with stale environment variables from a renamed folder.
+    stop_existing_pi_web()
     if not ready():
         executable = restore.find_pi_web_command()
         if not executable:
