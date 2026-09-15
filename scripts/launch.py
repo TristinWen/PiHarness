@@ -123,9 +123,25 @@ def main() -> None:
     mode = input("Select (default 1): ").strip() or "1"
     if mode not in {"1", "2", "3", "4"}:
         raise RuntimeError("Invalid launch mode.")
+    llama_reasoning = "off"
+    if mode == "3":
+        print("\nReasoning mode:")
+        print("  [1] Off (default)")
+        print("  [2] Low")
+        print("  [3] Medium")
+        reasoning_choice = input("Select (default 1): ").strip() or "1"
+        reasoning_modes = {"1": "off", "2": "low", "3": "medium"}
+        if reasoning_choice not in reasoning_modes:
+            raise RuntimeError("Invalid reasoning mode.")
+        llama_reasoning = reasoning_modes[reasoning_choice]
     ensure_runtime(mode)
     env = os.environ.copy()
-    env.update({"PIHARNESS_ENGINE": "llama", "PIHARNESS_USE_SAVED_SELECTION": "1", "CTX_SIZE": ctx})
+    env.update({
+        "PIHARNESS_ENGINE": "llama",
+        "PIHARNESS_USE_SAVED_SELECTION": "1",
+        "PIHARNESS_LLAMA_REASONING": llama_reasoning,
+        "CTX_SIZE": ctx,
+    })
     os.environ["CTX_SIZE"] = ctx
     if mode == "1":
         raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_pi.py")], cwd=ROOT, env=env))
