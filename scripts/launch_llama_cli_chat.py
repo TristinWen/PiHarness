@@ -1,101 +1,60 @@
-import base64
-import json
-import mimetypes
-import re
+from __future__ import annotations
+
+import os
+import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
-from llama_chat_common import API_URL, MODEL_ALIAS, cleanup, selected_models, start_selected_server
+from llama_chat_common import selected_models
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import restore
 
 
-def image_content(raw: str):
-    match = re.match(r'^"([^"]+)"\s*(.*)$', raw)
-    path_text, prompt = match.groups() if match else (raw.partition(" ")[0], raw.partition(" ")[2])
-    path = Path(path_text).expanduser().resolve()
-    if not path.is_file():
-        raise FileNotFoundError(path)
-    mime = mimetypes.guess_type(path)[0] or "image/jpeg"
-    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-    return [
-        {"type": "text", "text": prompt or "Describe this image concisely."},
-        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}},
-    ]
+def native_cli() -> Path:
+    override = os.getenv("LLAMA_CLI_EXE")
+    candidates = [Path(override)] if override else []
+    candidates.extend(restore.LLAMA_DIR.glob("**/llama-cli.exe"))
+    candidates.extend((restore.LOCAL / "llama.cpp").glob("**/llama-cli.exe"))
+    for executable in candidates:
+        if executable.is_file() and list(executable.parent.glob("*cuda*.dll")):
+            return executable.resolve()
+    raise RuntimeError("llama-cli.exe is missing from the installed llama.cpp runtime. Run deploy.cmd to repair it.")
 
 
-def chat(history):
-    payload = {
-        "model": MODEL_ALIAS,
-        "messages": history,
-        "stream": True,
-        "max_tokens": 2048,
-        "temperature": 0.6,
-        "chat_template_kwargs": {"enable_thinking": False},
-    }
-    request = urllib.request.Request(
-        API_URL, json.dumps(payload).encode("utf-8"), {"Content-Type": "application/json"}, method="POST"
-    )
-    answer = ""
-    with urllib.request.urlopen(request, timeout=900) as response:
-        for raw_line in response:
-            line = raw_line.decode("utf-8", "replace").strip()
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                break
-            try:
-                text = json.loads(data).get("choices", [{}])[0].get("delta", {}).get("content") or ""
-            except (ValueError, IndexError):
-                text = ""
-            if text:
-                answer += text
-                print(text, end="", flush=True)
-    return answer
-
-
-def main() -> None:
+def main() -> int:
     model, projector = selected_models()
-    print(f"Model: {model.name}\nVision: {projector.name if projector else 'OFF'}")
-    start_selected_server(model, projector)
-    print("\nCLI Chat | GPU ON | Thinking OFF\n/clear  /image <path> [question]  /quit")
-    history = [{"role": "system", "content": "Answer directly and concisely without showing reasoning."}]
-    while True:
-        try:
-            raw = input("\nYou: ").strip()
-        except (EOFError, KeyboardInterrupt):
-            break
-        if not raw:
-            continue
-        if raw.lower() in ("/quit", "quit", "exit"):
-            break
-        if raw.lower() == "/clear":
-            history = history[:1]
-            print("[History cleared]")
-            continue
-        content = raw
-        if raw.lower().startswith("/image "):
-            try:
-                content = image_content(raw[7:].strip())
-            except Exception as error:
-                print(f"[Image error] {error}")
-                continue
-        history.append({"role": "user", "content": content})
-        print("Assistant: ", end="", flush=True)
-        try:
-            answer = chat(history)
-            history.append({"role": "assistant", "content": re.sub(r"<think>.*?</think>", "", answer, flags=re.S).strip()})
-            print()
-        except Exception as error:
-            history.pop()
-            print(f"\n[Chat error] {error}")
+    executable = native_cli()
+    command = [
+        str(executable),
+        "--model", str(model),
+        "--ctx-size", str(restore.context_size(model)),
+        "--n-gpu-layers", "99",
+        "--cache-type-k", "q4_0",
+        "--cache-type-v", "q4_0",
+        "--flash-attn", "on",
+        "--jinja",
+        "--color", "on",
+        "--reasoning-effort", "medium",
+        *restore.llama_model_args(model),
+    ]
+    if projector:
+        command.extend(["--mmproj", str(projector)])
+
+    print(f"Model: {model.name}")
+    print(f"Vision: {projector.name if projector else 'OFF'}")
+    print("Starting native llama.cpp CLI. Press Ctrl+C to exit.\n")
+    return subprocess.call(command, cwd=executable.parent)
 
 
 if __name__ == "__main__":
     try:
-        main()
+        raise SystemExit(main())
+    except (KeyboardInterrupt, EOFError):
+        print("\nStopped.")
+        raise SystemExit(130)
     except Exception as error:
         print(f"\n[ERROR] {error}")
-        sys.exit(1)
-    finally:
-        cleanup()
+        raise SystemExit(1)

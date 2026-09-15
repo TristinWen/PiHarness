@@ -25,6 +25,8 @@
 [4] Llama Web
 ```
 
+`Llama CLI` directly starts the official `llama-cli.exe` and loads the selected GGUF without a server or HTTP proxy. The other three modes continue to use the shared `llama-server.exe` backend.
+
 `stop.bat` 关闭 Pi Web、聊天代理和本项目的 llama-server；不会停止占用相同端口的无关程序。
 
 ## 目录
