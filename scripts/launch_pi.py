@@ -76,6 +76,13 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         "defaultProvider": "piharness",
         "defaultModel": restore.MODEL_ID,
         "defaultThinkingLevel": "medium" if ornith else "off",
+        # The regular renderer updates the Windows main screen by moving the
+        # cursor over previously streamed output.  ConHost/ConPTY can report a
+        # different cursor row after an automatic wrap (especially for CJK
+        # text), leaving duplicate-looking stale frames behind.  Fullscreen
+        # owns a fixed viewport and does not depend on main-screen scrollback.
+        "tuiMode": "fullscreen",
+        "fullscreenExitOutput": "resume-hint",
         "hideThinkingBlock": True,
         "quietStartup": False,
         "enableInstallTelemetry": False,

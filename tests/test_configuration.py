@@ -16,6 +16,14 @@ import launch_pi
 
 
 class OrnithConfigurationTests(unittest.TestCase):
+    def test_windows_launcher_prefers_windows_terminal(self) -> None:
+        launcher = (ROOT / "start.bat").read_text(encoding="utf-8")
+        self.assertIn("if defined WT_SESSION goto run_launcher", launcher)
+        self.assertIn("where.exe wt.exe", launcher)
+        self.assertIn('if /i "%~1"=="--terminal-host" goto run_launcher', launcher)
+        self.assertIn('--startingDirectory "%~dp0."', launcher)
+        self.assertNotIn('--startingDirectory "%~dp0"', launcher)
+
     def test_default_model_identity(self) -> None:
         self.assertEqual(restore.MODEL_ID, "ornith-1.5-9b")
         self.assertEqual(restore.DEFAULT_MODEL.name, "Ornith-1.5-9B-Q4_K_M.gguf")
@@ -41,6 +49,8 @@ class OrnithConfigurationTests(unittest.TestCase):
             provider = json.loads((data / "models.json").read_text(encoding="utf-8"))
         self.assertEqual(settings["compaction"]["reserveTokens"], 10240)
         self.assertEqual(settings["compaction"]["keepRecentTokens"], 4096)
+        self.assertEqual(settings["tuiMode"], "fullscreen")
+        self.assertEqual(settings["fullscreenExitOutput"], "resume-hint")
         self.assertGreaterEqual(
             settings["compaction"]["reserveTokens"],
             provider["providers"]["piharness"]["models"][0]["maxTokens"] + 2048,

@@ -23,8 +23,9 @@ foreach ($registry in $registries) {
     Write-Host "Installing @agegr/pi-web@latest from $registry" -ForegroundColor Cyan
     & $Npm install --prefix $WebRoot --cache $CacheRoot --registry $registry --no-audit --no-fund '@agegr/pi-web@latest'
     if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $WebCommand)) {
-        & $Pi remove 'npm:@ygncode/pi-web@beta' 2>$null
-        if ($LASTEXITCODE -ne 0) {
+        try {
+            & $Pi remove 'npm:@ygncode/pi-web@beta' | Out-Null
+        } catch {
             Write-Host 'The legacy Pi Web package was not registered; continuing.' -ForegroundColor DarkGray
         }
         Write-Host 'PI_WEB_READY' -ForegroundColor Green
