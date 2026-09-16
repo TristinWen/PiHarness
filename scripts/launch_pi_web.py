@@ -41,7 +41,7 @@ def stop_existing_pi_web() -> None:
         "if($p.Name -ne 'node.exe' -or ($cmd -notmatch 'pi-web|next-server')){exit 42}; "
         "Stop-Process -Id $c.OwningProcess -Force"
     )
-    result = subprocess.run([restore.powershell_command(), "-NoLogo", "-NoProfile", "-Command", script])
+    result = subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-Command", script])
     if result.returncode == 42:
         raise RuntimeError(f"Port {restore.PI_WEB_PORT} belongs to another program; refusing to stop it.")
     if result.returncode != 0:
@@ -71,9 +71,7 @@ def main() -> None:
     path_key = next((key for key in env if key.lower() == "path"), "PATH")
     # Expose the portable Node runtime and local Pi command to the web process.
     pi_bin = ROOT / ".local" / "pi" / "node_modules" / ".bin"
-    powershell = restore.ensure_powershell_runtime()
-    env[path_key] = os.pathsep.join([str(powershell.parent), str(node.parent), str(pi_bin), env.get(path_key, "")])
-    print(f"[OK] PowerShell: {powershell}")
+    env[path_key] = os.pathsep.join([str(node.parent), str(pi_bin), env.get(path_key, "")])
 
     # Never reuse a server started with stale environment variables from a renamed folder.
     stop_existing_pi_web()

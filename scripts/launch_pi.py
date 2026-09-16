@@ -76,13 +76,10 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         "defaultProvider": "piharness",
         "defaultModel": restore.MODEL_ID,
         "defaultThinkingLevel": "medium" if ornith else "off",
-        # The regular renderer updates the Windows main screen by moving the
-        # cursor over previously streamed output.  ConHost/ConPTY can report a
-        # different cursor row after an automatic wrap (especially for CJK
-        # text), leaving duplicate-looking stale frames behind.  Fullscreen
-        # owns a fixed viewport and does not depend on main-screen scrollback.
-        "tuiMode": "fullscreen",
-        "fullscreenExitOutput": "resume-hint",
+        # Regular mode leaves mouse selection and scrolling to Windows Terminal.
+        # Fullscreen enables all-motion mouse reporting, which can leak raw
+        # escape sequences when the terminal and TUI lose synchronization.
+        "tuiMode": "regular",
         "hideThinkingBlock": True,
         "quietStartup": False,
         "enableInstallTelemetry": False,
@@ -150,9 +147,7 @@ def main() -> None:
         raise RuntimeError("A complete portable Node.js runtime is required. Run install_pi.bat to repair it.")
     node, _ = node_runtime
     path_key = next((key for key in env if key.lower() == "path"), "PATH")
-    powershell = restore.ensure_powershell_runtime()
-    env[path_key] = os.pathsep.join([str(powershell.parent), str(node.parent), env.get(path_key, "")])
-    print(f"[OK] PowerShell: {powershell}")
+    env[path_key] = os.pathsep.join([str(node.parent), env.get(path_key, "")])
     print(f"[OK] Pi Agent: {pi}")
     print(f"[OK] Node.js: {node}")
     print(f"[OK] Local model: {model.name} ({context_window} token context)")

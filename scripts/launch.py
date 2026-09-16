@@ -66,7 +66,7 @@ def run_installer(script_name: str) -> None:
     script = ROOT / "scripts" / script_name
     print(f"\nMissing runtime detected. Installing with {script.name}...")
     result = subprocess.run(
-        [restore.powershell_command(), "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
         cwd=ROOT,
     )
     if result.returncode != 0:
@@ -80,8 +80,6 @@ def ensure_runtime(mode: str) -> None:
         run_installer("install_pi.ps1")
     if mode == "2" and restore.find_pi_web_command() is None:
         run_installer("install_pi_web.ps1")
-    if mode in {"1", "2"}:
-        restore.ensure_powershell_runtime()
 
 
 def ensure_user_model_choice() -> None:

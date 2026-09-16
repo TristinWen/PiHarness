@@ -35,7 +35,6 @@
 models/source/                GGUF 主模型与 mmproj 视觉投影
 llama-bin/                    llama.cpp CUDA 运行时
 node-bin/                     便携 Node.js
-powershell-bin/               Pi 专用便携 PowerShell 7（缺失时自动安装）
 .local/pi/                    Pi Agent 安装
 .local/pi-web/                @agegr/pi-web 项目内安装
 .local/pi-data/               Pi 配置、扩展状态和 sessions
@@ -73,7 +72,7 @@ workspace/                    默认工作目录
 - 压缩摘要由 PiHarness 扩展确定性生成，不再要求 Ornith 自己总结自己。摘要保留最近请求、已报告进度、工具与文件状态，并强制从现有文件继续。
 - 每个用户请求最多允许 120 次工具调用；超过上限会终止当前循环并保留磁盘成果。重复失败命令仍会更早被阻止，避免压缩后无限重复编辑。
 - sessions 固定保存在 `.local/pi-data/sessions`。
-- CLI 默认使用 fullscreen TUI，避免 Windows conhost/ConPTY 在流式中文自动换行后光标位置漂移，造成重复文本和残影；退出时只打印恢复提示，不会再次重放整段聊天记录。Windows 10 检测到 Windows Terminal 时，`start.bat` 会自动在其中打开 PiHarness，避免旧 conhost 错报视口高度后让 `Working` 状态挤掉输入框。
+- CLI 默认使用 regular TUI，让 Windows Terminal 负责鼠标选择与滚动，避免实验性 fullscreen 模式的全鼠标移动上报泄漏为 `^[[<...M` 文本。检测到 Windows Terminal 时，`start.bat` 会自动在其中打开 PiHarness；不再下载项目内 PowerShell 7，Windows 命令仍由系统 PowerShell 执行。
 - Windows shell 使用 Git for Windows Bash。
 - Agent 规则明确宿主始终是 Windows；Git Bash 仅是兼容层。Windows 文件、进程、服务和权限操作优先使用 PowerShell，并要求操作后验证准确的 Windows 路径。
 - 默认启用 `read`/`write`/`edit`/`powershell`/`grep`/`find`/`ls`，不向模型暴露 Bash 工具。单次 `write`/`edit` 不得超过 12,000 字符。大型开发任务要求先写入最小可用骨架，再分段编辑和验证；每个里程碑更新 `.piharness-progress.md`，压缩后从现有文件继续。

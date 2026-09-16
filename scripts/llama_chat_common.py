@@ -105,7 +105,7 @@ def stop_owned_server() -> None:
         f"if(-not $p -or $p.CommandLine -notlike '*{str(ROOT).replace(chr(39), chr(39)*2)}*llama-server*')"
         "{exit 2}; Stop-Process -Id $p.ProcessId -Force"
     )
-    result = subprocess.run([restore.powershell_command(), "-NoProfile", "-Command", script])
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script])
     if result.returncode:
         raise RuntimeError(f"Port {restore.LLAMA_PORT} belongs to another program; refusing to stop it.")
     for _ in range(30):

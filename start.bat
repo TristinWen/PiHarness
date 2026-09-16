@@ -1,7 +1,5 @@
 @echo off
-REM Pi's fullscreen TUI needs an accurate viewport height.  Legacy ConHost on
-REM Windows 10 can report stale dimensions and shrink the editor behind the
-REM embedded "Working" status.  Prefer Windows Terminal when it is available.
+REM Prefer Windows Terminal for Pi's regular TUI and native mouse selection.
 if defined WT_SESSION goto run_launcher
 if /i "%~1"=="--terminal-host" goto run_launcher
 where.exe wt.exe >nul 2>&1
