@@ -35,6 +35,7 @@
 models/source/                GGUF 主模型与 mmproj 视觉投影
 llama-bin/                    llama.cpp CUDA 运行时
 node-bin/                     便携 Node.js
+powershell-bin/               Pi 专用便携 PowerShell 7（缺失时自动安装）
 .local/pi/                    Pi Agent 安装
 .local/pi-web/                @agegr/pi-web 项目内安装
 .local/pi-data/               Pi 配置、扩展状态和 sessions

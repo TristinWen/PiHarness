@@ -150,7 +150,9 @@ def main() -> None:
         raise RuntimeError("A complete portable Node.js runtime is required. Run install_pi.bat to repair it.")
     node, _ = node_runtime
     path_key = next((key for key in env if key.lower() == "path"), "PATH")
-    env[path_key] = str(node.parent) + os.pathsep + env.get(path_key, "")
+    powershell = restore.ensure_powershell_runtime()
+    env[path_key] = os.pathsep.join([str(powershell.parent), str(node.parent), env.get(path_key, "")])
+    print(f"[OK] PowerShell: {powershell}")
     print(f"[OK] Pi Agent: {pi}")
     print(f"[OK] Node.js: {node}")
     print(f"[OK] Local model: {model.name} ({context_window} token context)")

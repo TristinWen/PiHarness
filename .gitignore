@@ -21,6 +21,7 @@ models/source/*
 workspace/
 llama-bin/
 node-bin/
+powershell-bin/
 *.gguf
 __pycache__/
 *.pyc

@@ -29,6 +29,9 @@ PI_DATA = LOCAL / "pi-data"
 PI_WEB_DIR = LOCAL / "pi-web"
 NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
+POWERSHELL_DIR = ROOT / "powershell-bin"
+POWERSHELL_VERSION = "7.6.6"
+POWERSHELL_SHA256 = "02FE458BE20493FBDF43F61EA20610B811EE6C738AB1676C61B9CFCD1A33C860"
 DEFAULT_MODEL = MODELS / "Ornith-1.5-9B-Q4_K_M.gguf"
 DEFAULT_MMPROJ = MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
 DEFAULT_MODEL_URL = "https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF/resolve/main/Ornith-1.5-9B-Q4_K_M.gguf?download=true"
@@ -59,6 +62,14 @@ def run(args: list[str | Path], *, check: bool = True, capture: bool = False) ->
 def command(name: str) -> Path | None:
     found = shutil.which(name)
     return Path(found).resolve() if found else None
+
+
+def powershell_command() -> str:
+    portable = POWERSHELL_DIR / "pwsh.exe"
+    if portable.is_file():
+        return str(portable)
+    installed = command("pwsh.exe")
+    return str(installed) if installed else "powershell.exe"
 
 
 def ensure_python_dependencies() -> None:
@@ -311,6 +322,30 @@ def ensure_node_runtime() -> tuple[Path, Path]:
     if not installed:
         raise RuntimeError(f"Node.js archive did not provide node.exe and npm.cmd: {archive}")
     return installed
+
+
+def ensure_powershell_runtime() -> Path:
+    executable = POWERSHELL_DIR / "pwsh.exe"
+    if executable.is_file():
+        version = subprocess.run(
+            [str(executable), "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"],
+            capture_output=True, text=True, timeout=20,
+        )
+        if version.returncode == 0 and version.stdout.strip() == POWERSHELL_VERSION:
+            return executable
+
+    archive = DOWNLOADS / f"PowerShell-{POWERSHELL_VERSION}-win-x64.zip"
+    if not archive.is_file() or sha256(archive).lower() != POWERSHELL_SHA256.lower():
+        download_verified(
+            f"https://github.com/PowerShell/PowerShell/releases/download/v{POWERSHELL_VERSION}/{archive.name}",
+            archive,
+            POWERSHELL_SHA256,
+        )
+    print(f"Installing portable PowerShell {POWERSHELL_VERSION} from {archive.name}")
+    safe_extract(archive, POWERSHELL_DIR)
+    if not executable.is_file():
+        raise RuntimeError(f"PowerShell archive did not provide pwsh.exe: {archive}")
+    return executable
 
 
 def sha256(path: Path) -> str:
