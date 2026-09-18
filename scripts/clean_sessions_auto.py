@@ -4,7 +4,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SESSION_DIR = ROOT / ".local" / "pi-data" / "sessions"
+SESSION_DIR = ROOT / ".local" / "pi-data-bonsai" / "sessions"
 # Number of sessions to keep (1 = latest only)
 KEEP_COUNT = 1
 

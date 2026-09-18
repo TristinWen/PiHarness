@@ -20,6 +20,7 @@ models/source/*
 !models/source/.gitkeep
 workspace/
 llama-bin/
+llama-prism/
 node-bin/
 powershell-bin/
 *.gguf

@@ -34,12 +34,8 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
             previous_settings = json.loads(settings_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
-    ornith = restore.is_ornith_15_9b(model)
-    sampling_params = (
-        {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0}
-        if ornith else
-        {"chat_template_kwargs": {"enable_thinking": False, "preserve_thinking": False}}
-    )
+    selected_model_id = restore.model_id(model)
+    sampling_params = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
     models = {
         "providers": {
             "piharness": {
@@ -52,9 +48,9 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
                     "supportsStore": False,
                 },
                 "models": [{
-                    "id": restore.MODEL_ID,
+                    "id": selected_model_id,
                     "name": model.name,
-                    "reasoning": ornith,
+                    "reasoning": False,
                     # Pi merges these fields into the OpenAI-compatible request body.
                     "samplingParams": sampling_params,
                     "input": ["text", "image"] if projector else ["text"],
@@ -70,12 +66,12 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         if package != "npm:@ygncode/pi-web@beta"
     ]
     max_tokens = restore.recommended_max_tokens(model, context_window)
-    reserve_tokens = min(context_window - 1024, max(max_tokens + 2048, context_window * 5 // 12))
+    reserve_tokens = min(4096, context_window - 1024)
     keep_recent_tokens = min(4096, max(1024, (context_window - reserve_tokens) // 2))
     settings = {
         "defaultProvider": "piharness",
-        "defaultModel": restore.MODEL_ID,
-        "defaultThinkingLevel": "medium" if ornith else "off",
+        "defaultModel": selected_model_id,
+        "defaultThinkingLevel": "off",
         # Regular mode leaves mouse selection and scrolling to Windows Terminal.
         # Fullscreen enables all-motion mouse reporting, which can leak raw
         # escape sequences when the terminal and TUI lose synchronization.
@@ -152,7 +148,7 @@ def main() -> None:
     print(f"[OK] Node.js: {node}")
     print(f"[OK] Local model: {model.name} ({context_window} token context)")
     print("Pi runs in the current PiHarness workspace. Use /model to verify the local model.")
-    raise SystemExit(subprocess.call(restore.native_command([pi, "--provider", "piharness", "--model", restore.MODEL_ID]), cwd=ROOT, env=env))
+    raise SystemExit(subprocess.call(restore.native_command([pi, "--provider", "piharness", "--model", restore.model_id(model)]), cwd=ROOT, env=env))
 
 
 if __name__ == "__main__":

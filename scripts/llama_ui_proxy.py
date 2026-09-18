@@ -11,8 +11,8 @@ from pathlib import Path
 UPSTREAM = "http://127.0.0.1:18080"
 HOST, PORT = "127.0.0.1", 18081
 DB_PATH = Path(__file__).resolve().parent.parent / ".local" / "llama-memory.sqlite3"
-COMPACT_AT = 16500
-KEEP_RECENT = 6500
+COMPACT_AT = 45056
+KEEP_RECENT = 4096
 SUMMARY_MAX = 1600
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
 
@@ -34,7 +34,7 @@ def database() -> sqlite3.Connection:
 
 def request_json(messages: list[dict]) -> str:
     body = json.dumps({
-        "model": "ornith-1.5-9b", "messages": messages, "stream": False,
+        "model": "bonsai-2-27b", "messages": messages, "stream": False,
         "max_tokens": SUMMARY_MAX, "temperature": 0.2,
         "chat_template_kwargs": {"enable_thinking": False},
     }).encode("utf-8")

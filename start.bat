@@ -11,14 +11,14 @@ if not errorlevel 1 (
 )
 
 :run_launcher
-title PiHarness model launcher
+title PiHarness Bonsai launcher
 setlocal EnableExtensions
 cd /d "%~dp0"
 py.exe -3.11 --version >nul 2>&1
 if errorlevel 1 call "%~dp0deploy.cmd" --no-pause
 if errorlevel 1 goto failed
 
-REM The main launcher cleans old Pi sessions before showing its selectors.
+REM Choose vision support and one of the four Bonsai interfaces.
 py.exe -3.11 "%~dp0scripts\launch.py"
 
 if errorlevel 1 goto failed

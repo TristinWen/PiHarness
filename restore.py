@@ -18,25 +18,19 @@ LOCAL = ROOT / ".local"
 LOGS = LOCAL / "logs"
 MODELS = ROOT / "models" / "source"
 WORKSPACE = ROOT / "workspace"
-LLAMA_DIR = ROOT / "llama-bin"
-LLAMA_VERSION = "b10894"
+PRISM_LLAMA_DIR = ROOT / "llama-prism"
 DOWNLOADS = LOCAL / "downloads"
 MANUAL_LLAMA = DOWNLOADS / "llama.cpp"
 MANUAL_MODELS = DOWNLOADS / "models"
 MANUAL_NODE = DOWNLOADS / "node"
 PI_DIR = LOCAL / "pi"
-PI_DATA = LOCAL / "pi-data"
+PI_DATA = LOCAL / "pi-data-bonsai"
 PI_WEB_DIR = LOCAL / "pi-web"
 NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
-DEFAULT_MODEL = MODELS / "Ornith-1.5-9B-Q4_K_M.gguf"
-DEFAULT_MMPROJ = MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
-DEFAULT_MODEL_URL = "https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF/resolve/main/Ornith-1.5-9B-Q4_K_M.gguf?download=true"
-DEFAULT_MMPROJ_URL = "https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF/resolve/main/mmproj-Ornith-1.5-9B-BF16.gguf?download=true"
-DEFAULT_MODEL_SHA256 = "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6"
-DEFAULT_MMPROJ_SHA256 = "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d"
-MODEL_SELECTION = LOCAL / "model-selection.json"
-MODEL_ID = "ornith-1.5-9b"
+DEFAULT_MODEL = MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
+DEFAULT_MMPROJ = MODELS / "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
+MODEL_ID = "bonsai-2-27b"
 MAX_CONTEXT_SIZE = 49152
 LLAMA_PORT = 18080
 PI_WEB_PORT = 30141
@@ -108,47 +102,25 @@ def system_memory_mb() -> int:
 
 
 def recommended_context_size(model: Path | None = None) -> int:
-    vram = gpu_memory_mb()
-    ram = system_memory_mb()
-    model_bytes = model.stat().st_size if model and model.is_file() else 0
-
-    if vram >= 15_000 and ram >= 30_000:
-        recommended = 49152
-    elif vram >= 11_000 and ram >= 23_000:
-        recommended = 32768
-    elif vram >= 7_500 and ram >= 15_000:
-        recommended = 24576
-    elif vram >= 5_500 and ram >= 11_000:
-        recommended = 16384
-    else:
-        recommended = 8192
-
-    # Large weights leave less VRAM/RAM headroom for KV cache and vision.
-    if model_bytes > 6_500_000_000 and vram < 11_000:
-        recommended = min(recommended, 16384)
-    return recommended
+    return MAX_CONTEXT_SIZE
 
 
-def is_ornith_15_9b(model: Path) -> bool:
+def is_bonsai_2_27b(model: Path) -> bool:
     normalized = re.sub(r"[^a-z0-9]", "", model.name.lower())
-    return "ornith159b" in normalized
+    return "ternarybonsai227b" in normalized
+
+
+def model_id(model: Path) -> str:
+    return MODEL_ID
 
 
 def recommended_max_tokens(model: Path, context_window: int) -> int:
-    if is_ornith_15_9b(model):
-        return min(6144, max(1024, context_window // 4))
     return min(2048, max(1024, context_window // 8))
 
 
 def llama_model_args(model: Path) -> list[str]:
-    if is_ornith_15_9b(model):
-        return [
-            "--temp", "0.6", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0",
-            "--presence-penalty", "0.0", "--reasoning", "on",
-            "--reasoning-format", "deepseek", "--no-reasoning-preserve",
-            "--image-min-tokens", "1024",
-        ]
-    return ["--image-min-tokens", "1024", "--reasoning", "off", "--context-shift"]
+    return ["--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
+            "--min-p", "0.0", "--image-min-tokens", "1024", "--reasoning", "off"]
 
 
 def context_size(model: Path | None = None) -> int:
@@ -187,7 +159,7 @@ def print_manual_layout() -> None:
     locations = [
         (MODELS, "main GGUF and mmproj-*.gguf"),
         (MANUAL_MODELS, "optional GGUF staging area"),
-        (MANUAL_LLAMA, "llama.cpp Windows CUDA ZIP archive(s)"),
+        (PRISM_LLAMA_DIR, "PrismML llama.cpp Windows CUDA runtime"),
         (MANUAL_NODE, "official Node.js Windows x64 ZIP"),
         (DOWNLOADS, "compatible legacy cache location"),
     ]
@@ -199,9 +171,9 @@ def print_manual_layout() -> None:
         folders = sorted(path.name + "/" for path in folder.iterdir() if path.is_dir()) if folder.is_dir() else []
         state = ", ".join([*(f"{path.name} ({path.stat().st_size / 1024**2:.1f} MiB)" for path in files), *folders]) or "empty"
         print(f"  {folder}\\\n    purpose: {purpose}\n    found:   {state}")
-    installed_llama = next(iter(LLAMA_DIR.glob("**/llama-server.exe")), None) if LLAMA_DIR.exists() else None
+    installed_llama = PRISM_LLAMA_DIR / "llama-server.exe"
     print("Installed runtimes:")
-    print(f"  llama.cpp: {installed_llama or 'missing'}")
+    print(f"  PrismML llama.cpp: {installed_llama if installed_llama.is_file() else 'missing'}")
     node_runtime = find_node_runtime()
     print(f"  Node.js: {node_runtime[0] if node_runtime else 'missing (restored automatically)'}")
     pi_cmd = PI_DIR / "node_modules" / ".bin" / "pi.cmd"
@@ -337,11 +309,7 @@ def ensure_default_models(*, download_missing: bool = False) -> None:
             print(f"Using manually staged model: {staged}")
             shutil.move(str(staged), target)
     if not DEFAULT_MODEL.is_file():
-        if download_missing:
-            print("Downloading the verified Ornith 1.5 9B model...")
-            download_verified(DEFAULT_MODEL_URL, DEFAULT_MODEL, DEFAULT_MODEL_SHA256)
-        else:
-            print(f"Default model is missing. Download it manually and place it at: {DEFAULT_MODEL}")
+        raise RuntimeError(f"Bonsai 2 model is missing. Place it at: {DEFAULT_MODEL}")
     if not DEFAULT_MMPROJ.is_file():
         print(f"Optional vision projector is missing. Place it at: {DEFAULT_MMPROJ}")
 
@@ -374,9 +342,7 @@ def valid_gguf(path: Path | None, *, projector: bool) -> bool:
 
 
 def model_family(path: Path) -> str:
-    if is_ornith_15_9b(path):
-        return "ornith159b"
-    return ""
+    return "ternarybonsai227b" if is_bonsai_2_27b(path) else ""
 
 
 def projector_matches(model: Path, projector: Path) -> bool:
@@ -386,91 +352,18 @@ def projector_matches(model: Path, projector: Path) -> bool:
 
 
 def resolve_models() -> tuple[Path, Path | None]:
-    saved: dict[str, str] = {}
-    if MODEL_SELECTION.is_file():
-        try:
-            saved = json.loads(MODEL_SELECTION.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            print(f"Ignoring invalid model selection: {MODEL_SELECTION}")
-
-    model_candidates = []
-    mmproj_candidates = []
-    if os.getenv("LLAMA_MODEL"):
-        model_candidates.append(Path(os.environ["LLAMA_MODEL"]))
-    if os.getenv("LLAMA_MMPROJ"):
-        mmproj_candidates.append(Path(os.environ["LLAMA_MMPROJ"]))
-    model_candidates.append(DEFAULT_MODEL)
-    mmproj_candidates.append(DEFAULT_MMPROJ)
-    if saved.get("model"):
-        model_candidates.append(Path(saved["model"]))
-    if saved.get("mmproj"):
-        mmproj_candidates.append(Path(saved["mmproj"]))
-
-    model = next((path.resolve() for path in model_candidates if valid_gguf(path, projector=False)), None)
-    if not model:
-        model = choose_gguf("Select the main GGUF model", MODELS)
-    if not valid_gguf(model, projector=False):
-        raise RuntimeError("A main GGUF model was not selected (its name must not start with mmproj-).")
-    mmproj = next((
-        path.resolve() for path in mmproj_candidates
-        if valid_gguf(path, projector=True) and projector_matches(model, path)
-    ), None)
-
-    MODEL_SELECTION.parent.mkdir(parents=True, exist_ok=True)
-    MODEL_SELECTION.write_text(
-        json.dumps({"model": str(model), "mmproj": str(mmproj) if mmproj else ""}, indent=2), encoding="utf-8"
-    )
-    print(f"Main model: {model}\nVision projector: {mmproj or 'OFF'}")
-    return model, mmproj
+    ensure_default_models()
+    projector = DEFAULT_MMPROJ.resolve() if os.getenv("PIHARNESS_VISION") == "1" else None
+    if projector and not projector.is_file():
+        raise RuntimeError(f"Bonsai 2 vision projector is missing: {projector}")
+    return DEFAULT_MODEL.resolve(), projector
 
 
-def cuda_llama() -> Path:
-    candidates = []
-    candidates.extend(LLAMA_DIR.glob("**/llama-server.exe"))
-    candidates.extend((LOCAL / "llama.cpp").glob("**/llama-server.exe"))
-    if os.getenv("LLAMA_SERVER_EXE"):
-        candidates.append(Path(os.environ["LLAMA_SERVER_EXE"]))
-    if command("llama-server.exe"):
-        candidates.append(command("llama-server.exe"))
-    for exe in candidates:
-        if exe and exe.is_file() and list(exe.parent.glob("*cuda*.dll")):
-            return exe.resolve()
-
-    cached_archives = sorted({
-        *DOWNLOADS.glob("*llama*.zip"),
-        *DOWNLOADS.glob("*cudart*.zip"),
-        *MANUAL_LLAMA.glob("*.zip"),
-    })
-    usable_archives = [archive for archive in cached_archives if valid_zip(archive)]
-    if usable_archives:
-        print("Using cached/manual llama.cpp archive(s):")
-        for archive in usable_archives:
-            print(f"  {archive}")
-            safe_extract(archive, LLAMA_DIR)
-        extracted = next((
-            exe.resolve() for exe in LLAMA_DIR.glob("**/llama-server.exe")
-            if list(exe.parent.glob("*cuda*.dll"))
-        ), None)
-        if extracted:
-            return extracted
-        print("Cached archive(s) did not contain a complete CUDA llama-server runtime.")
-
-    print(f"CUDA llama.cpp is missing; downloading pinned official build {LLAMA_VERSION}.")
-    asset_names = [
-        f"llama-{LLAMA_VERSION}-bin-win-cuda-12.4-x64.zip",
-        "cudart-llama-bin-win-cuda-12.4-x64.zip",
-    ]
-    for asset_name in asset_names:
-        archive = DOWNLOADS / asset_name
-        if not valid_zip(archive):
-            download(
-                f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_VERSION}/{asset_name}",
-                archive,
-            )
-        if not valid_zip(archive):
-            raise RuntimeError(f"Downloaded llama.cpp archive is invalid: {archive}")
-        safe_extract(archive, LLAMA_DIR)
-    return cuda_llama()
+def cuda_llama(model: Path | None = None) -> Path:
+    exe = PRISM_LLAMA_DIR / "llama-server.exe"
+    if exe.is_file() and (PRISM_LLAMA_DIR / "ggml-cuda.dll").is_file():
+        return exe.resolve()
+    raise RuntimeError(f"Bonsai 2 requires the complete PrismML runtime in {PRISM_LLAMA_DIR}")
 
 
 def spawn(args: list[str | Path], stdout_name: str, stderr_name: str, env: dict[str, str] | None = None) -> None:
@@ -482,7 +375,7 @@ def spawn(args: list[str | Path], stdout_name: str, stderr_name: str, env: dict[
 
 def main() -> None:
     for folder in (
-        LOCAL, LOGS, DOWNLOADS, MANUAL_LLAMA,
+        LOCAL, LOGS, DOWNLOADS,
         MANUAL_MODELS, MANUAL_NODE, PI_DIR, PI_DATA, PI_WEB_DIR, MODELS, WORKSPACE,
     ):
         folder.mkdir(parents=True, exist_ok=True)
@@ -494,13 +387,13 @@ def main() -> None:
     print(f"Node.js runtime: {node}")
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
     ensure_default_models()
-    llama = cuda_llama()
     model, mmproj = resolve_models()
+    llama = cuda_llama(model)
     print_hardware_profile(model)
 
     if not port_open(LLAMA_PORT):
         server_args = [
-            llama, "-m", model, "--alias", MODEL_ID, "--host", "127.0.0.1",
+            llama, "-m", model, "--alias", model_id(model), "--host", "127.0.0.1",
             "--port", str(LLAMA_PORT), "--ctx-size", str(context_size(model)), "--parallel", "1", "--n-gpu-layers", "99",
             "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on",
             "--jinja", "--ui", *llama_model_args(model),

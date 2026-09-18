@@ -1,58 +1,30 @@
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-from llama_chat_common import ROOT, available_models
-from clean_sessions_auto import main as clean_old_sessions
+from llama_chat_common import ROOT
 import restore
 
 
-def choose(items: list[Path], title: str) -> Path:
-    items = sorted(items, key=lambda item: (item.resolve() != restore.DEFAULT_MODEL.resolve(), item.name.lower()))
-    print(f"\n{title}")
-    for index, item in enumerate(items, 1):
-        size = item.stat().st_size / (1024 ** 3)
-        default = " (default)" if item.resolve() == restore.DEFAULT_MODEL.resolve() else ""
-        print(f"  [{index}] {item.name}  ({size:.2f} GB){default}")
-    while True:
-        raw = input("Select (default 1): ").strip() or "1"
-        if raw.isdigit() and 1 <= int(raw) <= len(items):
-            return items[int(raw) - 1]
-        print("Invalid selection. Try again.")
-
-
-def matching_projector(model: Path, projectors: list[Path]) -> Path | None:
-    matches = [item for item in projectors if restore.projector_matches(model, item)]
-    if len(matches) == 1:
-        return matches[0]
-    return None
-
-
-def choose_projector(model: Path, projectors: list[Path]) -> Path | None:
-    projector = matching_projector(model, projectors)
-    if not projector:
-        print("Vision projector: unavailable for this model")
+def choose_projector() -> Path | None:
+    projector = restore.DEFAULT_MMPROJ
+    if not projector.is_file():
+        print(f"Vision projector unavailable: {projector}")
         return None
     print(f"\nMatching vision projector: {projector.name}")
     print("  [1] Enable vision (recommended for image input)")
     print("  [2] Disable vision (faster loading and more free memory)")
+    default = "2"
     while True:
-        choice = input("Select (default 1): ").strip() or "1"
+        choice = input(f"Select (default {default}): ").strip() or default
         if choice == "1":
             return projector
         if choice == "2":
             return None
         print("Invalid selection. Try again.")
-
-
-def save_selection(model: Path, projector: Path | None) -> None:
-    target = ROOT / ".local" / "model-selection.json"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps({"model": str(model), "mmproj": str(projector) if projector else ""}, indent=2), encoding="utf-8")
 
 
 def context_size(model: Path) -> str:
@@ -82,33 +54,11 @@ def ensure_runtime(mode: str) -> None:
         run_installer("install_pi_web.ps1")
 
 
-def ensure_user_model_choice() -> None:
-    if restore.DEFAULT_MODEL.is_file():
-        return
-    print("\nThe default Ornith model is not present in models/source.")
-    print("  [1] Download the default model automatically (about 5.8 GB)")
-    print("  [2] I will download and place the model manually (default)")
-    choice = input("Select (default 2): ").strip() or "2"
-    if choice not in {"1", "2"}:
-        raise RuntimeError("Invalid model download choice.")
-    restore.ensure_default_models(download_missing=choice == "1")
-
-
 def main() -> None:
-    print("Cleaning old Pi Agent sessions...")
-    try:
-        clean_old_sessions()
-    except OSError as error:
-        print(f"[WARN] Session cleanup failed; startup will continue: {error}")
-
     restore.print_manual_layout()
-    ensure_user_model_choice()
-    models, projectors = available_models()
-    if not models:
-        raise RuntimeError(f"No GGUF model found in {ROOT / 'models' / 'source'}")
-    model = choose(models, "Available models:")
-    projector = choose_projector(model, projectors)
-    save_selection(model, projector)
+    restore.ensure_default_models()
+    model = restore.DEFAULT_MODEL
+    projector = choose_projector()
     ctx = context_size(model)
     restore.print_hardware_profile(model)
     print(f"\nSelected model: {model.name}")
@@ -123,23 +73,11 @@ def main() -> None:
     mode = input("Select (default 1): ").strip() or "1"
     if mode not in {"1", "2", "3", "4"}:
         raise RuntimeError("Invalid launch mode.")
-    llama_reasoning = "off"
-    if mode == "3":
-        print("\nReasoning mode:")
-        print("  [1] Off (default)")
-        print("  [2] Low")
-        print("  [3] Medium")
-        reasoning_choice = input("Select (default 1): ").strip() or "1"
-        reasoning_modes = {"1": "off", "2": "low", "3": "medium"}
-        if reasoning_choice not in reasoning_modes:
-            raise RuntimeError("Invalid reasoning mode.")
-        llama_reasoning = reasoning_modes[reasoning_choice]
     ensure_runtime(mode)
     env = os.environ.copy()
     env.update({
         "PIHARNESS_ENGINE": "llama",
-        "PIHARNESS_USE_SAVED_SELECTION": "1",
-        "PIHARNESS_LLAMA_REASONING": llama_reasoning,
+        "PIHARNESS_VISION": "1" if projector else "0",
         "CTX_SIZE": ctx,
     })
     os.environ["CTX_SIZE"] = ctx

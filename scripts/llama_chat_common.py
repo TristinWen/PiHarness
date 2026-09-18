@@ -16,58 +16,12 @@ import restore
 
 SERVER_URL = f"http://127.0.0.1:{restore.LLAMA_PORT}"
 API_URL = SERVER_URL + "/v1/chat/completions"
-MODEL_ALIAS = restore.MODEL_ID
 server_process: subprocess.Popen[bytes] | None = None
 server_log = None
 
 
-def available_models() -> tuple[list[Path], list[Path]]:
-    files = sorted(restore.MODELS.rglob("*.gguf"), key=lambda path: path.name.lower())
-    return (
-        [path.resolve() for path in files if not path.name.lower().startswith("mmproj-")],
-        [path.resolve() for path in files if path.name.lower().startswith("mmproj-")],
-    )
-
-
-def select(items: list[Path], title: str, *, optional: bool = False) -> Path | None:
-    if not items:
-        return None
-    if len(items) == 1 and not optional:
-        return items[0]
-    if optional:
-        print(f"{title}:\n  [0] None")
-    else:
-        print(title + ":")
-    for index, path in enumerate(items, 1):
-        print(f"  [{index}] {path.name}")
-    default = "0" if optional else "1"
-    try:
-        choice = int(input(f"Select (default {default}): ").strip() or default)
-    except ValueError:
-        choice = int(default)
-    return items[choice - 1] if 1 <= choice <= len(items) else None
-
-
 def selected_models() -> tuple[Path, Path | None]:
-    models, projectors = available_models()
-    if not models:
-        raise RuntimeError(f"No main .gguf model found under {restore.MODELS}")
-    use_saved = os.getenv("PIHARNESS_USE_SAVED_SELECTION")
-    if use_saved == "1" and restore.MODEL_SELECTION.is_file():
-        saved = json.loads(restore.MODEL_SELECTION.read_text(encoding="utf-8"))
-        model = Path(saved["model"]).resolve()
-        projector = Path(saved["mmproj"]).resolve() if saved.get("mmproj") else None
-        if model in models and (projector is None or projector in projectors):
-            return model, projector
-    model = select(models, "Models")
-    projector = projectors[0] if len(projectors) == 1 else select(projectors, "Vision projectors", optional=True)
-    assert model
-    restore.MODEL_SELECTION.parent.mkdir(parents=True, exist_ok=True)
-    restore.MODEL_SELECTION.write_text(
-        json.dumps({"model": str(model), "mmproj": str(projector) if projector else ""}, indent=2),
-        encoding="utf-8",
-    )
-    return model, projector
+    return restore.resolve_models()
 
 
 def healthy() -> bool:
@@ -127,9 +81,9 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
         print("Switching the shared llama-server to the selected model and settings...")
         stop_owned_server()
 
-    llama = restore.cuda_llama()
+    llama = restore.cuda_llama(model)
     command = [
-        str(llama), "--model", str(model), "--alias", MODEL_ALIAS,
+        str(llama), "--model", str(model), "--alias", restore.model_id(model),
         "--host", "127.0.0.1", "--port", str(restore.LLAMA_PORT),
         "--ctx-size", str(restore.context_size(model)), "--parallel", "1",
         "--n-gpu-layers", "99", "--cache-type-k", "q4_0", "--cache-type-v", "q4_0",
