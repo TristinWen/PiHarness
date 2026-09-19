@@ -9,19 +9,56 @@ from llama_chat_common import ROOT
 import restore
 
 
-def choose_projector() -> Path | None:
-    projector = restore.DEFAULT_MMPROJ
-    if not projector.is_file():
-        print(f"Vision projector unavailable: {projector}")
+def available_models() -> list[Path]:
+    return sorted(
+        (path.resolve() for path in restore.MODELS.glob("*.gguf") if restore.valid_gguf(path, projector=False)),
+        key=lambda path: (path != restore.DEFAULT_MODEL.resolve(), path.name.lower()),
+    )
+
+
+def choose_model() -> Path:
+    models = available_models()
+    if not models:
+        raise RuntimeError(f"No GGUF model found in {restore.MODELS}")
+    print("\nModel:")
+    for index, model in enumerate(models, 1):
+        suffix = " (default)" if model == restore.DEFAULT_MODEL.resolve() else ""
+        print(f"  [{index}] {model.name}{suffix}")
+    print(f"  [{len(models) + 1}] Browse for another GGUF...")
+    while True:
+        choice = input("Select (default 1): ").strip() or "1"
+        if choice.isdigit() and 1 <= int(choice) <= len(models):
+            return models[int(choice) - 1]
+        if choice == str(len(models) + 1):
+            selected = restore.choose_gguf("Select a GGUF model", restore.MODELS)
+            if restore.valid_gguf(selected, projector=False):
+                return selected
+            print("No valid model selected.")
+            continue
+        print("Invalid selection. Try again.")
+
+
+def matching_projectors(model: Path) -> list[Path]:
+    projectors = [path.resolve() for path in restore.MODELS.glob("*.gguf") if restore.valid_gguf(path, projector=True)]
+    return sorted(
+        (path for path in projectors if restore.projector_matches(model, path)),
+        key=lambda path: path.name.lower(),
+    )
+
+
+def choose_projector(model: Path) -> Path | None:
+    projectors = matching_projectors(model)
+    if not projectors:
+        print("Vision projector unavailable for this model.")
         return None
-    print(f"\nMatching vision projector: {projector.name}")
-    print("  [1] Enable vision (recommended for image input)")
+    print("\nVision:")
+    print(f"  [1] Enable vision with {projectors[0].name}")
     print("  [2] Disable vision (faster loading and more free memory)")
     default = "2"
     while True:
         choice = input(f"Select (default {default}): ").strip() or default
         if choice == "1":
-            return projector
+            return projectors[0]
         if choice == "2":
             return None
         print("Invalid selection. Try again.")
@@ -57,8 +94,8 @@ def ensure_runtime(mode: str) -> None:
 def main() -> None:
     restore.print_manual_layout()
     restore.ensure_default_models()
-    model = restore.DEFAULT_MODEL
-    projector = choose_projector()
+    model = choose_model()
+    projector = choose_projector(model)
     ctx = context_size(model)
     restore.print_hardware_profile(model)
     print(f"\nSelected model: {model.name}")
@@ -77,6 +114,8 @@ def main() -> None:
     env = os.environ.copy()
     env.update({
         "PIHARNESS_ENGINE": "llama",
+        "PIHARNESS_MODEL": str(model),
+        "PIHARNESS_MMPROJ": str(projector) if projector else "",
         "PIHARNESS_VISION": "1" if projector else "0",
         "CTX_SIZE": ctx,
     })

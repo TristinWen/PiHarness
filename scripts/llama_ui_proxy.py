@@ -11,7 +11,6 @@ from pathlib import Path
 UPSTREAM = "http://127.0.0.1:18080"
 HOST, PORT = "127.0.0.1", 18081
 DB_PATH = Path(__file__).resolve().parent.parent / ".local" / "llama-memory.sqlite3"
-COMPACT_AT = 45056
 KEEP_RECENT = 4096
 SUMMARY_MAX = 1600
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
@@ -32,9 +31,21 @@ def database() -> sqlite3.Connection:
     return connection
 
 
+def active_settings() -> tuple[str, int]:
+    try:
+        with urllib.request.urlopen(UPSTREAM + "/v1/models", timeout=3) as response:
+            model = json.load(response)["data"][0]["id"]
+        with urllib.request.urlopen(UPSTREAM + "/props", timeout=3) as response:
+            context = int(json.load(response)["default_generation_settings"]["n_ctx"])
+        return model, max(4096, context)
+    except Exception:
+        return "local-gguf", 49152
+
+
 def request_json(messages: list[dict]) -> str:
+    model, _ = active_settings()
     body = json.dumps({
-        "model": "bonsai-2-27b", "messages": messages, "stream": False,
+        "model": model, "messages": messages, "stream": False,
         "max_tokens": SUMMARY_MAX, "temperature": 0.2,
         "chat_template_kwargs": {"enable_thinking": False},
     }).encode("utf-8")
@@ -45,7 +56,8 @@ def request_json(messages: list[dict]) -> str:
 
 def compact(messages: list[dict]) -> list[dict]:
     total = sum(estimate(message.get("content", "")) for message in messages)
-    if total < COMPACT_AT:
+    _, context = active_settings()
+    if total < max(4096, context - 4096):
         return messages
     system = [message for message in messages if message.get("role") == "system"]
     conversation = [message for message in messages if message.get("role") != "system"]

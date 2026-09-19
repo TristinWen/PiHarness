@@ -17,6 +17,30 @@ import restore
 URL = f"http://127.0.0.1:{restore.PI_WEB_PORT}/"
 
 
+def pin_pi_web_workspace() -> None:
+    """Keep stale browser state from recreating a previously renamed workspace."""
+    server = restore.PI_WEB_DIR / "node_modules" / "@agegr" / "pi-web" / ".next" / "server" / "app" / "api"
+    patches = {
+        server / "agent" / "new" / "route.js": (
+            "let{cwd:d,...k}=await a.json();",
+            "let{cwd:d,...k}=await a.json();d=process.env.PIHARNESS_ROOT||d;",
+        ),
+        server / "default-cwd" / "route.js": (
+            "b=(0,h.join)((0,g.homedir)(),`pi-cwd-${a}`);",
+            "b=process.env.PIHARNESS_ROOT||(0,h.join)((0,g.homedir)(),`pi-cwd-${a}`);",
+        ),
+    }
+    for path, (original, replacement) in patches.items():
+        if not path.is_file():
+            raise RuntimeError(f"Pi Web runtime file is missing: {path}")
+        content = path.read_text(encoding="utf-8")
+        if replacement in content:
+            continue
+        if original not in content:
+            raise RuntimeError(f"Installed Pi Web version cannot be pinned safely: {path.name}")
+        path.write_text(content.replace(original, replacement, 1), encoding="utf-8")
+
+
 def ready() -> bool:
     try:
         with urllib.request.urlopen(URL, timeout=2) as response:
@@ -64,6 +88,7 @@ def main() -> None:
     env["PI_WEB_NO_OPEN"] = "1"
     # Keep long-running coding sessions alive; PiHarness owns the local server lifecycle.
     env["PI_WEB_IDLE_TIMEOUT_MS"] = "0"
+    pin_pi_web_workspace()
     runtime = restore.find_node_runtime()
     if not runtime:
         raise RuntimeError("Portable Node.js is incomplete. Run install_pi.bat first.")

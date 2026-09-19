@@ -18,7 +18,7 @@ py.exe -3.11 --version >nul 2>&1
 if errorlevel 1 call "%~dp0deploy.cmd" --no-pause
 if errorlevel 1 goto failed
 
-REM Choose vision support and one of the four Bonsai interfaces.
+REM Choose a GGUF model, optional matching vision projector, and one of four interfaces.
 py.exe -3.11 "%~dp0scripts\launch.py"
 
 if errorlevel 1 goto failed

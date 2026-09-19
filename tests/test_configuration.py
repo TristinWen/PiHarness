@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import restore
 import launch_pi
+import launch
 
 
 class BonsaiConfigurationTests(unittest.TestCase):
@@ -28,6 +29,19 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertEqual(restore.MODEL_ID, "bonsai-2-27b")
         self.assertEqual(restore.DEFAULT_MODEL.name, "Ternary-Bonsai-2-27B-PTQ1_0.gguf")
         self.assertEqual(restore.DEFAULT_MMPROJ.name, "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf")
+
+    def test_other_model_gets_own_identity_and_context(self) -> None:
+        ornith = restore.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
+        self.assertEqual(restore.model_id(ornith), "ornith-1-5-9b-heretic-q4-k-m")
+        self.assertEqual(restore.recommended_context_size(ornith), 24576)
+        projector = restore.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
+        self.assertTrue(restore.projector_matches(ornith, projector))
+
+    def test_launcher_discovers_main_models_without_projectors(self) -> None:
+        names = {path.name for path in launch.available_models()}
+        self.assertIn("Ternary-Bonsai-2-27B-PTQ1_0.gguf", names)
+        self.assertIn("Ornith-1.5-9B-heretic-Q4_K_M.gguf", names)
+        self.assertFalse(any(name.lower().startswith("mmproj-") for name in names))
 
     def test_bonsai_output_budget_scales_with_context(self) -> None:
         model = restore.DEFAULT_MODEL

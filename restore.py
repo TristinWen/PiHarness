@@ -102,6 +102,8 @@ def system_memory_mb() -> int:
 
 
 def recommended_context_size(model: Path | None = None) -> int:
+    if model and not is_bonsai_2_27b(model):
+        return 24576
     return MAX_CONTEXT_SIZE
 
 
@@ -111,7 +113,10 @@ def is_bonsai_2_27b(model: Path) -> bool:
 
 
 def model_id(model: Path) -> str:
-    return MODEL_ID
+    if is_bonsai_2_27b(model):
+        return MODEL_ID
+    stem = re.sub(r"[^a-z0-9]+", "-", model.stem.lower()).strip("-")
+    return stem or "local-gguf"
 
 
 def recommended_max_tokens(model: Path, context_window: int) -> int:
@@ -119,8 +124,11 @@ def recommended_max_tokens(model: Path, context_window: int) -> int:
 
 
 def llama_model_args(model: Path) -> list[str]:
-    return ["--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
-            "--min-p", "0.0", "--image-min-tokens", "1024", "--reasoning", "off"]
+    args = ["--reasoning", "off"]
+    if is_bonsai_2_27b(model):
+        args[:0] = ["--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
+                    "--min-p", "0.0", "--image-min-tokens", "1024"]
+    return args
 
 
 def context_size(model: Path | None = None) -> int:
@@ -342,7 +350,12 @@ def valid_gguf(path: Path | None, *, projector: bool) -> bool:
 
 
 def model_family(path: Path) -> str:
-    return "ternarybonsai227b" if is_bonsai_2_27b(path) else ""
+    normalized = re.sub(r"[^a-z0-9]", "", path.name.lower())
+    if is_bonsai_2_27b(path):
+        return "ternarybonsai227b"
+    if "ornith159b" in normalized:
+        return "ornith159b"
+    return ""
 
 
 def projector_matches(model: Path, projector: Path) -> bool:
@@ -353,10 +366,15 @@ def projector_matches(model: Path, projector: Path) -> bool:
 
 def resolve_models() -> tuple[Path, Path | None]:
     ensure_default_models()
-    projector = DEFAULT_MMPROJ.resolve() if os.getenv("PIHARNESS_VISION") == "1" else None
-    if projector and not projector.is_file():
-        raise RuntimeError(f"Bonsai 2 vision projector is missing: {projector}")
-    return DEFAULT_MODEL.resolve(), projector
+    selected = os.getenv("PIHARNESS_MODEL")
+    model = Path(selected).resolve() if selected else DEFAULT_MODEL.resolve()
+    if not valid_gguf(model, projector=False):
+        raise RuntimeError(f"Selected GGUF model is missing or invalid: {model}")
+    projector_value = os.getenv("PIHARNESS_MMPROJ")
+    projector = Path(projector_value).resolve() if projector_value else None
+    if projector and not valid_gguf(projector, projector=True):
+        raise RuntimeError(f"Selected vision projector is missing or invalid: {projector}")
+    return model, projector
 
 
 def cuda_llama(model: Path | None = None) -> Path:
