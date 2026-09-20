@@ -36,6 +36,9 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertEqual(restore.recommended_context_size(ornith), 24576)
         projector = restore.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
         self.assertTrue(restore.projector_matches(ornith, projector))
+        generic_model = restore.MODELS / "Llama-3.2-11B-Vision-Instruct-Q4_K_M.gguf"
+        generic_projector = restore.MODELS / "mmproj-Llama-3.2-11B-F16.gguf"
+        self.assertTrue(restore.projector_matches(generic_model, generic_projector))
 
     def test_launcher_discovers_main_models_without_projectors(self) -> None:
         names = {path.name for path in launch.available_models()}
@@ -43,12 +46,47 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertIn("Ornith-1.5-9B-heretic-Q4_K_M.gguf", names)
         self.assertFalse(any(name.lower().startswith("mmproj-") for name in names))
 
+    def test_model_discovery_does_not_require_bonsai(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            models = Path(temporary)
+            other = models / "Another-Model-Q4.gguf"
+            projector = models / "mmproj-Another-Model-F16.gguf"
+            other.write_bytes(b"GGUF")
+            projector.write_bytes(b"GGUF")
+            with (
+                patch.object(restore, "MODELS", models),
+                patch.dict("os.environ", {}, clear=True),
+            ):
+                restore.ensure_default_models()
+                self.assertEqual(restore.available_models(), [other.resolve()])
+                selected, selected_projector = restore.resolve_models()
+                self.assertEqual(selected, other.resolve())
+                self.assertIsNone(selected_projector)
+
+    def test_vision_prompt_defaults_to_disabled_and_accepts_yes(self) -> None:
+        model = restore.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
+        projector = restore.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
+        with patch("builtins.input", return_value=""):
+            self.assertIsNone(launch.choose_projector(model))
+        with patch("builtins.input", return_value="yes"):
+            self.assertEqual(launch.choose_projector(model), projector.resolve())
+
     def test_bonsai_output_budget_scales_with_context(self) -> None:
         model = restore.DEFAULT_MODEL
         self.assertEqual(restore.recommended_max_tokens(model, 49152), 2048)
         self.assertEqual(restore.recommended_max_tokens(model, 16384), 2048)
         self.assertEqual(restore.recommended_max_tokens(model, 8192), 1024)
         self.assertEqual(restore.recommended_max_tokens(model, 4096), 1024)
+
+    def test_gpu_offload_uses_runtime_memory_fitting(self) -> None:
+        args = restore.llama_memory_args()
+        self.assertEqual(args[args.index("--n-gpu-layers") + 1], "auto")
+        self.assertEqual(args[args.index("--fit") + 1], "on")
+        self.assertEqual(
+            args[args.index("--fit-target") + 1],
+            str(restore.GPU_FIT_TARGET_MB),
+        )
+        self.assertNotIn("99", args)
 
     def test_compaction_has_output_and_recovery_headroom(self) -> None:
         model = restore.DEFAULT_MODEL

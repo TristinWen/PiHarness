@@ -10,10 +10,7 @@ import restore
 
 
 def available_models() -> list[Path]:
-    return sorted(
-        (path.resolve() for path in restore.MODELS.glob("*.gguf") if restore.valid_gguf(path, projector=False)),
-        key=lambda path: (path != restore.DEFAULT_MODEL.resolve(), path.name.lower()),
-    )
+    return restore.available_models()
 
 
 def choose_model() -> Path:
@@ -51,17 +48,14 @@ def choose_projector(model: Path) -> Path | None:
     if not projectors:
         print("Vision projector unavailable for this model.")
         return None
-    print("\nVision:")
-    print(f"  [1] Enable vision with {projectors[0].name}")
-    print("  [2] Disable vision (faster loading and more free memory)")
-    default = "2"
+    projector = projectors[0]
     while True:
-        choice = input(f"Select (default {default}): ").strip() or default
-        if choice == "1":
-            return projectors[0]
-        if choice == "2":
+        choice = input(f"Enable vision with {projector.name}? [y/N]: ").strip().lower()
+        if choice in {"", "n", "no"}:
             return None
-        print("Invalid selection. Try again.")
+        if choice in {"y", "yes"}:
+            return projector
+        print("Please answer yes or no.")
 
 
 def context_size(model: Path) -> str:

@@ -86,8 +86,7 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
         str(llama), "--model", str(model), "--alias", restore.model_id(model),
         "--host", "127.0.0.1", "--port", str(restore.LLAMA_PORT),
         "--ctx-size", str(restore.context_size(model)), "--parallel", "1",
-        "--n-gpu-layers", "99", "--cache-type-k", "q4_0", "--cache-type-v", "q4_0",
-        "--flash-attn", "on", "--jinja", "--ui",
+        *restore.llama_memory_args(), "--jinja", "--ui",
         *restore.llama_model_args(model),
     ]
     if projector:

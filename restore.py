@@ -32,6 +32,9 @@ DEFAULT_MODEL = MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
 DEFAULT_MMPROJ = MODELS / "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
 MODEL_ID = "bonsai-2-27b"
 MAX_CONTEXT_SIZE = 49152
+# WDDM and display applications can consume memory between PrismML's estimate and
+# CUDA allocation. A 2.5 GiB margin also leaves room for a large KV cache.
+GPU_FIT_TARGET_MB = 2560
 LLAMA_PORT = 18080
 PI_WEB_PORT = 30141
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -129,6 +132,18 @@ def llama_model_args(model: Path) -> list[str]:
         args[:0] = ["--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
                     "--min-p", "0.0", "--image-min-tokens", "1024"]
     return args
+
+
+def llama_memory_args() -> list[str]:
+    """Let PrismML fit GPU offload to the memory available at launch time."""
+    return [
+        "--n-gpu-layers", "auto",
+        "--fit", "on",
+        "--fit-target", str(GPU_FIT_TARGET_MB),
+        "--cache-type-k", "q4_0",
+        "--cache-type-v", "q4_0",
+        "--flash-attn", "on",
+    ]
 
 
 def context_size(model: Path | None = None) -> int:
@@ -311,15 +326,20 @@ def download_verified(url: str, target: Path, expected_sha256: str) -> None:
 
 
 def ensure_default_models(*, download_missing: bool = False) -> None:
+    MODELS.mkdir(parents=True, exist_ok=True)
     for staged in MANUAL_MODELS.glob("*.gguf"):
         target = MODELS / staged.name
         if not target.exists():
             print(f"Using manually staged model: {staged}")
             shutil.move(str(staged), target)
-    if not DEFAULT_MODEL.is_file():
-        raise RuntimeError(f"Bonsai 2 model is missing. Place it at: {DEFAULT_MODEL}")
-    if not DEFAULT_MMPROJ.is_file():
-        print(f"Optional vision projector is missing. Place it at: {DEFAULT_MMPROJ}")
+
+
+def available_models() -> list[Path]:
+    """Return launchable main models, excluding vision projector GGUF files."""
+    return sorted(
+        (path.resolve() for path in MODELS.glob("*.gguf") if valid_gguf(path, projector=False)),
+        key=lambda path: (path != DEFAULT_MODEL.resolve(), path.name.lower()),
+    )
 
 
 def choose_gguf(title: str, initial: Path) -> Path | None:
@@ -361,19 +381,40 @@ def model_family(path: Path) -> str:
 def projector_matches(model: Path, projector: Path) -> bool:
     family = model_family(model)
     projector_name = re.sub(r"[^a-z0-9]", "", projector.name.lower())
-    return bool(family and family in projector_name)
+    if family and family in projector_name:
+        return True
+
+    # Conventional projector names are `mmproj-<model identity>-<precision>`.
+    # Match that identity against the main filename without assuming a fixed
+    # catalog of supported model families.
+    stem = re.sub(r"^mmproj[-_. ]*", "", projector.stem, flags=re.IGNORECASE)
+    tokens = [token.lower() for token in re.findall(r"[a-zA-Z]+\d*[a-zA-Z]*|\d+[a-zA-Z]*", stem)]
+    precision = {"bf16", "f16", "fp16", "f32", "fp32", "q4", "q5", "q6", "q8"}
+    while tokens and (tokens[-1] in precision or re.fullmatch(r"q\d+[a-z0-9]*", tokens[-1])):
+        tokens.pop()
+    identity = "".join(tokens)
+    model_name = re.sub(r"[^a-z0-9]", "", model.stem.lower())
+    return len(identity) >= 4 and identity in model_name
 
 
 def resolve_models() -> tuple[Path, Path | None]:
     ensure_default_models()
     selected = os.getenv("PIHARNESS_MODEL")
-    model = Path(selected).resolve() if selected else DEFAULT_MODEL.resolve()
+    if selected:
+        model = Path(selected).resolve()
+    else:
+        models = available_models()
+        if not models:
+            raise RuntimeError(f"No main GGUF model found in {MODELS}")
+        model = models[0]
     if not valid_gguf(model, projector=False):
         raise RuntimeError(f"Selected GGUF model is missing or invalid: {model}")
     projector_value = os.getenv("PIHARNESS_MMPROJ")
     projector = Path(projector_value).resolve() if projector_value else None
     if projector and not valid_gguf(projector, projector=True):
         raise RuntimeError(f"Selected vision projector is missing or invalid: {projector}")
+    if projector and not projector_matches(model, projector):
+        raise RuntimeError(f"Vision projector does not match selected model: {projector}")
     return model, projector
 
 
@@ -412,8 +453,8 @@ def main() -> None:
     if not port_open(LLAMA_PORT):
         server_args = [
             llama, "-m", model, "--alias", model_id(model), "--host", "127.0.0.1",
-            "--port", str(LLAMA_PORT), "--ctx-size", str(context_size(model)), "--parallel", "1", "--n-gpu-layers", "99",
-            "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on",
+            "--port", str(LLAMA_PORT), "--ctx-size", str(context_size(model)), "--parallel", "1",
+            *llama_memory_args(),
             "--jinja", "--ui", *llama_model_args(model),
         ]
         if mmproj:
