@@ -6,6 +6,16 @@
 
 将完整的 PrismML Windows CUDA 运行时（包括 `llama-server.exe`、`llama-cli.exe` 与 DLL）解压到 `llama-prism/`。将任意 GGUF 主模型和对应的 `mmproj-*.gguf` 放入 `models/source/`。如果 Bonsai 2 存在，它会排在默认选项；没有 Bonsai 2 时仍可选择其他主模型。
 
+## Bonsai 2 官方下载
+
+官方模型仓库：[Prism ML · Ternary Bonsai 2 27B GGUF](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf)
+
+- [PTQ1_0 主模型，约 5.95 GB（推荐）](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/main/Ternary-Bonsai-2-27B-PTQ1_0.gguf?download=true)：下载后放到 `models/source/Ternary-Bonsai-2-27B-PTQ1_0.gguf`。
+- [Q8_0 视觉投影模型，约 0.63 GB（可选）](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/main/Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf?download=true)：需要图片输入时下载并放到 `models/source/`。
+- [PQ2_0 主模型，约 7.21 GB](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/main/Ternary-Bonsai-2-27B-PQ2_0.gguf?download=true)：文件更大，提示词处理更快，显存紧张时优先使用 PTQ1_0。
+
+Bonsai 2 的 PTQ1_0/PQ2_0 需要 PrismML 版 llama.cpp，不能用普通的上游 llama.cpp 运行。
+
 双击 `start.bat`。启动器依次选择模型、该模型匹配的视觉投影文件和运行方式：
 
 ```text
