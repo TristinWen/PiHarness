@@ -79,6 +79,9 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertEqual(restore.recommended_max_tokens(model, 4096), 1024)
 
     def test_gpu_offload_uses_runtime_memory_fitting(self) -> None:
+        full_gpu = restore.llama_full_gpu_args()
+        self.assertEqual(full_gpu[full_gpu.index("--n-gpu-layers") + 1], "all")
+        self.assertEqual(full_gpu[full_gpu.index("--fit") + 1], "off")
         args = restore.llama_memory_args()
         self.assertEqual(args[args.index("--n-gpu-layers") + 1], "auto")
         self.assertEqual(args[args.index("--fit") + 1], "on")
@@ -87,6 +90,11 @@ class BonsaiConfigurationTests(unittest.TestCase):
             str(restore.GPU_FIT_TARGET_MB),
         )
         self.assertNotIn("99", args)
+        fallback = restore.llama_memory_args(restore.GPU_FIT_FALLBACK_TARGET_MB)
+        self.assertEqual(
+            fallback[fallback.index("--fit-target") + 1],
+            str(restore.GPU_FIT_FALLBACK_TARGET_MB),
+        )
 
     def test_compaction_has_output_and_recovery_headroom(self) -> None:
         model = restore.DEFAULT_MODEL

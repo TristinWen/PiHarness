@@ -82,28 +82,51 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
         stop_owned_server()
 
     llama = restore.cuda_llama(model)
-    command = [
-        str(llama), "--model", str(model), "--alias", restore.model_id(model),
-        "--host", "127.0.0.1", "--port", str(restore.LLAMA_PORT),
-        "--ctx-size", str(restore.context_size(model)), "--parallel", "1",
-        *restore.llama_memory_args(), "--jinja", "--ui",
-        *restore.llama_model_args(model),
-    ]
-    if projector:
-        command[3:3] = ["--mmproj", str(projector)]
     restore.LOGS.mkdir(parents=True, exist_ok=True)
-    server_log = (restore.LOGS / "llama-server.log").open("w", encoding="utf-8", errors="replace")
-    server_process = subprocess.Popen(command, cwd=llama.parent, stdout=server_log, stderr=subprocess.STDOUT)
-    print("Loading the selected model on GPU", end="", flush=True)
-    for _ in range(300):
-        if healthy():
-            print(f"\n[OK] llama-server: {SERVER_URL}")
-            return True
-        if server_process.poll() is not None:
-            raise RuntimeError(f"llama-server exited; see {restore.LOGS / 'llama-server.log'}")
-        print(".", end="", flush=True)
-        time.sleep(1)
-    raise TimeoutError("Model loading exceeded five minutes.")
+    profiles = [
+        ("full GPU", restore.llama_full_gpu_args(), None),
+        ("balanced fallback", restore.llama_memory_args(), restore.GPU_FIT_TARGET_MB),
+        (
+            "safe fallback",
+            restore.llama_memory_args(restore.GPU_FIT_FALLBACK_TARGET_MB),
+            restore.GPU_FIT_FALLBACK_TARGET_MB,
+        ),
+    ]
+    for attempt, (label, memory_args, fit_target) in enumerate(profiles, 1):
+        command = [
+            str(llama), "--model", str(model), "--alias", restore.model_id(model),
+            "--host", "127.0.0.1", "--port", str(restore.LLAMA_PORT),
+            "--ctx-size", str(restore.context_size(model)), "--parallel", "1",
+            *memory_args, "--jinja", "--ui",
+            *restore.llama_model_args(model),
+        ]
+        if projector:
+            command[3:3] = ["--mmproj", str(projector)]
+        if server_log:
+            server_log.close()
+        mode = "w" if attempt == 1 else "a"
+        server_log = (restore.LOGS / "llama-server.log").open(mode, encoding="utf-8", errors="replace")
+        if attempt > 1:
+            server_log.write(f"\n--- Retrying with {label} ---\n")
+            server_log.flush()
+        server_process = subprocess.Popen(command, cwd=llama.parent, stdout=server_log, stderr=subprocess.STDOUT)
+        print(f"Loading the selected model on GPU ({label})", end="", flush=True)
+        for _ in range(300):
+            if healthy():
+                detail = "all model layers on GPU" if fit_target is None else f"{fit_target} MiB safety margin"
+                print(f"\n[OK] llama-server: {SERVER_URL} ({detail})")
+                return True
+            if server_process.poll() is not None:
+                print()
+                break
+            print(".", end="", flush=True)
+            time.sleep(1)
+        if server_process.poll() is None:
+            raise TimeoutError("Model loading exceeded five minutes.")
+        if attempt < len(profiles):
+            print("GPU allocation failed; retrying with automatic offload.")
+            time.sleep(1)
+    raise RuntimeError(f"llama-server exited; see {restore.LOGS / 'llama-server.log'}")
 
 
 def cleanup() -> None:

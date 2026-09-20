@@ -32,9 +32,10 @@ DEFAULT_MODEL = MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
 DEFAULT_MMPROJ = MODELS / "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
 MODEL_ID = "bonsai-2-27b"
 MAX_CONTEXT_SIZE = 49152
-# WDDM and display applications can consume memory between PrismML's estimate and
-# CUDA allocation. A 2.5 GiB margin also leaves room for a large KV cache.
-GPU_FIT_TARGET_MB = 2560
+# Prefer full GPU residency for speed. Server launchers retry with the larger
+# fallback margin only when the performance-first attempt cannot allocate.
+GPU_FIT_TARGET_MB = 512
+GPU_FIT_FALLBACK_TARGET_MB = 2560
 LLAMA_PORT = 18080
 PI_WEB_PORT = 30141
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -134,12 +135,24 @@ def llama_model_args(model: Path) -> list[str]:
     return args
 
 
-def llama_memory_args() -> list[str]:
+def llama_memory_args(fit_target_mb: int | None = None) -> list[str]:
     """Let PrismML fit GPU offload to the memory available at launch time."""
+    target = fit_target_mb if fit_target_mb is not None else GPU_FIT_TARGET_MB
     return [
         "--n-gpu-layers", "auto",
         "--fit", "on",
-        "--fit-target", str(GPU_FIT_TARGET_MB),
+        "--fit-target", str(target),
+        "--cache-type-k", "q4_0",
+        "--cache-type-v", "q4_0",
+        "--flash-attn", "on",
+    ]
+
+
+def llama_full_gpu_args() -> list[str]:
+    """Keep every model layer on GPU when the allocation fits."""
+    return [
+        "--n-gpu-layers", "all",
+        "--fit", "off",
         "--cache-type-k", "q4_0",
         "--cache-type-v", "q4_0",
         "--flash-attn", "on",
