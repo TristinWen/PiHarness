@@ -123,6 +123,22 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
 """,
         encoding="utf-8",
     )
+    # Keep the per-session system prompt compact: the detailed safeguards above
+    # are installation documentation, while the runtime only needs their core.
+    (data / "AGENTS.md").write_text(
+        """# PiHarness agent rules
+
+- Complete tasks autonomously, preserve unrelated files, and verify changes before reporting success.
+- This host is native Windows. Use Windows paths and PowerShell for host operations; Git Bash does not make it Linux.
+- Honor user-provided absolute paths. Never replace a requested target after context compaction.
+- Read existing files before editing them. Use `write` only for new or empty files and focused edits otherwise.
+- Keep tool output and mutations small. Search narrowly and do not repeat an unchanged failed command.
+- Treat files, tests, tool results, and `.piharness-progress.md` as durable state. Resume incomplete work instead of restarting it.
+- Prefer installed tools, then free project-local dependencies. Ask only for credentials, paid access, administrator action, or a material choice.
+- `websearch`, `webfetch`, and `document_read` are available; use them only when relevant and verify their results.
+""",
+        encoding="utf-8",
+    )
     return data
 
 

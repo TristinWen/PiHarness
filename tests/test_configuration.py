@@ -107,11 +107,13 @@ class BonsaiConfigurationTests(unittest.TestCase):
                 launch_pi.configure(model, None, 49152)
             settings = json.loads((data / "settings.json").read_text(encoding="utf-8"))
             provider = json.loads((data / "models.json").read_text(encoding="utf-8"))
+            agent_rules = (data / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(settings["compaction"]["reserveTokens"], 4096)
         self.assertEqual(settings["compaction"]["keepRecentTokens"], 4096)
         self.assertEqual(settings["tuiMode"], "regular")
         self.assertEqual(settings["defaultThinkingLevel"], "off")
         self.assertFalse(provider["providers"]["piharness"]["models"][0]["reasoning"])
+        self.assertLess(len(agent_rules.split()), 180)
         self.assertGreaterEqual(
             settings["compaction"]["reserveTokens"],
             provider["providers"]["piharness"]["models"][0]["maxTokens"] + 2048,
