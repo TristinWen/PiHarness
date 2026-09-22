@@ -112,7 +112,13 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertEqual(settings["compaction"]["keepRecentTokens"], 4096)
         self.assertEqual(settings["tuiMode"], "regular")
         self.assertEqual(settings["defaultThinkingLevel"], "off")
-        self.assertFalse(provider["providers"]["piharness"]["models"][0]["reasoning"])
+        self.assertFalse(settings["hideThinkingBlock"])
+        self.assertTrue(provider["providers"]["piharness"]["models"][0]["reasoning"])
+        self.assertFalse(provider["providers"]["piharness"]["compat"]["supportsReasoningEffort"])
+        self.assertEqual(
+            provider["providers"]["piharness"]["compat"]["thinkingFormat"],
+            "qwen-chat-template",
+        )
         self.assertLess(len(agent_rules.split()), 180)
         self.assertGreaterEqual(
             settings["compaction"]["reserveTokens"],

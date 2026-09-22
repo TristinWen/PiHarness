@@ -44,13 +44,19 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
                 "api": "openai-completions",
                 "compat": {
                     "supportsDeveloperRole": False,
+                    # llama.cpp's chat template toggles thinking with
+                    # chat_template_kwargs.enable_thinking; it does not use
+                    # OpenAI's reasoning_effort field.
                     "supportsReasoningEffort": False,
+                    "thinkingFormat": "qwen-chat-template",
                     "supportsStore": False,
                 },
                 "models": [{
                     "id": selected_model_id,
                     "name": model.name,
-                    "reasoning": False,
+                    # Keep reasoning selectable in Pi; the startup setting
+                    # below remains off so it is opt-in per session.
+                    "reasoning": True,
                     # Pi merges these fields into the OpenAI-compatible request body.
                     "samplingParams": sampling_params,
                     "input": ["text", "image"] if projector else ["text"],
@@ -76,7 +82,8 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         # Fullscreen enables all-motion mouse reporting, which can leak raw
         # escape sequences when the terminal and TUI lose synchronization.
         "tuiMode": "regular",
-        "hideThinkingBlock": True,
+        # Show the model's thinking block when /thinking enables it.
+        "hideThinkingBlock": False,
         "quietStartup": False,
         "enableInstallTelemetry": False,
         "defaultTools": ["read", "powershell", "edit", "write", "grep", "find", "ls"],

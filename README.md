@@ -34,7 +34,8 @@ Bonsai 2 的 PTQ1_0/PQ2_0 需要 PrismML 版 llama.cpp，不能用普通的上�
 - 默认上下文：49,152 tokens。启动前可设置 `CTX_SIZE` 覆盖，范围为 4,096–49,152；显存不足时可调低。
 - 非 Bonsai 模型默认使用 24,576 tokens；仍可用 `CTX_SIZE` 覆盖。
 - 单次回复上限：2,048 tokens。采样参数：temperature 1.0、top-p 0.95、top-k 20、min-p 0。
-- 所有模式关闭思考。服务使用单并发、Q4 KV cache 与 Flash Attention。启动器首先尝试将所有模型层放在 GPU，避免部分 CPU offload 导致融合内核失效；只有当完整 GPU 加载真正失败时，才会先后使用 512 MiB 和 2.5 GiB 安全余量自动降级。
+- Pi Agent 支持模型推理，默认关闭；进入 Pi 后用 `/thinking` 选择 `minimal`、`low`、`medium` 等级，或用 `Shift+Tab` 循环切换。Pi Agent 使用 llama.cpp 的 `chat_template_kwargs.enable_thinking` 开关，而不是 OpenAI 的 `reasoning_effort` 字段。启用后思考块会显示在界面中。
+- 其他模式关闭思考。服务使用单并发、Q4 KV cache 与 Flash Attention。启动器首先尝试将所有模型层放在 GPU，避免部分 CPU offload 导致融合内核失效；只有当完整 GPU 加载真正失败时，才会先后使用 512 MiB 和 2.5 GiB 安全余量自动降级。
 - Pi Agent 在剩余约 4,096 tokens 时进行上下文压缩；49,152 上下文对应约 45,056 已用 tokens。压缩保留最近 4,096 tokens。
 - Pi Agent 的 provider 模型 ID 为 `bonsai-2-27b`；启用视觉时声明图片输入，关闭时仅声明文本输入。
 
