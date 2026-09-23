@@ -113,6 +113,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertEqual(settings["tuiMode"], "regular")
         self.assertEqual(settings["defaultThinkingLevel"], "off")
         self.assertFalse(settings["hideThinkingBlock"])
+        self.assertIn("npm:pi-mcp-extension", settings["packages"])
         self.assertTrue(provider["providers"]["piharness"]["models"][0]["reasoning"])
         self.assertFalse(provider["providers"]["piharness"]["compat"]["supportsReasoningEffort"])
         self.assertEqual(

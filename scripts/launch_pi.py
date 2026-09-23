@@ -71,6 +71,8 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         package for package in previous_settings.get("packages", [])
         if package != "npm:@ygncode/pi-web@beta"
     ]
+    if "npm:pi-mcp-extension" not in installed_packages:
+        installed_packages.append("npm:pi-mcp-extension")
     max_tokens = restore.recommended_max_tokens(model, context_window)
     reserve_tokens = min(4096, context_window - 1024)
     keep_recent_tokens = min(4096, max(1024, (context_window - reserve_tokens) // 2))
