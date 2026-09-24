@@ -19,11 +19,10 @@ def choose_model() -> Path:
         raise RuntimeError(f"No GGUF model found in {restore.MODELS}")
     print("\nModel:")
     for index, model in enumerate(models, 1):
-        suffix = " (default)" if model == restore.DEFAULT_MODEL.resolve() else ""
-        print(f"  [{index}] {model.name}{suffix}")
+        print(f"  [{index}] {model.name}")
     print(f"  [{len(models) + 1}] Browse for another GGUF...")
     while True:
-        choice = input("Select (default 1): ").strip() or "1"
+        choice = input("Select model number: ").strip()
         if choice.isdigit() and 1 <= int(choice) <= len(models):
             return models[int(choice) - 1]
         if choice == str(len(models) + 1):
@@ -49,13 +48,16 @@ def choose_projector(model: Path) -> Path | None:
         print("Vision projector unavailable for this model.")
         return None
     projector = projectors[0]
+    print("\nVision:")
+    print("  [1] Off (text only, default)")
+    print(f"  [2] On ({projector.name})")
     while True:
-        choice = input(f"Enable vision with {projector.name}? [y/N]: ").strip().lower()
-        if choice in {"", "n", "no"}:
+        choice = input("Select (default 1): ").strip() or "1"
+        if choice == "1":
             return None
-        if choice in {"y", "yes"}:
+        if choice == "2":
             return projector
-        print("Please answer yes or no.")
+        print("Invalid selection. Try again.")
 
 
 def context_size(model: Path) -> str:

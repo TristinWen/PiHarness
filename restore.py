@@ -28,8 +28,6 @@ PI_DATA = LOCAL / "pi-data-bonsai"
 PI_WEB_DIR = LOCAL / "pi-web"
 NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
-DEFAULT_MODEL = MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
-DEFAULT_MMPROJ = MODELS / "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
 MODEL_ID = "bonsai-2-27b"
 MAX_CONTEXT_SIZE = 49152
 # Prefer full GPU residency for speed. Server launchers retry with the larger
@@ -351,7 +349,7 @@ def available_models() -> list[Path]:
     """Return launchable main models, excluding vision projector GGUF files."""
     return sorted(
         (path.resolve() for path in MODELS.glob("*.gguf") if valid_gguf(path, projector=False)),
-        key=lambda path: (path != DEFAULT_MODEL.resolve(), path.name.lower()),
+        key=lambda path: path.name.lower(),
     )
 
 
@@ -378,7 +376,9 @@ def choose_gguf(title: str, initial: Path) -> Path | None:
 def valid_gguf(path: Path | None, *, projector: bool) -> bool:
     if not path or not path.is_file() or path.suffix.lower() != ".gguf":
         return False
-    is_projector = path.name.lower().startswith("mmproj-")
+    # Projectors are commonly named either `mmproj-<model>` or
+    # `<model>-mmproj-<precision>`. Exclude both forms from the main-model list.
+    is_projector = bool(re.search(r"(?:^|[-_. ])mmproj(?:[-_. ]|$)", path.stem, re.IGNORECASE))
     return is_projector if projector else not is_projector
 
 

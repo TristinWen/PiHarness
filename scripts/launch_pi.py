@@ -49,6 +49,9 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
                     # OpenAI's reasoning_effort field.
                     "supportsReasoningEffort": False,
                     "thinkingFormat": "qwen-chat-template",
+                    # llama.cpp accepts a per-request reasoning cap. Pi maps
+                    # the selected thinking level through thinkingBudgets.
+                    "thinkingTokenBudgetField": "thinking_budget_tokens",
                     "supportsStore": False,
                 },
                 "models": [{
@@ -80,6 +83,14 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         "defaultProvider": "piharness",
         "defaultModel": selected_model_id,
         "defaultThinkingLevel": "off",
+        # Keep the levels genuinely distinct while reserving at least 1024 of
+        # the model's 2048 output tokens for the final answer.
+        "thinkingBudgets": {
+            "minimal": 128,
+            "low": 256,
+            "medium": 512,
+            "high": 1024,
+        },
         # Regular mode leaves mouse selection and scrolling to Windows Terminal.
         # Fullscreen enables all-motion mouse reporting, which can leak raw
         # escape sequences when the terminal and TUI lose synchronization.

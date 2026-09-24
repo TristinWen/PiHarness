@@ -31,10 +31,10 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertIn("if defined WT_SESSION goto run_launcher", launcher)
         self.assertIn("PiHarness exited normally", launcher)
 
-    def test_default_model_identity(self) -> None:
+    def test_bonsai_model_identity(self) -> None:
         self.assertEqual(restore.MODEL_ID, "bonsai-2-27b")
-        self.assertEqual(restore.DEFAULT_MODEL.name, "Ternary-Bonsai-2-27B-PTQ1_0.gguf")
-        self.assertEqual(restore.DEFAULT_MMPROJ.name, "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf")
+        model = restore.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
+        self.assertEqual(restore.model_id(model), "bonsai-2-27b")
 
     def test_other_model_gets_own_identity_and_context(self) -> None:
         ornith = restore.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
@@ -48,17 +48,29 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
     def test_launcher_discovers_main_models_without_projectors(self) -> None:
         names = {path.name for path in launch.available_models()}
-        self.assertIn("Ternary-Bonsai-2-27B-PTQ1_0.gguf", names)
         self.assertIn("Ornith-1.5-9B-heretic-Q4_K_M.gguf", names)
-        self.assertFalse(any(name.lower().startswith("mmproj-") for name in names))
+        self.assertNotIn("mmproj-Ornith-1.5-9B-BF16.gguf", names)
+        self.assertNotIn("Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf", names)
+
+    def test_model_selection_requires_an_explicit_number(self) -> None:
+        models = [Path("C:/models/Alpha.gguf"), Path("C:/models/Beta.gguf")]
+        with (
+            patch.object(launch, "available_models", return_value=models),
+            patch("builtins.input", side_effect=["", "2"]) as prompt,
+        ):
+            selected = launch.choose_model()
+        self.assertEqual(selected, models[1])
+        self.assertEqual(prompt.call_count, 2)
 
     def test_model_discovery_does_not_require_bonsai(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             models = Path(temporary)
             other = models / "Another-Model-Q4.gguf"
             projector = models / "mmproj-Another-Model-F16.gguf"
+            suffix_projector = models / "Another-Model-mmproj-Q8.gguf"
             other.write_bytes(b"GGUF")
             projector.write_bytes(b"GGUF")
+            suffix_projector.write_bytes(b"GGUF")
             with (
                 patch.object(restore, "MODELS", models),
                 patch.dict("os.environ", {}, clear=True),
@@ -69,16 +81,21 @@ class BonsaiConfigurationTests(unittest.TestCase):
                 self.assertEqual(selected, other.resolve())
                 self.assertIsNone(selected_projector)
 
-    def test_vision_prompt_defaults_to_disabled_and_accepts_yes(self) -> None:
+    def test_vision_prompt_defaults_to_disabled_and_enables_matching_projector(self) -> None:
         model = restore.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
         projector = restore.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
         with patch("builtins.input", return_value=""):
             self.assertIsNone(launch.choose_projector(model))
-        with patch("builtins.input", return_value="yes"):
+        with patch("builtins.input", return_value="2"):
             self.assertEqual(launch.choose_projector(model), projector.resolve())
 
+        bonsai = restore.MODELS / "Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf"
+        bonsai_projector = restore.MODELS / "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
+        with patch("builtins.input", return_value="2"):
+            self.assertEqual(launch.choose_projector(bonsai), bonsai_projector.resolve())
+
     def test_bonsai_output_budget_scales_with_context(self) -> None:
-        model = restore.DEFAULT_MODEL
+        model = restore.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         self.assertEqual(restore.recommended_max_tokens(model, 49152), 2048)
         self.assertEqual(restore.recommended_max_tokens(model, 16384), 2048)
         self.assertEqual(restore.recommended_max_tokens(model, 8192), 1024)
@@ -103,7 +120,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
         )
 
     def test_compaction_has_output_and_recovery_headroom(self) -> None:
-        model = restore.DEFAULT_MODEL
+        model = restore.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         with tempfile.TemporaryDirectory() as temporary:
             data = Path(temporary)
             with (
@@ -118,10 +135,18 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertEqual(settings["compaction"]["keepRecentTokens"], 4096)
         self.assertEqual(settings["tuiMode"], "regular")
         self.assertEqual(settings["defaultThinkingLevel"], "off")
+        self.assertEqual(
+            settings["thinkingBudgets"],
+            {"minimal": 128, "low": 256, "medium": 512, "high": 1024},
+        )
         self.assertFalse(settings["hideThinkingBlock"])
         self.assertIn("npm:pi-mcp-extension", settings["packages"])
         self.assertTrue(provider["providers"]["piharness"]["models"][0]["reasoning"])
         self.assertFalse(provider["providers"]["piharness"]["compat"]["supportsReasoningEffort"])
+        self.assertEqual(
+            provider["providers"]["piharness"]["compat"]["thinkingTokenBudgetField"],
+            "thinking_budget_tokens",
+        )
         self.assertEqual(
             provider["providers"]["piharness"]["compat"]["thinkingFormat"],
             "qwen-chat-template",

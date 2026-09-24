@@ -4,7 +4,7 @@
 
 ## 准备
 
-将完整的 PrismML Windows CUDA 运行时（包括 `llama-server.exe`、`llama-cli.exe` 与 DLL）解压到 `llama-prism/`。将任意 GGUF 主模型和对应的 `mmproj-*.gguf` 放入 `models/source/`。如果 Bonsai 2 存在，它会排在默认选项；没有 Bonsai 2 时仍可选择其他主模型。
+将完整的 PrismML Windows CUDA 运行时（包括 `llama-server.exe`、`llama-cli.exe` 与 DLL）解压到 `llama-prism/`。将任意 GGUF 主模型和对应的视觉投影 GGUF 放入 `models/source/`。启动器按文件名列出所有主语言模型，不设置默认 GGUF；名称中带独立 `mmproj` 标记的视觉投影模型不会出现在主模型列表中。
 
 ## Bonsai 2 官方下载
 
@@ -25,7 +25,7 @@ Bonsai 2 的 PTQ1_0/PQ2_0 需要 PrismML 版 llama.cpp，不能用普通的上�
 [4] Llama Web
 ```
 
-模型选择同时适用于四种运行方式。主列表不显示 `mmproj-*` 视觉投影模型；选定主模型后，启动器才会用英文询问是否加载与它名称匹配的 mmproj，默认不启用。Pi Agent CLI 和两个 Web 模式使用 `127.0.0.1:18080` 上的本地 `llama-server`；Llama CLI 直接调用 PrismML 的 `llama-cli.exe`。Pi Web 默认使用 `127.0.0.1:30141`。`stop.bat` 可停止本项目启动的服务。
+模型选择同时适用于四种运行方式。主列表不显示视觉投影模型；选定语言模型后，启动器会显示视觉功能的“关闭 / 开启”选项，开启时自动加载名称匹配的视觉投影 GGUF，默认关闭。Pi Agent CLI 和两个 Web 模式使用 `127.0.0.1:18080` 上的本地 `llama-server`；Llama CLI 直接调用 PrismML 的 `llama-cli.exe`。Pi Web 默认使用 `127.0.0.1:30141`。`stop.bat` 可停止本项目启动的服务。
 
 启动器会按需安装项目内的 Node.js、Pi Agent 和 Pi Web；`install_pi.bat`、`install_pi_web.bat` 可手动修复。`deploy.cmd` 用于初始化与检查运行环境；模型和 PrismML 运行时需自行放到上述目录。Pi Agent 需要 Git for Windows Bash。
 
@@ -34,7 +34,7 @@ Bonsai 2 的 PTQ1_0/PQ2_0 需要 PrismML 版 llama.cpp，不能用普通的上�
 - 默认上下文：49,152 tokens。启动前可设置 `CTX_SIZE` 覆盖，范围为 4,096–49,152；显存不足时可调低。
 - 非 Bonsai 模型默认使用 24,576 tokens；仍可用 `CTX_SIZE` 覆盖。
 - 单次回复上限：2,048 tokens。采样参数：temperature 1.0、top-p 0.95、top-k 20、min-p 0。
-- Pi Agent 支持模型推理，默认关闭；进入 Pi 后用 `/thinking` 选择 `minimal`、`low`、`medium` 等级，或用 `Shift+Tab` 循环切换。Pi Agent 使用 llama.cpp 的 `chat_template_kwargs.enable_thinking` 开关，而不是 OpenAI 的 `reasoning_effort` 字段。启用后思考块会显示在界面中。
+- Pi Agent 支持模型推理，默认关闭；进入 Pi 后用 `/thinking` 选择等级，或用 `Shift+Tab` 循环切换。Pi Agent 使用 llama.cpp 的 `chat_template_kwargs.enable_thinking` 开关和 `thinking_budget_tokens` 请求字段，而不是 OpenAI 的 `reasoning_effort` 字段。`minimal`、`low`、`medium`、`high` 分别限制为 128、256、512、1,024 个思考 token；启用后思考块会显示在界面中。
 - 其他模式关闭思考。服务使用单并发、Q4 KV cache 与 Flash Attention。启动器首先尝试将所有模型层放在 GPU，避免部分 CPU offload 导致融合内核失效；只有当完整 GPU 加载真正失败时，才会先后使用 512 MiB 和 2.5 GiB 安全余量自动降级。
 - Pi Agent 在剩余约 4,096 tokens 时进行上下文压缩；49,152 上下文对应约 45,056 已用 tokens。压缩保留最近 4,096 tokens。
 - Pi Agent 的 provider 模型 ID 为 `bonsai-2-27b`；启用视觉时声明图片输入，关闭时仅声明文本输入。
