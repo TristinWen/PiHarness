@@ -19,11 +19,17 @@ import launch
 class BonsaiConfigurationTests(unittest.TestCase):
     def test_windows_launcher_prefers_windows_terminal(self) -> None:
         launcher = (ROOT / "start.bat").read_text(encoding="utf-8")
-        self.assertIn("if defined WT_SESSION goto run_launcher", launcher)
         self.assertIn("where.exe wt.exe", launcher)
         self.assertIn('if /i "%~1"=="--terminal-host" goto run_launcher', launcher)
         self.assertIn('--startingDirectory "%~dp0."', launcher)
         self.assertNotIn('--startingDirectory "%~dp0"', launcher)
+
+    def test_windows_launcher_keeps_one_shot_console_open(self) -> None:
+        launcher = (ROOT / "start.bat").read_text(encoding="utf-8")
+        self.assertIn("%CMDCMDLINE%", launcher)
+        self.assertIn('set "PIHARNESS_KEEP_OPEN=1"', launcher)
+        self.assertIn("if defined WT_SESSION goto run_launcher", launcher)
+        self.assertIn("PiHarness exited normally", launcher)
 
     def test_default_model_identity(self) -> None:
         self.assertEqual(restore.MODEL_ID, "bonsai-2-27b")
