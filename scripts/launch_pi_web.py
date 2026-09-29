@@ -77,11 +77,7 @@ def stop_existing_pi_web() -> None:
     raise RuntimeError("The previous Pi Web process did not stop.")
 
 
-def main() -> None:
-    model, projector = selected_models()
-    context_window = restore.context_size(model)
-    start_selected_server(model, projector)
-    data = launch_pi.configure(model, projector, context_window)
+def start_web(data: Path, *, open_browser: bool) -> None:
     env = os.environ.copy()
     env["PI_CODING_AGENT_DIR"] = str(data)
     env["PIHARNESS_ROOT"] = str(ROOT)
@@ -115,8 +111,23 @@ def main() -> None:
         else:
             raise RuntimeError(f"Pi Web did not become ready. See {restore.LOGS / 'pi-web.log'}")
     print(f"[OK] Pi Web: {URL}")
+    if open_browser:
+        webbrowser.open(URL)
+
+
+def main() -> None:
+    if "--web-only" in sys.argv[1:]:
+        # Windows logon startup must not select/load a model or inherit the old
+        # global pi-web install's workspace and PATH.
+        start_web(restore.PI_DATA, open_browser=False)
+        return
+
+    model, projector = selected_models()
+    context_window = restore.context_size(model)
+    start_selected_server(model, projector)
+    data = launch_pi.configure(model, projector, context_window)
+    start_web(data, open_browser=True)
     print(f"[OK] Local model: {model.name} ({context_window} token context)")
-    webbrowser.open(URL)
 
 
 if __name__ == "__main__":

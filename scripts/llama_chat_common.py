@@ -109,7 +109,7 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
         if attempt > 1:
             server_log.write(f"\n--- Retrying with {label} ---\n")
             server_log.flush()
-        server_process = subprocess.Popen(command, cwd=llama.parent, stdout=server_log, stderr=subprocess.STDOUT)
+        server_process = subprocess.Popen(command, cwd=ROOT, stdout=server_log, stderr=subprocess.STDOUT)
         print(f"Loading the selected model on GPU ({label})", end="", flush=True)
         for _ in range(300):
             if healthy():

@@ -39,7 +39,7 @@ def main() -> int:
     print(f"Vision: {projector.name if projector else 'OFF'}")
     print("Reasoning: OFF")
     print("Starting native llama.cpp CLI. Press Ctrl+C to exit.\n")
-    return subprocess.call(command, cwd=executable.parent)
+    return subprocess.call(command, cwd=ROOT)
 
 
 if __name__ == "__main__":
