@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import struct
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,40 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import restore
 import launch_pi
 import launch
+
+
+def _write_gguf_string(stream, value: str) -> None:
+    encoded = value.encode("utf-8")
+    stream.write(struct.pack("<Q", len(encoded)))
+    stream.write(encoded)
+
+
+def _write_context_test_model(path: Path, *, context: int = 131072) -> None:
+    metadata = [
+        ("general.architecture", 8, "testarch"),
+        ("testarch.context_length", 4, context),
+        ("testarch.embedding_length", 4, 4096),
+        ("testarch.block_count", 4, 48),
+        ("testarch.attention.head_count", 4, 32),
+        ("testarch.attention.head_count_kv", 4, 8),
+        ("testarch.attention.key_length", 4, 128),
+        ("testarch.attention.value_length", 4, 128),
+        ("tokenizer.ggml.tokens", 9, ["hello", "world"]),
+    ]
+    with path.open("wb") as stream:
+        stream.write(b"GGUF")
+        stream.write(struct.pack("<IQQ", 3, 0, len(metadata)))
+        for key, value_type, value in metadata:
+            _write_gguf_string(stream, key)
+            stream.write(struct.pack("<I", value_type))
+            if value_type == 8:
+                _write_gguf_string(stream, value)
+            elif value_type == 4:
+                stream.write(struct.pack("<I", value))
+            else:
+                stream.write(struct.pack("<IQ", 8, len(value)))
+                for item in value:
+                    _write_gguf_string(stream, item)
 
 
 class BonsaiConfigurationTests(unittest.TestCase):
@@ -39,12 +74,52 @@ class BonsaiConfigurationTests(unittest.TestCase):
     def test_other_model_gets_own_identity_and_context(self) -> None:
         ornith = restore.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
         self.assertEqual(restore.model_id(ornith), "ornith-1-5-9b-heretic-q4-k-m")
-        self.assertEqual(restore.recommended_context_size(ornith), 24576)
+        selected_context = restore.recommended_context_size(ornith)
+        model_limit = restore._model_context_limit(ornith)
+        if model_limit:
+            self.assertGreaterEqual(selected_context, 4096)
+            self.assertLessEqual(selected_context, model_limit[0])
+        else:
+            self.assertEqual(selected_context, restore.DEFAULT_CONTEXT_SIZE)
         projector = restore.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
         self.assertTrue(restore.projector_matches(ornith, projector))
         generic_model = restore.MODELS / "Llama-3.2-11B-Vision-Instruct-Q4_K_M.gguf"
         generic_projector = restore.MODELS / "mmproj-Llama-3.2-11B-F16.gguf"
         self.assertTrue(restore.projector_matches(generic_model, generic_projector))
+
+    def test_context_uses_model_metadata_and_available_memory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            model = Path(temporary) / "context-test.gguf"
+            _write_context_test_model(model)
+            with (
+                patch.object(restore, "available_system_memory_mb", return_value=8192),
+                patch.object(restore, "gpu_free_memory_mb", return_value=4096),
+            ):
+                selected = restore.recommended_context_size(model)
+        self.assertGreaterEqual(selected, 4096)
+        self.assertLess(selected, 131072)
+        self.assertEqual(selected % 1024, 0)
+
+    def test_context_is_capped_at_model_limit_even_with_override(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            model = Path(temporary) / "context-test.gguf"
+            _write_context_test_model(model, context=32768)
+            with patch.dict("os.environ", {"CTX_SIZE": "262144"}):
+                self.assertEqual(restore.context_size(model), 32768)
+
+    def test_context_override_can_lower_automatic_value(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            model = Path(temporary) / "context-test.gguf"
+            _write_context_test_model(model)
+            with patch.dict("os.environ", {"CTX_SIZE": "8192"}):
+                self.assertEqual(restore.context_size(model), 8192)
+
+    def test_context_falls_back_safely_when_metadata_is_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            model = Path(temporary) / "not-a-model.gguf"
+            model.write_bytes(b"GGUF")
+            self.assertIsNone(restore.gguf_context_metadata(model))
+            self.assertEqual(restore.recommended_context_size(model), restore.DEFAULT_CONTEXT_SIZE)
 
     def test_launcher_discovers_main_models_without_projectors(self) -> None:
         names = {path.name for path in launch.available_models()}

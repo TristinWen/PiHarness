@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import ctypes
+from functools import lru_cache
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -29,7 +31,8 @@ PI_WEB_DIR = LOCAL / "pi-web"
 NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
 MODEL_ID = "bonsai-2-27b"
-MAX_CONTEXT_SIZE = 49152
+MAX_CONTEXT_SIZE = 262144
+DEFAULT_CONTEXT_SIZE = 24576
 # Prefer full GPU residency for speed. Server launchers retry with the larger
 # fallback margin only when the performance-first attempt cannot allocate.
 GPU_FIT_TARGET_MB = 512
@@ -103,10 +106,196 @@ def system_memory_mb() -> int:
     return int(status.total_physical / 1024**2)
 
 
+def available_system_memory_mb() -> int:
+    if os.name != "nt":
+        return 0
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [
+            ("length", ctypes.c_ulong), ("memory_load", ctypes.c_ulong),
+            ("total_physical", ctypes.c_ulonglong), ("available_physical", ctypes.c_ulonglong),
+            ("total_page_file", ctypes.c_ulonglong), ("available_page_file", ctypes.c_ulonglong),
+            ("total_virtual", ctypes.c_ulonglong), ("available_virtual", ctypes.c_ulonglong),
+            ("available_extended_virtual", ctypes.c_ulonglong),
+        ]
+
+    status = MemoryStatus()
+    status.length = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return 0
+    return int(status.available_physical / 1024**2)
+
+
+def gpu_free_memory_mb() -> int:
+    try:
+        result = subprocess.run(
+            ["nvidia-smi.exe", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            check=True, capture_output=True, text=True, timeout=10,
+        )
+        return int(result.stdout.strip().splitlines()[0])
+    except (OSError, ValueError, subprocess.SubprocessError, IndexError):
+        return 0
+
+
+def _read_gguf_string(stream) -> str:
+    raw_length = stream.read(8)
+    if len(raw_length) != 8:
+        raise ValueError("truncated GGUF string length")
+    length = struct.unpack("<Q", raw_length)[0]
+    if length > 16 * 1024 * 1024:
+        raise ValueError("unreasonably large GGUF metadata string")
+    value = stream.read(length)
+    if len(value) != length:
+        raise ValueError("truncated GGUF string")
+    return value.decode("utf-8")
+
+
+_GGUF_SCALAR_FORMATS = {
+    0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i",
+    6: "f", 7: "?", 10: "Q", 11: "q", 12: "d",
+}
+_GGUF_SCALAR_SIZES = {kind: struct.calcsize("<" + fmt) for kind, fmt in _GGUF_SCALAR_FORMATS.items()}
+
+
+def _skip_gguf_value(stream, value_type: int) -> None:
+    if value_type in _GGUF_SCALAR_SIZES:
+        stream.seek(_GGUF_SCALAR_SIZES[value_type], os.SEEK_CUR)
+    elif value_type == 8:
+        raw_length = stream.read(8)
+        if len(raw_length) != 8:
+            raise ValueError("truncated GGUF string length")
+        stream.seek(struct.unpack("<Q", raw_length)[0], os.SEEK_CUR)
+    elif value_type == 9:
+        raw = stream.read(12)
+        if len(raw) != 12:
+            raise ValueError("truncated GGUF array header")
+        item_type, count = struct.unpack("<IQ", raw)
+        if item_type == 8:
+            for _ in range(count):
+                raw_length = stream.read(8)
+                if len(raw_length) != 8:
+                    raise ValueError("truncated GGUF array string length")
+                stream.seek(struct.unpack("<Q", raw_length)[0], os.SEEK_CUR)
+        elif item_type in _GGUF_SCALAR_SIZES:
+            stream.seek(_GGUF_SCALAR_SIZES[item_type] * count, os.SEEK_CUR)
+        else:
+            raise ValueError("unsupported GGUF array item type")
+    else:
+        raise ValueError("unsupported GGUF metadata type")
+
+
+def gguf_context_metadata(model: Path) -> dict[str, int | str] | None:
+    """Read the small set of GGUF metadata needed to size a model context."""
+    try:
+        stat = model.stat()
+    except OSError:
+        return None
+    return _cached_gguf_context_metadata(str(model.resolve()), stat.st_size, stat.st_mtime_ns)
+
+
+@lru_cache(maxsize=64)
+def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict[str, int | str] | None:
+    try:
+        with Path(path).open("rb") as stream:
+            header = stream.read(24)
+            if len(header) != 24 or header[:4] != b"GGUF":
+                return None
+            version, _tensor_count, metadata_count = struct.unpack("<IQQ", header[4:])
+            if version not in (2, 3) or metadata_count > 100_000:
+                return None
+
+            values: dict[str, int | str] = {}
+            for _ in range(metadata_count):
+                key = _read_gguf_string(stream)
+                raw_type = stream.read(4)
+                if len(raw_type) != 4:
+                    return None
+                value_type = struct.unpack("<I", raw_type)[0]
+                relevant = (
+                    key == "general.architecture"
+                    or key.endswith(".context_length")
+                    or key.endswith(".embedding_length")
+                    or key.endswith(".block_count")
+                    or key.endswith(".attention.head_count")
+                    or key.endswith(".attention.head_count_kv")
+                    or key.endswith(".attention.key_length")
+                    or key.endswith(".attention.value_length")
+                )
+                if relevant and value_type == 8:
+                    values[key] = _read_gguf_string(stream)
+                elif relevant and value_type in _GGUF_SCALAR_FORMATS:
+                    raw = stream.read(_GGUF_SCALAR_SIZES[value_type])
+                    if len(raw) != _GGUF_SCALAR_SIZES[value_type]:
+                        return None
+                    values[key] = struct.unpack("<" + _GGUF_SCALAR_FORMATS[value_type], raw)[0]
+                else:
+                    _skip_gguf_value(stream, value_type)
+            return values
+    except (OSError, UnicodeDecodeError, ValueError, struct.error, OverflowError):
+        return None
+
+
+def _model_context_limit(model: Path | None) -> tuple[int, float] | None:
+    if not model:
+        return None
+    metadata = gguf_context_metadata(model)
+    if not metadata:
+        return None
+    architecture = metadata.get("general.architecture")
+    if not isinstance(architecture, str):
+        return None
+    prefix = f"{architecture}."
+    context_length = metadata.get(prefix + "context_length")
+    if not isinstance(context_length, int) or context_length < 4096:
+        return None
+
+    layers = metadata.get(prefix + "block_count")
+    embedding = metadata.get(prefix + "embedding_length")
+    heads = metadata.get(prefix + "attention.head_count")
+    kv_heads = metadata.get(prefix + "attention.head_count_kv", heads)
+    key_length = metadata.get(prefix + "attention.key_length")
+    value_length = metadata.get(prefix + "attention.value_length")
+    if not isinstance(key_length, int) and isinstance(embedding, int) and isinstance(heads, int) and heads:
+        key_length = embedding // heads
+    if not isinstance(value_length, int):
+        value_length = key_length
+    if not all(isinstance(value, int) and value > 0 for value in (layers, kv_heads, key_length, value_length)):
+        return min(context_length, MAX_CONTEXT_SIZE), 0.0
+
+    # Runtime uses Q4_0 K/V caches (18 bytes per 32 values); include 25% for
+    # alignment and backend bookkeeping so the estimate remains conservative.
+    bytes_per_token = layers * kv_heads * (key_length + value_length) * (18 / 32) * 1.25
+    return min(context_length, MAX_CONTEXT_SIZE), bytes_per_token
+
+
+def _context_cache_budget_mb() -> int:
+    available_ram = available_system_memory_mb()
+    available_vram = gpu_free_memory_mb()
+    budgets = []
+    if available_ram:
+        budgets.append(available_ram * 0.20)
+    if available_vram:
+        budgets.append(available_vram * 0.25)
+    if not budgets:
+        return DEFAULT_CONTEXT_SIZE
+    # Keep the estimate bounded; llama.cpp's --fit remains the final allocator.
+    return max(512, min(int(sum(budgets)), 8192))
+
+
 def recommended_context_size(model: Path | None = None) -> int:
-    if model and not is_bonsai_2_27b(model):
-        return 24576
-    return MAX_CONTEXT_SIZE
+    model_limit = _model_context_limit(model)
+    if model_limit:
+        context_limit, bytes_per_token = model_limit
+        if bytes_per_token > 0:
+            cache_budget_bytes = _context_cache_budget_mb() * 1024**2
+            estimated_limit = int(cache_budget_bytes / bytes_per_token)
+            selected = min(context_limit, estimated_limit)
+            if selected >= 4096:
+                return max(4096, selected // 1024 * 1024)
+        return min(context_limit, DEFAULT_CONTEXT_SIZE)
+    if model and is_bonsai_2_27b(model):
+        return min(MAX_CONTEXT_SIZE, 49152)
+    return DEFAULT_CONTEXT_SIZE
 
 
 def is_bonsai_2_27b(model: Path) -> bool:
@@ -159,8 +348,12 @@ def llama_full_gpu_args() -> list[str]:
 
 def context_size(model: Path | None = None) -> int:
     override = os.getenv("CTX_SIZE")
-    selected = int(override) if override else recommended_context_size(model)
-    return min(max(selected, 4096), MAX_CONTEXT_SIZE)
+    if not override:
+        return recommended_context_size(model)
+    selected = int(override)
+    model_limit = _model_context_limit(model)
+    maximum = min(model_limit[0], MAX_CONTEXT_SIZE) if model_limit else MAX_CONTEXT_SIZE
+    return min(max(selected, min(4096, maximum)), maximum)
 
 
 def print_hardware_profile(model: Path | None = None) -> None:
