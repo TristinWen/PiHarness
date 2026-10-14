@@ -590,6 +590,18 @@ def projector_matches(model: Path, projector: Path) -> bool:
     if family and family in projector_name:
         return True
 
+    # MiniCPM-V GGUF releases commonly use the generic projector filename
+    # `mmproj-model-f16.gguf`, which does not contain the model family name.
+    # Associate that naming convention specifically with MiniCPM-V 4.7 rather
+    # than treating every generic projector as compatible with every model.
+    model_stem = model.stem.lower()
+    is_minicpm_v47 = bool(re.search(r"minicpm[-_. ]?v[-_. ]?4[-_. ]?7", model_stem))
+    is_generic_model_projector = bool(
+        re.match(r"^mmproj[-_. ]*model(?:[-_. ]|$)", projector.stem, re.IGNORECASE)
+    )
+    if is_generic_model_projector:
+        return is_minicpm_v47
+
     # Conventional projector names are `mmproj-<model identity>-<precision>`.
     # Match that identity against the main filename without assuming a fixed
     # catalog of supported model families.

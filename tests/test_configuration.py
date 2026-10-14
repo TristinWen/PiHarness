@@ -169,6 +169,44 @@ class BonsaiConfigurationTests(unittest.TestCase):
         with patch("builtins.input", return_value="2"):
             self.assertEqual(launch.choose_projector(bonsai), bonsai_projector.resolve())
 
+    def test_minicpm_v47_matches_generic_model_projector_and_prompts_for_vision(self) -> None:
+        model = restore.MODELS / "MiniCPM-V-4_7-1B-Q4_K_M.gguf"
+        projector = restore.MODELS / "mmproj-model-f16.gguf"
+        self.assertTrue(restore.projector_matches(model, projector))
+        with (
+            patch.object(launch, "matching_projectors", return_value=[projector.resolve()]),
+            patch("builtins.input", return_value="2") as prompt,
+        ):
+            selected = launch.choose_projector(model)
+        self.assertEqual(selected, projector.resolve())
+        prompt.assert_called_once()
+
+    def test_generic_model_projector_does_not_match_unrelated_models(self) -> None:
+        model = restore.MODELS / "Some-Other-Model-Q4.gguf"
+        projector = restore.MODELS / "mmproj-model-f16.gguf"
+        self.assertFalse(restore.projector_matches(model, projector))
+
+    def test_launcher_pairs_one_unambiguous_generic_projector_by_elimination(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            models_dir = Path(temporary)
+            main_model = models_dir / "NewModel-Q4.gguf"
+            generic_projector = models_dir / "mmproj-model-f16.gguf"
+            main_model.write_bytes(b"GGUF")
+            generic_projector.write_bytes(b"GGUF")
+            with patch.object(restore, "MODELS", models_dir):
+                self.assertEqual(launch.matching_projectors(main_model), [generic_projector.resolve()])
+
+    def test_launcher_does_not_guess_when_generic_projector_pairing_is_ambiguous(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            models_dir = Path(temporary)
+            first_model = models_dir / "FirstModel-Q4.gguf"
+            second_model = models_dir / "SecondModel-Q4.gguf"
+            generic_projector = models_dir / "mmproj-model-f16.gguf"
+            for path in (first_model, second_model, generic_projector):
+                path.write_bytes(b"GGUF")
+            with patch.object(restore, "MODELS", models_dir):
+                self.assertEqual(launch.matching_projectors(first_model), [])
+
     def test_bonsai_output_budget_scales_with_context(self) -> None:
         model = restore.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         self.assertEqual(restore.recommended_max_tokens(model, 49152), 2048)
