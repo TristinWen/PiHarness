@@ -91,6 +91,7 @@ class Library:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path, timeout=10)) as db:
             db.row_factory = sqlite3.Row
+            db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS documents (
                     id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, digest TEXT NOT NULL,
@@ -101,29 +102,55 @@ class Library:
                 );
             """)
             with db:
+                if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                    db.execute("BEGIN IMMEDIATE")
+                    if not db.execute("PRAGMA user_version").fetchone()[0]:
+                        db.execute("ALTER TABLE documents ADD COLUMN mtime INTEGER")
+                        db.execute("CREATE TABLE parts(doc INTEGER, part INTEGER PRIMARY KEY)")
+                        db.execute("CREATE INDEX part_owner ON parts(doc)")
+                        db.execute("INSERT INTO parts SELECT doc,rowid FROM passages")
+                        db.execute("CREATE INDEX content_hash ON documents(digest)")
+                        db.execute("PRAGMA user_version=1")
+                    db.commit()
                 yield db
+
+    @staticmethod
+    def clear(db, doc):
+        db.execute("DELETE FROM passages WHERE rowid IN (SELECT part FROM parts WHERE doc=?)", (doc,))
+        db.execute("DELETE FROM parts WHERE doc=?", (doc,))
+
+    def duplicates(self):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT id,path,digest FROM documents WHERE digest IN
+                (SELECT digest FROM documents GROUP BY digest HAVING count(*)>1) ORDER BY digest,path
+            """)]
 
     def documents(self):
         with self.connect() as db:
-            return [dict(row) for row in db.execute("SELECT id,path,size,updated,parts FROM documents ORDER BY path")]
+            return [dict(row) for row in db.execute("SELECT id,path,size,updated,parts,mtime FROM documents ORDER BY path")]
 
     def add(self, source: Path):
         path = source.expanduser().resolve(strict=True)
         if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
             raise ValueError("不支持的文档格式")
-        if path.stat().st_size > MAX_BYTES:
+        info = path.stat()
+        if info.st_size > MAX_BYTES:
             raise ValueError("单个文件不能超过 32 MiB")
         raw = path.read_bytes()
+        if path.stat().st_mtime_ns != info.st_mtime_ns or len(raw) != info.st_size:
+            raise ValueError("Document changed during import")
         digest = hashlib.sha256(raw).hexdigest()
         key = str(path)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute("SELECT * FROM documents WHERE path=?", (key,)).fetchone()
             if old and old["digest"] == digest:
+                db.execute("UPDATE documents SET mtime=? WHERE id=?", (info.st_mtime_ns, old["id"]))
                 return {"id": old["id"], "parts": old["parts"], "status": "unchanged"}
             if old:
                 doc = old["id"]
-                db.execute("DELETE FROM passages WHERE doc=?", (doc,))
+                self.clear(db, doc)
             else:
                 doc = db.execute("INSERT INTO documents(path,digest,size) VALUES (?,?,?)",
                                  (key, digest, len(raw))).lastrowid
@@ -134,24 +161,31 @@ class Library:
                     index = " ".join(terms(body))
                     if not index:
                         continue
-                    db.execute("INSERT INTO passages VALUES (?,?,?,?,?,?)",
-                               (title, index, doc, page, line, body))
+                    part = db.execute("INSERT INTO passages VALUES (?,?,?,?,?,?)",
+                               (title, index, doc, page, line, body)).lastrowid
+                    db.execute("INSERT INTO parts VALUES (?,?)", (doc, part))
                     count += 1
             if not count:
                 raise ValueError("没有可检索的文本，扫描件需要先做 OCR")
-            db.execute("UPDATE documents SET digest=?,size=?,updated=CURRENT_TIMESTAMP,parts=? WHERE id=?",
-                       (digest, len(raw), count, doc))
+            db.execute("UPDATE documents SET digest=?,size=?,mtime=?,updated=CURRENT_TIMESTAMP,parts=? WHERE id=?",
+                       (digest, len(raw), info.st_mtime_ns, count, doc))
         return {"id": doc, "parts": count, "status": "updated" if old else "added"}
 
     def remove(self, doc: int):
         with self.connect() as db:
-            db.execute("DELETE FROM passages WHERE doc=?", (doc,))
+            self.clear(db, doc)
             return db.execute("DELETE FROM documents WHERE id=?", (doc,)).rowcount == 1
 
-    def refresh(self):
+    def refresh(self, *, verify=False, cancelled=lambda: False):
         results = []
         for item in self.documents():
+            if cancelled():
+                break
             try:
+                stat = Path(item["path"]).stat()
+                if not verify and (item["size"], item["mtime"]) == (stat.st_size, stat.st_mtime_ns):
+                    results.append(dict(item, status="unchanged"))
+                    continue
                 results.append({"path": item["path"], **self.add(Path(item["path"]))})
             except Exception as error:
                 results.append({"path": item["path"], "error": str(error)})

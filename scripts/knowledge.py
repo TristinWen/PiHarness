@@ -12,7 +12,8 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("add").add_argument("paths", nargs="+", type=Path)
     commands.add_parser("list")
-    commands.add_parser("refresh")
+    commands.add_parser("duplicates")
+    commands.add_parser("refresh").add_argument("--verify", action="store_true")
     commands.add_parser("remove").add_argument("id", type=int)
     find = commands.add_parser("search")
     find.add_argument("query")
@@ -25,7 +26,9 @@ def main():
         case "list":
             return library.documents()
         case "refresh":
-            return library.refresh()
+            return library.refresh(verify=args.verify)
+        case "duplicates":
+            return library.duplicates()
         case "remove":
             return {"removed": library.remove(args.id)}
         case "search":

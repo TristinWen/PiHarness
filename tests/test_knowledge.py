@@ -68,3 +68,15 @@ class KnowledgeTests(unittest.TestCase):
         result = list(excerpts("referenceTarget1234", self.lib.search("referenceTarget1234")))
         self.assertIn("referenceTarget1234", result[0]["text"])
         self.assertLessEqual(len(result[0]["text"]), 650)
+
+    def test_refresh_skips_reads_and_checks_duplicates(self):
+        self.lib.add(self.file)
+        with patch.object(Path, "read_bytes", side_effect=AssertionError):
+            self.assertEqual(self.lib.refresh()[0]["status"], "unchanged")
+        copy = self.root / "copy.md"
+        shutil.copy(self.file, copy)
+        self.lib.add(copy)
+        self.assertEqual(len(self.lib.duplicates()), 2)
+        self.lib.remove(self.lib.documents()[0]["id"])
+        self.assertEqual(len(self.lib.search("GPU")), 1)
+        self.assertFalse(self.lib.duplicates())
