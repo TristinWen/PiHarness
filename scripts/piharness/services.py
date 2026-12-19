@@ -210,15 +210,24 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     environment = policy.environment()
     ubatch = batch_args[-1] if batch_args else policy.ubatch
     cache = preferred = None
+    record = {}
     if not benchmark_context and Path(llama).is_file():
         try:
             cache = planning.fit_cache(model, projector, llama, ctx)
-            preferred = planning.preferred_fit(read_settings(cache), headroom, ubatch)
+            record = read_settings(cache)
+            preferred = planning.preferred_fit(record, headroom, ubatch)
         except (OSError, ValueError):
             cache = None
     if not resume:
         requested = ctx
     profiles = planning.load_attempts(ctx, automatic, headroom, preferred)
+    if automatic and preferred == "smaller context":
+        # Only reuse a window in the current fallback sequence. Never treat a
+        # cached value as a new command-line argument or shrink an explicit size.
+        for index, (label, _, window) in enumerate(profiles):
+            if label == preferred and window == record.get("context"):
+                profiles = profiles[index:]
+                break
     log_path = platform.LOGS / ("benchmark.log" if benchmark_context else "llama-server.log")
     for attempt, (label, fit_target, ctx) in enumerate(profiles, 1):
         memory_args = platform.llama_full_gpu_args() if fit_target is None else platform.llama_memory_args(fit_target)
@@ -261,10 +270,12 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
                 if not check_listener(server_process.pid, projector):
                     raise RuntimeError("Unexpected llama-server process or vision projector.")
                 if not benchmark_context:
-                    if cache and ctx == requested and headroom is not None and headroom >= 0 and label != preferred:
+                    changed = label != preferred or ctx != record.get("context")
+                    if cache and not resume and headroom is not None and changed:
                         try:
-                            write_settings(cache, {"profile": label, "context": ctx, "ubatch": ubatch,
-                                                   "headroom_mb": round(headroom)})
+                            # The cache key and headroom refer to the original request.
+                            write_settings(cache, {"profile": label, "requested": requested, "context": ctx,
+                                                   "ubatch": ubatch, "headroom_mb": round(headroom)})
                         except OSError:
                             print("[WARN] Could not save load profile")
                     write_json(state, {"pid": server_process.pid, **asdict(policy), "requested": requested,
