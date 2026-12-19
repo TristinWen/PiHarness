@@ -52,9 +52,9 @@ def active_configuration() -> tuple[bool, int] | None:
         return None
 
 
-def service_command() -> list[str]:
+def service_command(port: int = restore.LLAMA_PORT) -> list[str]:
     return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-            str(ROOT / "scripts" / "service.ps1"), "-Port", str(restore.LLAMA_PORT)]
+            str(ROOT / "scripts" / "service.ps1"), "-Port", str(port)]
 
 
 def check_listener(pid: int, projector: Path | None) -> bool:
@@ -62,6 +62,28 @@ def check_listener(pid: int, projector: Path | None) -> bool:
     if projector:
         args += ["-Projector", str(projector)]
     return subprocess.run(args).returncode == 0
+
+
+def ensure_proxy() -> subprocess.Popen | None:
+    process = None
+    try:
+        if not restore.port_open(18081):
+            restore.LOGS.mkdir(parents=True, exist_ok=True)
+            with (restore.LOGS / "llama-ui-proxy.log").open("a", encoding="utf8") as log:
+                process = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "llama_ui_proxy.py")],
+                                           cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                           creationflags=restore.CREATE_NO_WINDOW)
+        restore.wait_http("http://127.0.0.1:18081/proxy-health", seconds=10)
+        args = service_command(18081)
+        if process:
+            args.extend(["-ExpectedProcess", str(process.pid)])
+        subprocess.run(args, check=True)
+        return process
+    except BaseException:
+        if process and process.poll() is None:
+            process.terminate()
+            process.wait()
+        raise
 
 
 def stop_owned_server() -> None:

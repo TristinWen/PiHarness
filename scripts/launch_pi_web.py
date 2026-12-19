@@ -9,7 +9,7 @@ import urllib.error
 import webbrowser
 from pathlib import Path
 
-from llama_chat_common import ROOT, selected_models, start_selected_server
+from llama_chat_common import ROOT, cleanup, selected_models, start_selected_server
 import launch_pi
 import restore
 
@@ -121,8 +121,12 @@ def main() -> None:
     restore.ensure_python_dependencies()
     model, projector = selected_models()
     context_window = start_selected_server(model, projector)
-    data = launch_pi.configure(model, projector, context_window)
-    start_web(data, open_browser=True)
+    try:
+        data = launch_pi.configure(model, projector, context_window)
+        start_web(data, open_browser=True)
+    except BaseException:
+        cleanup()
+        raise
     print(f"[OK] Local model: {model.name} ({context_window} token context)")
 
 

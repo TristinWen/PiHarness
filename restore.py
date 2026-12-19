@@ -678,13 +678,6 @@ def cuda_llama(model: Path | None = None) -> Path:
     raise RuntimeError(f"Bonsai 2 requires the complete PrismML runtime in {PRISM_LLAMA_DIR}")
 
 
-def spawn(args: list[str | Path], stdout_name: str, stderr_name: str, env: dict[str, str] | None = None) -> None:
-    LOGS.mkdir(parents=True, exist_ok=True)
-    output = (LOGS / stdout_name).open("w", encoding="utf-8")
-    error = (LOGS / stderr_name).open("w", encoding="utf-8")
-    subprocess.Popen(native_command(args), cwd=ROOT, env=env, stdout=output, stderr=error, creationflags=CREATE_NO_WINDOW)
-
-
 def main() -> None:
     for folder in (
         LOCAL, LOGS, DOWNLOADS,
@@ -700,25 +693,20 @@ def main() -> None:
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
     ensure_default_models()
     model, mmproj = resolve_models()
-    llama = cuda_llama(model)
-    ctx = context_size(model, mmproj)
-    print_hardware_profile(model, ctx)
-
-    if not port_open(LLAMA_PORT):
-        server_args = [
-            llama, "-m", model, "--alias", model_id(model), "--host", "127.0.0.1",
-            "--port", str(LLAMA_PORT), "--ctx-size", str(ctx), "--parallel", "1",
-            *llama_memory_args(),
-            "--jinja", "--ui", *llama_model_args(model),
-        ]
-        if mmproj:
-            server_args[3:3] = ["--mmproj", mmproj]
-        spawn(server_args, "llama-server.log", "llama-server-error.log")
-    wait_http(f"http://127.0.0.1:{LLAMA_PORT}/health")
-
-    if not port_open(18081):
-        spawn([sys.executable, ROOT / "scripts" / "llama_ui_proxy.py"], "llama-ui-proxy.log", "llama-ui-proxy-error.log")
-    wait_http("http://127.0.0.1:18081/proxy-health")
+    from scripts import llama_chat_common as runtime
+    if port_open(LLAMA_PORT):
+        if not runtime.healthy():
+            raise RuntimeError("Model port is occupied and not ready.")
+        subprocess.run(runtime.service_command(), check=True)
+        print("Leaving the existing model running. Select a model with start.bat.")
+    else:
+        selected = runtime.start_selected_server(model, mmproj)
+        print_hardware_profile(model, selected)
+    try:
+        runtime.ensure_proxy()
+    except BaseException:
+        runtime.cleanup()
+        raise
 
     print("\nRESTORE COMPLETE")
     print(f"llama.cpp: http://127.0.0.1:{LLAMA_PORT}")
@@ -732,6 +720,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.modules["restore"] = sys.modules[__name__]
     try:
         main()
     except Exception as error:

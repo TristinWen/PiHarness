@@ -43,3 +43,9 @@ class ServerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Model load failed"):
             server.start_selected_server(self.model, None)
         server.subprocess.Popen.assert_called_once()
+
+    def test_failed_proxy_start_reaps_only_new_child(self):
+        with patch.object(server.restore, "wait_http", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                server.ensure_proxy()
+        self.process.terminate.assert_called_once()

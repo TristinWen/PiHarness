@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from llama_chat_common import ROOT, selected_models, start_selected_server
+from llama_chat_common import ROOT, cleanup, selected_models, start_selected_server
 import restore
 
 
@@ -185,7 +185,11 @@ def main() -> None:
     restore.ensure_python_dependencies()
     model, projector = selected_models()
     context_window = start_selected_server(model, projector)
-    data = configure(model, projector, context_window)
+    try:
+        data = configure(model, projector, context_window)
+    except BaseException:
+        cleanup()
+        raise
     env = os.environ.copy()
     env["PI_CODING_AGENT_DIR"] = str(data)
     env["PIHARNESS_ROOT"] = str(ROOT)
