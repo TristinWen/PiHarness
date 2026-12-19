@@ -50,8 +50,6 @@ def runtime_options(args):
 
 
 def measure(model: Path, projector: Path | None, ctx: int) -> dict:
-    if platform.port_open(platform.LLAMA_PORT):
-        raise RuntimeError("Stop the existing model before benchmarking.")
     stop = Event()
     before = platform.gpu_free_memory_mb()
     peak = 0
@@ -70,22 +68,21 @@ def measure(model: Path, projector: Path | None, ctx: int) -> dict:
     worker.start()
     start = time.monotonic()
     try:
-        actual = server.start_selected_server(model, projector, benchmark_context=ctx)
-        loaded = time.monotonic()
-        prompt = "List integers from 1 through 100, in order."
-        sample(model, prompt, 8)
-        samples = [sample(model, f"Run {n}. {prompt}") for n in range(3)]
-        long = sample(model, "Local context benchmark. " * min(220, actual // 12) + prompt)
-        free = platform.gpu_free_memory_mb()
-        return {"runtime": runtime_options(server.server_process.args),
-                "initial_free_vram_mb": before, "minimum_free_vram_mb": min(free, minimum) if minimum is not None else free,
-                "context": actual, "startup_s": round(loaded - start, 3), **summarize(samples),
-                "samples": samples, "long": long, "peak_vram_mb": peak,
-                "free_vram_mb": free, "free_ram_mb": platform.available_system_memory_mb()}
+        with server.benchmark_server(model, projector, ctx) as (actual, process):
+            loaded = time.monotonic()
+            prompt = "List integers from 1 through 100, in order."
+            sample(model, prompt, 8)
+            samples = [sample(model, f"Run {n}. {prompt}") for n in range(3)]
+            long = sample(model, "Local context benchmark. " * min(220, actual // 12) + prompt)
+            free = platform.gpu_free_memory_mb()
+            return {"runtime": runtime_options(process.args),
+                    "initial_free_vram_mb": before, "minimum_free_vram_mb": min(free, minimum) if minimum is not None else free,
+                    "context": actual, "startup_s": round(loaded - start, 3), **summarize(samples),
+                    "samples": samples, "long": long, "peak_vram_mb": peak,
+                    "free_vram_mb": free, "free_ram_mb": platform.available_system_memory_mb()}
     finally:
         stop.set()
         worker.join(timeout=2)
-        server.cleanup()
 
 
 def run(model: Path, projector: Path | None) -> dict:

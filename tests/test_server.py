@@ -166,3 +166,23 @@ class ServerTests(unittest.TestCase):
         options = benchmark.runtime_options(["server", "--ubatch-size", "128", "--n-gpu-layers", "auto"])
         self.assertEqual(options["ubatch"], "128")
         self.assertEqual(options["gpu_layers"], "auto")
+
+    def test_benchmark_owns_model_through_sampling_and_cleans_up_on_error(self):
+        with patch.object(server, "active_state", return_value=(self.model, (False, 8192))), \
+                patch.object(server, "check_listener", return_value=True):
+            with self.assertRaisesRegex(ValueError, "abort"):
+                with server.benchmark_server(self.model, None, 8192) as (ctx, process):
+                    self.assertEqual((ctx, process), (8192, self.process))
+                    with self.assertRaises((RuntimeError, OSError)):
+                        server.start_selected_server(self.model, None)
+                    self.process.terminate.assert_not_called()
+                    raise ValueError("abort")
+        self.process.terminate.assert_called_once()
+
+    def test_interrupted_benchmark_rejects_measurements(self):
+        with patch.object(server, "active_state", return_value=(self.model, (False, 8192))), \
+                patch.object(server, "check_listener", side_effect=[True, False]), \
+                self.assertRaisesRegex(RuntimeError, "listener changed"):
+            with server.benchmark_server(self.model, None, 8192):
+                pass
+        self.process.terminate.assert_called_once()

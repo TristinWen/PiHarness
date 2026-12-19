@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from . import api as platform, lifecycle, listener, planning
@@ -130,6 +130,24 @@ def _load(model, projector, benchmark_context=None):
 def start_selected_server(model: Path, projector: Path | None, *, benchmark_context: int | None = None) -> int:
     with lifecycle.transition(platform.LOGS):
         return _load(model, projector, benchmark_context)
+
+
+@contextmanager
+def benchmark_server(model: Path, projector: Path | None, context: int):
+    """Hold ownership from launch through the last sample and process shutdown."""
+    if context <= 0:
+        raise ValueError("Benchmark context must be positive")
+    with lifecycle.transition(platform.LOGS):
+        actual = _load(model, projector, context)
+        process = server_process
+        try:
+            if process is None:
+                raise RuntimeError("Benchmark requires a dedicated model process")
+            yield actual, process
+            if process.poll() is not None or not check_listener(process.pid, None):
+                raise RuntimeError("Benchmark listener changed during measurement")
+        finally:
+            cleanup()
 
 
 def restart():
