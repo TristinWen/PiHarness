@@ -20,3 +20,8 @@ Both front ends construct a LaunchPlan. The terminal runs it directly. A desktop
 Keep installation state, configuration, indexes and logs under the ignored `.local/` tree. The Pi data directory is workspace-specific, while model and Web listeners are machine-wide. Use `services.service_command` to verify or stop a listener. Do not assume that a busy port belongs to PiHarness.
 
 The deployment command remains `restore.py`. The old benchmark and llama chat helper files remain compatibility entry points. To add a run mode, register its label and entry script in `launcher.MODES`, add any installation checks in `ensure_runtime`, and exercise the shared dispatch tests.
+
+
+## Release builds
+
+Run `py -3.11 tools/build_release.py v0.1.0 --ref v0.1.0` in a Git checkout to rebuild a tagged launcher. For a new version, use the intended commit in place of the ref. The output under `dist/` includes a Windows ZIP and a SHA-256 sidecar. The builder selects tracked application files from the commit and creates empty runtime and model directories. Check the unpacked control center and run the matching tests before publishing. The release bundle omits developer tests, dependencies, local data, model weights and binaries.

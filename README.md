@@ -2,6 +2,10 @@
 
 面向 Windows + NVIDIA GPU 的本地 GGUF 启动器。启动时选择 Bonsai 2、Ornith 或其他 PrismML llama.cpp 兼容模型，不需要在线 API Key。
 
+## 下载与安装
+
+从 [GitHub Releases](https://github.com/TristinWen/PiHarness/releases/latest) 下载文件名以 windows-x64.zip 结尾的启动器包及其 .sha256 校验文件。使用 PowerShell 的 Get-FileHash 命令核对 ZIP 的 SHA-256。解压后按 [快速开始](QUICKSTART.txt) 准备 Python、PrismML CUDA 运行时和模型。
+
 ## 图形化控制中心
 
 安装 Python 3.11（含 Tcl/Tk）后，双击 `control_center.bat` 打开 Windows 桌面控制中心。原有 `start.bat` 继续提供终端菜单。两者共用 [平台模块](ARCHITECTURE.md)。

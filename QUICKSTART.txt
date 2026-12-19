@@ -1,0 +1,20 @@
+PiHarness   |   Windows x64 快速开始
+
+1. 将整个 ZIP 解压到可写目录，例如 D:\PiHarness。不要直接在压缩包中运行。
+2. 准备 NVIDIA 显卡驱动、Python 3.11（含 Python Launcher 和 Tcl/Tk）。
+   使用 Pi Agent 时还需安装 Git for Windows，保留 Git Bash。
+3. 将完整 PrismML Windows CUDA 运行时解压到 llama-prism 文件夹。
+   确认该目录直接包含 llama-server.exe、llama-cli.exe、ggml-cuda.dll 和其余依赖。
+   运行时来源 https://github.com/PrismML-Eng/llama.cpp/releases
+4. 把主模型 GGUF 放入 models\source，可选的 mmproj 视觉投影也放在这里。
+   README.md 包含模型下载链接与配置说明。
+5. 双击 control_center.bat 打开桌面控制中心，或双击 start.bat 使用终端。
+   选择模型和运行方式。首次使用 Pi 可能需要联网下载 Node.js 和 Pi 依赖。
+   仅使用 Llama CLI 时无需 Pi。运行 diagnose.bat 可检查环境。
+6. 在“本地知识库”中导入文档。全文搜索无需运行模型。
+   基于资料回答需先启动 Pi Agent 或 Llama Web。请对照来源核实答案。
+7. 退出时，使用“服务与诊断”按需停止服务，或运行 stop.bat。
+   如果已有旧安装，请先停止旧服务。保留原目录和 .local 数据备份。
+
+本包不包含模型、第三方运行时、个人设置、会话或知识库内容。
+VERSION.txt 记录版本和源代码提交。发布页提供 ZIP 的 SHA-256 校验文件。

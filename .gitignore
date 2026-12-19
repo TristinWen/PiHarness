@@ -26,3 +26,5 @@ powershell-bin/
 *.gguf
 __pycache__/
 *.pyc
+
+/dist/
