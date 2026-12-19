@@ -1,5 +1,6 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
+    "正在加载": "Loading", "重启": "Restart", "重启当前模型会中断正在生成的回答。继续？": "Restarting interrupts generation. Continue?",
     "会话管理": "Sessions", "归档或恢复": "Archive / restore", "收藏": "Pin / unpin",
     "全局压缩记录": "Global summaries", "请先关闭此会话。继续移动？": "Close this session first. Move it now?",
     "模型详情": "Model details",

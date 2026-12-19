@@ -598,6 +598,8 @@ class Center(tk.Tk):
             stop.pack(side="right")
             open_btn = button(line, self.tr("打开"), lambda p=port: self.manage(p, False))
             open_btn.pack(side="right", padx=8)
+            if port == config.LLAMA_PORT:
+                button(line, self.tr("重启"), self.restart_model).pack(side="right")
             self.listeners[port] = (state, open_btn, stop)
             for btn in (stop, open_btn):
                 btn.configure(state="disabled")
@@ -612,6 +614,10 @@ class Center(tk.Tk):
         button(tools, self.tr("日志目录"), self.logs).pack(side="right", padx=8)
         self.output = self.text_box(panel)
         self.display(self.output, self.tr("诊断将检查运行时、显存、模型文件和服务归属。\n打开或停止服务前会校验进程路径。"))
+
+    def restart_model(self):
+        if messagebox.askyesno(self.tr("重启"), self.tr("重启当前模型会中断正在生成的回答。继续？")):
+            self.submit("service", backend.restart_model, lambda _: self.status.set(self.tr("就绪")), self.tr("正在处理中，请稍候…"))
 
     def logs(self):
         config.LOGS.mkdir(exist_ok=True, parents=True)
@@ -683,6 +689,9 @@ class Center(tk.Tk):
         if data["model"] and data["active"]:
             vision, context = data["active"]
             status = f"{data['model'].name[:48]}   /   {context:,} tokens   /   " + (self.tr("视觉") if vision else self.tr("文本"))
+        state = data.get("status", {})
+        if state.get("stage") == "loading":
+            status = self.tr("正在加载") + "  " + state["detail"]
         self.live.configure(text="●   " + status)
 
     def build_records(self):

@@ -95,3 +95,9 @@ class ServerTests(unittest.TestCase):
         samples = [dict(tokens_s=n, first_token_s=1) for n in (5, 6, 300)]
         self.assertEqual(summarize(samples)["tokens_s"], 6)
         self.assertIsNone(summarize(samples)["prompt_tokens_s"])
+
+    def test_exclusive_transition(self):
+        from piharness.lifecycle import transition
+        with transition(self.folder), self.assertRaises((RuntimeError, OSError)):
+            with transition(self.folder):
+                self.fail("concurrent start")

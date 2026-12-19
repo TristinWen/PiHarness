@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+from . import lifecycle
 import os
 import subprocess
 import sys
@@ -108,12 +110,42 @@ def fit_cache(model, projector, binary, context):
 
 def start_selected_server(model: Path, projector: Path | None, *, benchmark_context: int | None = None) -> int:
     global server_process
-    server_process = None
-    try:
-        return _start(model, projector, benchmark_context)
-    except BaseException:
-        cleanup()
-        raise
+    with lifecycle.transition(platform.LOGS):
+        server_process = None
+        try:
+            ctx = _start(model, projector, benchmark_context)
+            lifecycle.event(platform.LOGS, "ready", str(ctx))
+            return ctx
+        except BaseException as error:
+            cleanup()
+            lifecycle.event(platform.LOGS, "failed", type(error).__name__, logging.ERROR)
+            raise
+
+
+def restart():
+    with lifecycle.transition(platform.LOGS):
+        state = json.loads((platform.LOGS / "listener.json").read_text("utf8"))
+        model, active = active_state()
+        projector = Path(state["projector"]) if state.get("projector") else None
+        if (not model or str(model) != state.get("model") or not model.is_file()
+                or active != (bool(projector), state["actual"]) or (projector and not projector.is_file())
+                or not check_listener(int(state["pid"]), projector)):
+            raise RuntimeError("Could not verify the current model configuration")
+        subprocess.run(service_command() + ["-ExpectedProcess", str(state["pid"]), "-Stop"], check=True)
+        for _ in range(30):
+            if not platform.port_open(platform.LLAMA_PORT):
+                break
+            time.sleep(.2)
+        else:
+            raise RuntimeError("Model is still stopping")
+        os.environ.update(CTX_SIZE=str(state["actual"]), PIHARNESS_AUTO_CTX="0")
+        try:
+            ctx = _start(model, projector, None)
+            lifecycle.event(platform.LOGS, "ready", str(ctx))
+        except BaseException as error:
+            cleanup()
+            lifecycle.event(platform.LOGS, "failed", type(error).__name__, logging.ERROR)
+            raise
 
 
 def _start(model: Path, projector: Path | None, benchmark_context: int | None) -> int:
@@ -171,6 +203,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
     for attempt, (label, memory_args, fit_target) in enumerate(profiles, 1):
         if label == "smaller context":
             ctx = max(4096, ctx // 2048 * 1024)
+        lifecycle.event(platform.LOGS, "loading", f"{attempt}/{len(profiles)} · {label} · {ctx}")
         command = [
             str(llama), "--model", str(model), "--alias", platform.model_id(model),
             "--host", "127.0.0.1", "--port", str(platform.LLAMA_PORT),
@@ -212,7 +245,8 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
                             write_settings(cache, {"profile": label, "context": ctx})
                         except OSError:
                             print("[WARN] Could not save load profile")
-                    state.write_text(json.dumps({"pid": server_process.pid, "requested": requested, "actual": ctx}), "utf8")
+                    state.write_text(json.dumps({"pid": server_process.pid, "requested": requested, "actual": ctx,
+                                                 "model": str(model), "projector": str(projector) if projector else None}), "utf8")
                 server_log.close()
                 return ctx
             if server_process.poll() is not None:

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import os
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -30,7 +31,10 @@ def snapshot():
         ports = dict(zip(PORTS, pool.map(runtime.port_open, PORTS)))
         model, active = services.active_state() if ports[config.LLAMA_PORT] else (None, None)
         memory, sensors = gpu.result()
-        return {"cpu": telemetry.cpu(), "sensors": sensors, "stats": telemetry.server_stats(active),
+        status = config.read_settings(config.LOGS / "status.json")
+        if time.time() - status.get("time", 0) > 305:
+            status = {}
+        return {"status": status, "cpu": telemetry.cpu(), "sensors": sensors, "stats": telemetry.server_stats(active),
                 "ports": ports, "model": model, "active": active,
                 "gpu": memory, "ram": hardware.system_memory()}
 
@@ -82,3 +86,11 @@ def answer(query, hits, language="zh", emit=lambda text: None, cancelled=lambda:
         {"role": "user", "content": translate(language, "资料片段\n{}\n\n问题\n{}", sources, query[:400])},
     ]
     return chat(messages, language, verify, emit, cancelled)
+
+
+def restart_model():
+    python = Path(sys.executable).with_name("python.exe")
+    result = subprocess.run([str(python), str(config.ROOT / "scripts/restart_model.py")],
+                            cwd=config.ROOT, capture_output=True, creationflags=config.CREATE_NO_WINDOW)
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode(errors="replace")[-500:])
