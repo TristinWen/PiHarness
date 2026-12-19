@@ -115,11 +115,11 @@ def _wait_for_stop():
     raise RuntimeError("The previous llama-server did not stop.")
 
 
-def _load(model, projector, benchmark_context=None, *, resume=None):
+def _load(model, projector, benchmark_context=None, *, resume=None, trial=None):
     global server_process
     server_process = None
     try:
-        ctx = _start(model, projector, benchmark_context, resume)
+        ctx = _start(model, projector, benchmark_context, resume, trial)
         lifecycle.event(platform.LOGS, "ready", str(ctx))
         return ctx
     except BaseException as error:
@@ -134,12 +134,12 @@ def start_selected_server(model: Path, projector: Path | None, *, benchmark_cont
 
 
 @contextmanager
-def benchmark_server(model: Path, projector: Path | None, context: int):
+def benchmark_server(model: Path, projector: Path | None, context: int, *, trial=None):
     """Hold ownership from launch through the last sample and process shutdown."""
     if context <= 0:
         raise ValueError("Benchmark context must be positive")
     with lifecycle.transition(platform.LOGS):
-        actual = _load(model, projector, context)
+        actual = _load(model, projector, context, trial=trial)
         process = server_process
         try:
             if process is None:
@@ -166,7 +166,7 @@ def restart():
         _load(model, projector, resume=resume)
 
 
-def _start(model: Path, projector: Path | None, benchmark_context: int | None, resume=None) -> int:
+def _start(model: Path, projector: Path | None, benchmark_context: int | None, resume=None, trial=None) -> int:
     global server_process, server_log
     if resume:
         policy, ctx, requested = resume
@@ -206,7 +206,8 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     llama = platform.cuda_llama(model)
     platform.LOGS.mkdir(parents=True, exist_ok=True)
     headroom = planning.pressure(model, projector, ctx)
-    batch_args = policy.microbatch_args(headroom)
+    batch_args = policy.server_batch_args(model, projector, ctx, headroom,
+                                          benchmark=bool(benchmark_context), trial=trial)
     environment = policy.environment()
     ubatch = batch_args[-1] if batch_args else policy.ubatch
     cache = preferred = None

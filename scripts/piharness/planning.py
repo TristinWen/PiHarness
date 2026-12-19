@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from . import api as platform, gguf, hardware
+from . import api as platform, config, gguf, hardware
 
 
 def signature(model, projector, binary):
@@ -35,7 +35,10 @@ def automatic_context(model, projector):
     if mode == "measured":
         try:
             result = json.loads(profile_path(model, projector).read_text("utf8"))
-            return min(auto, max(4096, int(result["recommended"])))
+            recommended = result["recommended"]
+            if type(recommended) is not int or not config.MIN_CONTEXT_SIZE <= recommended <= config.MAX_CONTEXT_SIZE:
+                raise ValueError("Invalid measured context")
+            return min(auto, recommended)
         except (OSError, ValueError, KeyError, TypeError):
             print("[WARN] No valid benchmark. Using balanced settings.")
     elif mode == "fast":
@@ -56,9 +59,9 @@ def fit_cache(model, projector, binary, context):
     return platform.LOGS.parent / "fits" / (key + ".json")
 
 
-def pressure(model, projector, context):
+def pressure(model, projector, context, *, gpu=None):
     """Estimate headroom after weights and KV, before runtime compute buffers."""
-    free, total = hardware.gpu_memory()
+    free, total = gpu if gpu is not None else hardware.gpu_memory()
     if not total:
         return None
     weights = gguf.weight_bytes(model, projector)
@@ -122,6 +125,33 @@ class InferencePolicy:
         if headroom is not None and headroom < 768:
             return ["--ubatch-size", "256"]
         return []
+
+    def server_batch_args(self, model, projector, context, headroom, *, benchmark=False, trial=None):
+        """Apply only a measured reduction within the current memory policy."""
+        fallback = self.microbatch_args(headroom)
+        if self.ubatch or self.low or headroom is None:
+            return fallback
+        baseline = fallback[-1] if fallback else "runtime default"
+        if benchmark:
+            choice = trial
+        else:
+            try:
+                data = json.loads(profile_path(model, projector).read_text("utf8"))
+                tuning = data["batch_tuning"]
+                previous = tuning["headroom_mb"]
+                if (tuning["context"] != context or tuning["baseline"] != baseline
+                        or not isinstance(previous, (int, float)) or abs(previous - headroom) >= 512):
+                    return fallback
+                choice = tuning["ubatch"]
+            except (OSError, KeyError, TypeError, ValueError):
+                return fallback
+        if choice not in batch_candidates(baseline):
+            return fallback
+        return ["--ubatch-size", choice]
+
+
+def batch_candidates(baseline):
+    return {"runtime default": ("128", "256"), "256": ("128",), "128": ("64",)}.get(baseline, ())
 
 
 def preferred_fit(record, headroom, ubatch):

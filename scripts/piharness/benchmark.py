@@ -7,7 +7,7 @@ from statistics import median
 from threading import Event, Thread
 import urllib.request
 
-from . import services as server
+from . import hardware, models, planning, services as server
 from . import api as platform
 from .config import write_json
 from .planning import planned_context, profile_path
@@ -67,17 +67,18 @@ def runtime_options(args):
             "ubatch": option("--ubatch-size", os.getenv("LLAMA_ARG_UBATCH", "runtime default"))}
 
 
-def measure(model: Path, projector: Path | None, ctx: int) -> dict:
+def measure(model: Path, projector: Path | None, ctx: int, *, trial=None) -> dict:
     stop = Event()
-    before = platform.gpu_free_memory_mb()
+    gpu = hardware.gpu_memory()
+    before = gpu[0]
+    headroom = planning.pressure(model, projector, ctx, gpu=gpu)
     peak = 0
     minimum = None
 
     def monitor():
-        from .hardware import gpu_memory
         nonlocal peak, minimum
         while not stop.is_set():
-            free, total = gpu_memory()
+            free, total = hardware.gpu_memory()
             if total:
                 peak = max(peak, total - free)
                 minimum = free if minimum is None else min(minimum, free)
@@ -86,7 +87,7 @@ def measure(model: Path, projector: Path | None, ctx: int) -> dict:
     worker.start()
     start = time.monotonic()
     try:
-        with server.benchmark_server(model, projector, ctx) as (actual, process):
+        with server.benchmark_server(model, projector, ctx, trial=trial) as (actual, process):
             loaded = time.monotonic()
             prompt = "List integers from 1 through 100, in order."
             sample(model, prompt, 8)
@@ -98,7 +99,7 @@ def measure(model: Path, projector: Path | None, ctx: int) -> dict:
             target = min(8192, actual * 3 // 5)
             stress = sample(model, f"Extended.\n{context_prompt(target)}\n{prompt}")
             free = platform.gpu_free_memory_mb()
-            return {"runtime": runtime_options(process.args),
+            return {"runtime": runtime_options(process.args), "headroom_mb": headroom,
                     "initial_free_vram_mb": before, "minimum_free_vram_mb": min(free, minimum) if minimum is not None else free,
                     "context": actual, "startup_s": round(loaded - start, 3), **summarize(samples),
                     "samples": samples, "long": long, "long_samples": long_samples,
@@ -110,6 +111,7 @@ def measure(model: Path, projector: Path | None, ctx: int) -> dict:
 
 
 def run(model: Path, projector: Path | None) -> dict:
+    models.validate_weights(model, projector)
     auto = platform.context_size(model, projector)
     results = []
     for ctx in sorted({min(auto, 4096), min(auto, 8192), auto}):
@@ -125,10 +127,47 @@ def run(model: Path, projector: Path | None) -> dict:
     selected = recommend(results)
     data = {"model": model.name, "vision": projector.name if projector else None,
             "recommended": selected, "measurements": results}
+    baseline = next(row for row in results if row["context"] == selected)
+    tuning = tune_batch(model, projector, baseline)
+    if tuning:
+        data["batch_tuning"] = tuning
     path = profile_path(model, projector)
     write_json(path, data)
     print(f"Recommended context {selected}. Saved {path}")
     return data
+
+
+def tune_batch(model, projector, baseline):
+    """Compare smaller batches only during an explicit benchmark, at its chosen window."""
+    policy = planning.InferencePolicy.current()
+    headroom = baseline.get("headroom_mb")
+    if policy.ubatch or policy.low or headroom is None:
+        return None
+    current = baseline["runtime"]
+    size = current["ubatch"]
+    context = baseline["context"]
+    trials = []
+    for candidate in planning.batch_candidates(size):
+        print(f"Comparing prompt batch {candidate} at {context} tokens")
+        try:
+            row = measure(model, projector, context, trial=candidate)
+        except (RuntimeError, OSError, ValueError) as error:
+            print(f"[WARN] Batch {candidate}: {error}")
+            continue
+        # Avoid attributing a different offload plan or changing GPU load to batching.
+        if (row["runtime"] != {**current, "ubatch": candidate} or row["headroom_mb"] is None
+                or abs(row["headroom_mb"] - headroom) >= 512 or not has_headroom(row)):
+            continue
+        trials.append(row)
+    if not trials:
+        return None
+    best = min(trials, key=response_cost)
+    # Keep the heuristic on near ties to avoid churn from tiny timing differences.
+    improved = not has_headroom(baseline) or response_cost(best) <= response_cost(baseline) * 0.97
+    choice = best["runtime"]["ubatch"] if improved else size
+    print(f"Recommended prompt batch: {choice}")
+    return {"context": context, "headroom_mb": headroom, "baseline": size,
+            "ubatch": choice, "trials": trials}
 
 
 def has_headroom(row):

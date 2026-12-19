@@ -153,6 +153,15 @@ def matching_projectors(model: Path) -> list[Path]:
     return []
 
 
+def validate_weights(model: Path, projector: Path | None) -> None:
+    """Run the same shard checks before inference and manual calibration."""
+    for path, is_projector in ((model, False), (projector, True)):
+        if path:
+            files = _gguf_files(path, projector=is_projector)
+            if len(files) > 1 and gguf.gguf_context_metadata(path) is None:
+                raise RuntimeError(f"Invalid or inconsistent GGUF shard metadata: {path}")
+
+
 def resolve_models() -> tuple[Path, Path | None]:
     ensure_default_models()
     selected = os.getenv("PIHARNESS_MODEL")
@@ -165,11 +174,7 @@ def resolve_models() -> tuple[Path, Path | None]:
         model = models[0]
     projector_value = os.getenv("PIHARNESS_MMPROJ")
     projector = Path(projector_value).resolve() if projector_value else None
-    for path, is_projector in ((model, False), (projector, True)):
-        if path:
-            files = _gguf_files(path, projector=is_projector)
-            if len(files) > 1 and gguf.gguf_context_metadata(path) is None:
-                raise RuntimeError(f"Invalid or inconsistent GGUF shard metadata: {path}")
+    validate_weights(model, projector)
     if (projector and os.getenv("PIHARNESS_MANUAL_PAIR") != "1" and not projector_matches(model, projector)
             and projector not in matching_projectors(model)):
         raise RuntimeError(f"Vision projector does not match selected model: {projector}")
