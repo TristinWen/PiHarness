@@ -5,7 +5,21 @@ import os
 from pathlib import Path
 import sys
 
-from piharness.knowledge import Library, folder_files
+from piharness.knowledge import Library, excerpts, folder_files
+
+
+def search_excerpts(query, hits, budget):
+    """Center small Pi results on query terms before the extension fits the final citations."""
+    for hit in hits:
+        text = hit["text"]
+        size = len(text.encode("utf-8"))
+        # Allow for the path, result number and page/line label. Estimate the width
+        # from this passage so Chinese and ASCII get comparable byte allowances.
+        allowance = max(96, budget // len(hits) - len(hit["path"].encode("utf-8")) - 24)
+        if size <= allowance:
+            yield hit
+        else:
+            yield from excerpts(query, [hit], width=max(1, len(text) * allowance // size))
 
 
 def main():
@@ -21,6 +35,7 @@ def main():
     find = commands.add_parser("search")
     find.add_argument("query")
     find.add_argument("--limit", type=int, default=5)
+    find.add_argument("--excerpt-bytes", type=int, help="Target total excerpt size for Pi, including citations")
     args = parser.parse_args()
     library = Library(name=args.library)
     match args.action:
@@ -37,7 +52,10 @@ def main():
         case "remove":
             return {"removed": library.remove(args.id)}
         case "search":
-            return library.search(args.query, args.limit)
+            hits = library.search(args.query, args.limit)
+            if args.excerpt_bytes is not None:
+                return list(search_excerpts(args.query, hits, args.excerpt_bytes))
+            return hits
 
 
 if __name__ == "__main__":

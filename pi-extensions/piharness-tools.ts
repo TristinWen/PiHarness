@@ -115,24 +115,7 @@ function python(script: string, args: string[], signal?: AbortSignal, timeoutMs 
   });
 }
 
-const websearch = defineTool({
-  name: "websearch", label: "Web Search",
-  description: "Free DuckDuckGo web search. Returns at most five short results. Use only for current/external facts, then webfetch the most relevant page.",
-  parameters: Type.Object({
-    query: Type.String({ description: "Focused search query" }),
-    numResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 5, default: 3 })),
-    region: Type.Optional(Type.String({ default: "wt-wt" })),
-  }),
-  async execute(_id, params, signal) {
-    const data = await python("web_search.py", ["--max-results", String(params.numResults ?? 3), "--region", params.region ?? "wt-wt", params.query], signal, 120000);
-    const text = data.results?.length ? data.results.map((item: any, i: number) =>
-      `[${i + 1}] ${item.title}\nURL: ${item.url}${item.published ? `\nPublished: ${item.published}` : ""}\n${item.snippet}`
-    ).join("\n\n") : `No results found for: ${params.query}`;
-    return { content: [{ type: "text" as const, text }], details: { count: data.results?.length ?? 0 } };
-  },
-});
-
-function readLimits(ctx: ExtensionContext, maxChars: number): string[] {
+function contextBytes(ctx: ExtensionContext): number {
   const usage = ctx.getContextUsage();
   const window = usage?.contextWindow || ctx.model?.contextWindow || 4096;
   // Match launch_pi.py's compaction reserve. Usage can be unknown just after compaction.
@@ -141,10 +124,64 @@ function readLimits(ctx: ExtensionContext, maxChars: number): string[] {
   // Leave room for metadata and another tool result. Keep a small readable chunk near the threshold.
   const minimum = Math.max(1, Math.min(256, Math.floor(window / 8)));
   const tokens = Math.max(minimum, Math.floor(Math.min(window / 5, (window - reserve - used - 160) / 2)));
-  // Approximate three ASCII characters or one Chinese character per token. Python owns the offsets.
-  const bytes = tokens * 3;
+  // Approximate three ASCII characters or one Chinese character per token.
+  return tokens * 3;
+}
+
+function readLimits(ctx: ExtensionContext, maxChars: number): string[] {
+  const bytes = contextBytes(ctx);
   return ["--max-chars", String(Math.min(maxChars, bytes)), "--max-bytes", String(bytes)];
 }
+
+function excerpt(text: string, bytes: number): string {
+  if (Buffer.byteLength(text) <= bytes) return text;
+  let result = "";
+  for (const char of text) {
+    bytes -= Buffer.byteLength(char);
+    if (bytes < 3) break; // Leave room for the ellipsis.
+    result += char;
+  }
+  return result + "…";
+}
+
+function searchResults(rows: { source: string; text: string }[], bytes: number, empty: string) {
+  // Reserve entire citations and a useful excerpt before sharing the remaining space.
+  const selected: { header: string; text: string; minimum: number }[] = [];
+  for (const row of rows) {
+    const header = `[${selected.length + 1}] ${row.source}\n`;
+    const cost = Buffer.byteLength(header) + (selected.length ? 2 : 0);
+    const target = selected.length ? 96 : Math.min(96, Math.max(16, bytes - cost));
+    const minimum = Math.min(target, Buffer.byteLength(row.text));
+    if (cost + minimum > bytes) continue;
+    selected.push({ header, text: row.text, minimum });
+    bytes -= cost + minimum;
+  }
+  const results = selected.map(({ header, text, minimum }, index) => {
+    const shown = excerpt(text, minimum + Math.floor(bytes / (selected.length - index)));
+    bytes -= Buffer.byteLength(shown) - minimum;
+    return header + shown;
+  });
+  const text = results.join("\n\n") || (rows.length ? "No complete citation fits the current context." : empty);
+  return { content: [{ type: "text" as const, text }], details: { count: results.length } };
+}
+
+const websearch = defineTool({
+  name: "websearch", label: "Web Search",
+  description: "Free DuckDuckGo web search. Returns at most five short results. Use only for current/external facts, then webfetch the most relevant page.",
+  parameters: Type.Object({
+    query: Type.String({ description: "Focused search query" }),
+    numResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 5, default: 3 })),
+    region: Type.Optional(Type.String({ default: "wt-wt" })),
+  }),
+  async execute(_id, params, signal, _onUpdate, ctx) {
+    const data = await python("web_search.py", ["--max-results", String(params.numResults ?? 3), "--region", params.region ?? "wt-wt", "--", params.query], signal, 120000);
+    const rows = data.results.filter((item: any) => item.url).map((item: any) => ({
+      source: `URL: ${item.url}${item.published ? `\nPublished: ${item.published}` : ""}`,
+      text: `${item.title}\n${item.snippet}`,
+    }));
+    return searchResults(rows, contextBytes(ctx), "No web results found.");
+  },
+});
 
 const webfetch = defineTool({
   name: "webfetch", label: "Web Fetch",
@@ -192,13 +229,14 @@ const knowledgeSearch = defineTool({
     query: Type.String({ minLength: 1, maxLength: 500 }),
     limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 8, default: 3 })),
   }),
-  async execute(_id, params, signal) {
-    const hits = await python("knowledge.py", ["search", "--limit", String(params.limit ?? 3), "--", params.query], signal);
-    const text = hits.map((hit: any, i: number) => {
-      const location = hit.page ? "page " + hit.page : "line " + hit.line;
-      return "[" + (i + 1) + "] " + hit.path + " (" + location + ")\n" + hit.text;
-    }).join("\n\n");
-    return { content: [{ type: "text" as const, text: text || "No matching local documents." }], details: { count: hits.length } };
+  async execute(_id, params, signal, _onUpdate, ctx) {
+    const bytes = contextBytes(ctx);
+    const hits = await python("knowledge.py", ["search", "--limit", String(params.limit ?? 3), "--excerpt-bytes", String(bytes), "--", params.query], signal);
+    const rows = hits.map((hit: any) => ({
+      source: `${hit.path} (${hit.page ? "page " + hit.page : "line " + hit.line})`,
+      text: hit.text,
+    }));
+    return searchResults(rows, bytes, "No matching local documents.");
   },
 });
 
