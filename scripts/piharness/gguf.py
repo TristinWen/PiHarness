@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+import os
+import struct
+
+from . import config
+
+
+def _read_gguf_string(stream) -> str:
+    raw_length = stream.read(8)
+    if len(raw_length) != 8:
+        raise ValueError("truncated GGUF string length")
+    length = struct.unpack("<Q", raw_length)[0]
+    if length > 16 * 1024 * 1024:
+        raise ValueError("unreasonably large GGUF metadata string")
+    value = stream.read(length)
+    if len(value) != length:
+        raise ValueError("truncated GGUF string")
+    return value.decode("utf-8")
+
+
+_GGUF_SCALAR_FORMATS = {
+    0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i",
+    6: "f", 7: "?", 10: "Q", 11: "q", 12: "d",
+}
+_GGUF_SCALAR_SIZES = {kind: struct.calcsize("<" + fmt) for kind, fmt in _GGUF_SCALAR_FORMATS.items()}
+
+
+def _skip_gguf_value(stream, value_type: int) -> None:
+    if value_type in _GGUF_SCALAR_SIZES:
+        stream.seek(_GGUF_SCALAR_SIZES[value_type], os.SEEK_CUR)
+    elif value_type == 8:
+        raw_length = stream.read(8)
+        if len(raw_length) != 8:
+            raise ValueError("truncated GGUF string length")
+        stream.seek(struct.unpack("<Q", raw_length)[0], os.SEEK_CUR)
+    elif value_type == 9:
+        raw = stream.read(12)
+        if len(raw) != 12:
+            raise ValueError("truncated GGUF array header")
+        item_type, count = struct.unpack("<IQ", raw)
+        if item_type == 8:
+            for _ in range(count):
+                raw_length = stream.read(8)
+                if len(raw_length) != 8:
+                    raise ValueError("truncated GGUF array string length")
+                stream.seek(struct.unpack("<Q", raw_length)[0], os.SEEK_CUR)
+        elif item_type in _GGUF_SCALAR_SIZES:
+            stream.seek(_GGUF_SCALAR_SIZES[item_type] * count, os.SEEK_CUR)
+        else:
+            raise ValueError("unsupported GGUF array item type")
+    else:
+        raise ValueError("unsupported GGUF metadata type")
+
+
+def gguf_context_metadata(model: Path) -> dict[str, int | str] | None:
+    """Read the small set of GGUF metadata needed to size a model context."""
+    try:
+        stat = model.stat()
+    except OSError:
+        return None
+    return _cached_gguf_context_metadata(str(model.resolve()), stat.st_size, stat.st_mtime_ns)
+
+
+@lru_cache(maxsize=64)
+def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict[str, int | str] | None:
+    try:
+        with Path(path).open("rb") as stream:
+            header = stream.read(24)
+            if len(header) != 24 or header[:4] != b"GGUF":
+                return None
+            version, _tensor_count, metadata_count = struct.unpack("<IQQ", header[4:])
+            if version not in (2, 3) or metadata_count > 100_000:
+                return None
+
+            values: dict[str, int | str] = {}
+            for _ in range(metadata_count):
+                key = _read_gguf_string(stream)
+                raw_type = stream.read(4)
+                if len(raw_type) != 4:
+                    return None
+                value_type = struct.unpack("<I", raw_type)[0]
+                relevant = (
+                    key == "general.architecture"
+                    or key.endswith(".context_length")
+                    or key.endswith(".embedding_length")
+                    or key.endswith(".block_count")
+                    or key.endswith(".attention.head_count")
+                    or key.endswith(".attention.head_count_kv")
+                    or key.endswith(".attention.key_length")
+                    or key.endswith(".attention.value_length")
+                )
+                if relevant and value_type == 8:
+                    values[key] = _read_gguf_string(stream)
+                elif relevant and value_type in _GGUF_SCALAR_FORMATS:
+                    raw = stream.read(_GGUF_SCALAR_SIZES[value_type])
+                    if len(raw) != _GGUF_SCALAR_SIZES[value_type]:
+                        return None
+                    values[key] = struct.unpack("<" + _GGUF_SCALAR_FORMATS[value_type], raw)[0]
+                else:
+                    _skip_gguf_value(stream, value_type)
+            return values
+    except (OSError, UnicodeDecodeError, ValueError, struct.error, OverflowError):
+        return None
+
+
+def _model_context_limit(model: Path | None) -> tuple[int, float] | None:
+    if not model:
+        return None
+    metadata = gguf_context_metadata(model)
+    if not metadata:
+        return None
+    architecture = metadata.get("general.architecture")
+    if not isinstance(architecture, str):
+        return None
+    prefix = f"{architecture}."
+    context_length = metadata.get(prefix + "context_length")
+    if not isinstance(context_length, int) or context_length < 4096:
+        return None
+
+    layers = metadata.get(prefix + "block_count")
+    embedding = metadata.get(prefix + "embedding_length")
+    heads = metadata.get(prefix + "attention.head_count")
+    kv_heads = metadata.get(prefix + "attention.head_count_kv", heads)
+    key_length = metadata.get(prefix + "attention.key_length")
+    value_length = metadata.get(prefix + "attention.value_length")
+    if not isinstance(key_length, int) and isinstance(embedding, int) and isinstance(heads, int) and heads:
+        key_length = embedding // heads
+    if not isinstance(value_length, int):
+        value_length = key_length
+    if not all(isinstance(value, int) and value > 0 for value in (layers, kv_heads, key_length, value_length)):
+        return min(context_length, config.MAX_CONTEXT_SIZE), 0.0
+
+    # Runtime uses Q4_0 K/V caches (18 bytes per 32 values); include 25% for
+    # alignment and backend bookkeeping so the estimate remains conservative.
+    bytes_per_token = layers * kv_heads * (key_length + value_length) * (18 / 32) * 1.25
+    return min(context_length, config.MAX_CONTEXT_SIZE), bytes_per_token

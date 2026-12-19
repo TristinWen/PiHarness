@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import llama_chat_common as server
+from piharness import services as server
 
 
 class ServerTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class ServerTests(unittest.TestCase):
         self.process.poll.return_value = None
         for key, value in {"LOGS": self.folder, "cuda_llama": Mock(return_value="server"),
                            "context_size": Mock(return_value=8192), "port_open": Mock(return_value=False)}.items():
-            stack.enter_context(patch.object(server.restore, key, value))
+            stack.enter_context(patch.object(server.platform, key, value))
         stack.enter_context(patch.object(server.subprocess, "Popen", return_value=self.process))
         stack.enter_context(patch.object(server, "active_model", return_value=self.model))
         stack.enter_context(patch.object(server, "stop_owned_server"))
@@ -45,13 +45,13 @@ class ServerTests(unittest.TestCase):
         server.subprocess.Popen.assert_called_once()
 
     def test_failed_proxy_start_reaps_only_new_child(self):
-        with patch.object(server.restore, "wait_http", side_effect=TimeoutError):
+        with patch.object(server.platform, "wait_http", side_effect=TimeoutError):
             with self.assertRaises(TimeoutError):
                 server.ensure_proxy()
         self.process.terminate.assert_called_once()
 
     def test_benchmark_recommends_largest_near_fastest_window(self):
-        import benchmark
+        from piharness import benchmark
         with patch.object(benchmark, "profile_path", return_value=self.folder / "profile.json"), \
                 patch.object(benchmark, "measure", side_effect=[{"context": 4096, "tokens_s": 10},
                                                                {"context": 8192, "tokens_s": 9.5}]):
@@ -67,7 +67,7 @@ class ServerTests(unittest.TestCase):
         with patch.object(server, "healthy", return_value=True), \
                 patch.object(server, "active_configuration", return_value=(False, 16384)), \
                 patch.object(server, "check_listener", return_value=True), \
-                patch.object(server.restore, "recommended_context_size", return_value=16384), \
+                patch.object(server.platform, "recommended_context_size", return_value=16384), \
                 patch.dict(server.os.environ, PIHARNESS_AUTO_CTX="1"):
             self.assertEqual(server.start_selected_server(self.model, None), 16384)
             server.stop_owned_server.assert_called_once()

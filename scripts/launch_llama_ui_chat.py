@@ -3,7 +3,7 @@ import time
 import urllib.request
 import webbrowser
 
-from llama_chat_common import ensure_proxy, cleanup, selected_models, start_selected_server
+from piharness.services import ensure_proxy, cleanup, selected_models, start_selected_server
 
 CHAT_URL = "http://127.0.0.1:18081/"
 

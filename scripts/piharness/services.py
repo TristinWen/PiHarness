@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from . import api as platform
+from .config import ROOT
+
+SERVER_URL = f"http://127.0.0.1:{platform.LLAMA_PORT}"
+API_URL = SERVER_URL + "/v1/chat/completions"
+server_process: subprocess.Popen[bytes] | None = None
+server_log = None
+
+
+def selected_models() -> tuple[Path, Path | None]:
+    return platform.resolve_models()
+
+
+def healthy() -> bool:
+    try:
+        with urllib.request.urlopen(SERVER_URL + "/health", timeout=2) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
+def active_model() -> Path | None:
+    try:
+        with urllib.request.urlopen(SERVER_URL + "/props", timeout=2) as response:
+            value = json.load(response).get("model_path")
+            return Path(value).resolve() if value else None
+    except Exception:
+        return None
+
+
+def active_configuration() -> tuple[bool, int] | None:
+    try:
+        with urllib.request.urlopen(SERVER_URL + "/props", timeout=2) as response:
+            props = json.load(response)
+        vision = bool(props.get("modalities", {}).get("vision"))
+        context = int(props.get("default_generation_settings", {}).get("n_ctx", 0))
+        return vision, context
+    except Exception:
+        return None
+
+
+def service_command(port: int = platform.LLAMA_PORT) -> list[str]:
+    return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+            str(ROOT / "scripts" / "service.ps1"), "-Port", str(port)]
+
+
+def check_listener(pid: int, projector: Path | None) -> bool:
+    args = service_command() + ["-ExpectedProcess", str(pid)]
+    if projector:
+        args += ["-Projector", str(projector)]
+    return subprocess.run(args).returncode == 0
+
+
+def ensure_proxy() -> subprocess.Popen | None:
+    process = None
+    try:
+        if not platform.port_open(18081):
+            platform.LOGS.mkdir(parents=True, exist_ok=True)
+            with (platform.LOGS / "llama-ui-proxy.log").open("a", encoding="utf8") as log:
+                process = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "llama_ui_proxy.py")],
+                                           cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                           creationflags=platform.CREATE_NO_WINDOW)
+        platform.wait_http("http://127.0.0.1:18081/proxy-health", seconds=10)
+        args = service_command(18081)
+        if process:
+            args.extend(["-ExpectedProcess", str(process.pid)])
+        subprocess.run(args, check=True)
+        return process
+    except BaseException:
+        if process and process.poll() is None:
+            process.terminate()
+            process.wait()
+        raise
+
+
+def stop_owned_server() -> None:
+    result = subprocess.run(service_command() + ["-Stop"])
+    if result.returncode:
+        raise RuntimeError(f"Port {platform.LLAMA_PORT} belongs to another program; refusing to stop it.")
+    for _ in range(30):
+        if not platform.port_open(platform.LLAMA_PORT):
+            return
+        time.sleep(0.2)
+    raise RuntimeError("The previous llama-server did not stop.")
+
+
+def start_selected_server(model: Path, projector: Path | None, *, benchmark_context: int | None = None) -> int:
+    global server_process
+    server_process = None
+    try:
+        return _start(model, projector, benchmark_context)
+    except BaseException:
+        cleanup()
+        raise
+
+
+def _start(model: Path, projector: Path | None, benchmark_context: int | None) -> int:
+    global server_process, server_log
+    ctx = benchmark_context or platform.context_size(model, projector)
+    automatic = os.getenv("PIHARNESS_AUTO_CTX") == "1" or not os.getenv("CTX_SIZE")
+    if benchmark_context:
+        automatic = False
+    state = platform.LOGS / "listener.json"
+    if healthy():
+        if benchmark_context:
+            raise RuntimeError("Model port already in use")
+        try:
+            saved = json.loads(state.read_text("utf8"))
+            owner = int(saved["pid"])
+            requested = int(saved["requested"])
+            actual = int(saved["actual"])
+        except (OSError, ValueError, TypeError, KeyError):
+            owner = requested = actual = 0
+        if (owner and active_model() == model and active_configuration() == (bool(projector), actual)
+                and (ctx == actual or (automatic and ctx <= requested))
+                and check_listener(owner, projector)):
+            print(f"[OK] Reusing llama-server with {model.name}")
+            return actual
+        stop_owned_server()
+        if automatic:
+            # The first estimate included VRAM occupied by the previous model.
+            ctx = platform.recommended_context_size(model, projector)
+    elif platform.port_open(platform.LLAMA_PORT):
+        raise RuntimeError("Model port is busy or still loading. Wait for readiness before retrying.")
+
+    llama = platform.cuda_llama(model)
+    platform.LOGS.mkdir(parents=True, exist_ok=True)
+    profiles = [
+        ("full GPU", platform.llama_full_gpu_args(), None),
+        ("balanced fallback", platform.llama_memory_args(), platform.GPU_FIT_TARGET_MB),
+        (
+            "safe fallback",
+            platform.llama_memory_args(platform.GPU_FIT_FALLBACK_TARGET_MB),
+            platform.GPU_FIT_FALLBACK_TARGET_MB,
+        ),
+    ]
+    requested = ctx
+    if automatic and ctx > 4096:
+        profiles.append(("smaller context", platform.llama_memory_args(2560), 2560))
+    log_path = platform.LOGS / ("benchmark.log" if benchmark_context else "llama-server.log")
+    for attempt, (label, memory_args, fit_target) in enumerate(profiles, 1):
+        if label == "smaller context":
+            ctx = max(4096, ctx // 2048 * 1024)
+        command = [
+            str(llama), "--model", str(model), "--alias", platform.model_id(model),
+            "--host", "127.0.0.1", "--port", str(platform.LLAMA_PORT),
+            "--ctx-size", str(ctx), "--parallel", "1",
+            *memory_args, "--jinja", "--ui",
+            *platform.llama_model_args(model),
+        ]
+        if projector:
+            command[3:3] = ["--mmproj", str(projector)]
+        if server_log:
+            server_log.close()
+        mode = "w" if attempt == 1 else "a"
+        server_log = log_path.open(mode, encoding="utf-8", errors="replace")
+        if attempt > 1:
+            server_log.write(f"\n--- Retrying with {label} ---\n")
+            server_log.flush()
+        offset = log_path.stat().st_size
+        server_process = subprocess.Popen(command, cwd=ROOT, stdout=server_log, stderr=subprocess.STDOUT)
+        print(f"Loading the selected model on GPU ({label})", end="", flush=True)
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline and server_process.poll() is None:
+            if healthy():
+                configuration = active_configuration()
+                expected = (projector is not None, ctx)
+                if configuration != expected or active_model() != model:
+                    raise RuntimeError(
+                        "llama-server started with unexpected model capabilities: "
+                        f"expected vision={expected[0]}, context={expected[1]}; "
+                        f"reported {configuration}. Check the selected GGUF/mmproj pair "
+                        f"and see {log_path}."
+                    )
+                detail = "all model layers on GPU" if fit_target is None else f"{fit_target} MiB safety margin"
+                print(f"\n[OK] llama-server: {SERVER_URL} ({detail})")
+                if not check_listener(server_process.pid, projector):
+                    raise RuntimeError("Unexpected llama-server process or vision projector.")
+                if not benchmark_context:
+                    state.write_text(json.dumps({"pid": server_process.pid, "requested": requested, "actual": ctx}), "utf8")
+                server_log.close()
+                return ctx
+            if server_process.poll() is not None:
+                print()
+                break
+            print(".", end="", flush=True)
+            time.sleep(1)
+        if server_process.poll() is None:
+            raise TimeoutError("Model loading exceeded five minutes.")
+        with log_path.open("rb") as stream:
+            stream.seek(offset)
+            error = stream.read().decode(errors="replace").lower()
+        if not any(msg in error for msg in ("out of memory", "failed to allocate", "cudamalloc", "cannot allocate memory", "not enough memory")):
+            raise RuntimeError(f"Model load failed (exit {server_process.returncode}). Check GGUF, projector and runtime in {log_path}")
+        if attempt < len(profiles):
+            print("GPU allocation failed; retrying with automatic offload.")
+            time.sleep(1)
+    raise RuntimeError(f"Memory allocation failed after {len(profiles)} attempts. Reduce CTX_SIZE. See {log_path}")
+
+
+def cleanup() -> None:
+    global server_process, server_log
+    if server_process and server_process.poll() is None:
+        server_process.terminate()
+        try:
+            server_process.wait(10)
+        except subprocess.TimeoutExpired:
+            server_process.kill()
+            server_process.wait()
+    if server_log:
+        server_log.close()
+        server_log = None

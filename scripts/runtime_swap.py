@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import uuid
 
-from llama_chat_common import restore
+from piharness import config
 from launch_pi_web import pin_pi_web_workspace
 
 
@@ -40,4 +40,4 @@ if __name__ == "__main__":
     parser.add_argument("name", choices=["pi", "pi-web"])
     parser.add_argument("candidate", type=Path)
     args = parser.parse_args()
-    activate(restore.LOCAL, args.name, args.candidate)
+    activate(config.LOCAL, args.name, args.candidate)

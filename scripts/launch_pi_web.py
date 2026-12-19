@@ -9,17 +9,17 @@ import urllib.error
 import webbrowser
 from pathlib import Path
 
-from llama_chat_common import ROOT, cleanup, selected_models, start_selected_server
+from piharness.services import ROOT, cleanup, selected_models, start_selected_server
 import launch_pi
-import restore
+from piharness import api as platform
 
 
-URL = f"http://127.0.0.1:{restore.PI_WEB_PORT}/"
+URL = f"http://127.0.0.1:{platform.PI_WEB_PORT}/"
 
 
 def pin_pi_web_workspace(folder: Path | None = None) -> None:
     """Keep stale browser state from recreating a previously renamed workspace."""
-    server = (folder or restore.PI_WEB_DIR) / "node_modules" / "@agegr" / "pi-web" / ".next" / "server" / "app" / "api"
+    server = (folder or platform.PI_WEB_DIR) / "node_modules" / "@agegr" / "pi-web" / ".next" / "server" / "app" / "api"
     patches = {
         server / "agent" / "new" / "route.js": (
             "let{cwd:d,...k}=await a.json();",
@@ -58,16 +58,16 @@ def ready() -> bool:
 
 def stop_existing_pi_web() -> None:
     """Stop only a Pi Web/Next.js listener on the configured local port."""
-    if os.name != "nt" or not restore.port_open(restore.PI_WEB_PORT):
+    if os.name != "nt" or not platform.port_open(platform.PI_WEB_PORT):
         return
     result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                             str(ROOT / "scripts" / "service.ps1"), "-Port", str(restore.PI_WEB_PORT), "-Stop"])
+                             str(ROOT / "scripts" / "service.ps1"), "-Port", str(platform.PI_WEB_PORT), "-Stop"])
     if result.returncode == 42:
-        raise RuntimeError(f"Port {restore.PI_WEB_PORT} belongs to another program; refusing to stop it.")
+        raise RuntimeError(f"Port {platform.PI_WEB_PORT} belongs to another program; refusing to stop it.")
     if result.returncode != 0:
         raise RuntimeError("Unable to stop the existing Pi Web process safely.")
     for _ in range(30):
-        if not restore.port_open(restore.PI_WEB_PORT):
+        if not platform.port_open(platform.PI_WEB_PORT):
             return
         time.sleep(0.1)
     raise RuntimeError("The previous Pi Web process did not stop.")
@@ -76,12 +76,12 @@ def stop_existing_pi_web() -> None:
 def start_web(data: Path, *, open_browser: bool) -> None:
     env = os.environ.copy()
     env["PI_CODING_AGENT_DIR"] = str(data)
-    env["PIHARNESS_ROOT"] = str(restore.pi_workspace())
+    env["PIHARNESS_ROOT"] = str(platform.pi_workspace())
     env["PI_WEB_NO_OPEN"] = "1"
     # Keep long-running coding sessions alive; PiHarness owns the local server lifecycle.
     env["PI_WEB_IDLE_TIMEOUT_MS"] = "0"
     pin_pi_web_workspace()
-    runtime = restore.find_node_runtime()
+    runtime = platform.find_node_runtime()
     if not runtime:
         raise RuntimeError("Portable Node.js is incomplete. Run install_pi.bat first.")
     node, _ = runtime
@@ -93,19 +93,19 @@ def start_web(data: Path, *, open_browser: bool) -> None:
     # Never reuse a server started with stale environment variables from a renamed folder.
     stop_existing_pi_web()
     if not ready():
-        executable = restore.find_pi_web_command()
+        executable = platform.find_pi_web_command()
         if not executable:
             raise RuntimeError(f"Pi Web is not installed. Run {ROOT / 'install_pi_web.bat'} once.")
-        restore.LOGS.mkdir(parents=True, exist_ok=True)
-        log = (restore.LOGS / "pi-web.log").open("a", encoding="utf-8", errors="replace")
-        subprocess.Popen(restore.native_command([executable, "--no-open"]), cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
-                         creationflags=restore.CREATE_NO_WINDOW)
+        platform.LOGS.mkdir(parents=True, exist_ok=True)
+        log = (platform.LOGS / "pi-web.log").open("a", encoding="utf-8", errors="replace")
+        subprocess.Popen(platform.native_command([executable, "--no-open"]), cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                         creationflags=platform.CREATE_NO_WINDOW)
         for _ in range(60):
             if ready():
                 break
             time.sleep(1)
         else:
-            raise RuntimeError(f"Pi Web did not become ready. See {restore.LOGS / 'pi-web.log'}")
+            raise RuntimeError(f"Pi Web did not become ready. See {platform.LOGS / 'pi-web.log'}")
     print(f"[OK] Pi Web: {URL}")
     if open_browser:
         webbrowser.open(URL)
@@ -115,11 +115,11 @@ def main() -> None:
     if "--web-only" in sys.argv[1:]:
         # Windows logon startup must not select/load a model or inherit the old
         # global pi-web install's workspace and PATH.
-        start_web(restore.pi_data_dir(), open_browser=False)
+        start_web(platform.pi_data_dir(), open_browser=False)
         return
 
-    restore.pi_workspace()
-    restore.ensure_python_dependencies()
+    platform.pi_workspace()
+    platform.ensure_python_dependencies()
     model, projector = selected_models()
     context_window = start_selected_server(model, projector)
     try:

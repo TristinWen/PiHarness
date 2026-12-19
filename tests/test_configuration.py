@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import restore
+from piharness import config, hardware, memory, api, gguf
 import launch_pi
 import launch
 
@@ -54,13 +55,29 @@ def _write_context_test_model(path: Path, *, context: int = 131072) -> None:
 class BonsaiConfigurationTests(unittest.TestCase):
     def setUp(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(restore, "MODELS", folder))
-        self.enterContext(patch.object(restore, "MANUAL_MODELS", folder / "staged"))
+        self.enterContext(patch.object(config, "MODELS", folder))
+        self.enterContext(patch.object(config, "MANUAL_MODELS", folder / "staged"))
         for name in (
             "Ornith-1.5-9B-heretic-Q4_K_M.gguf", "mmproj-Ornith-1.5-9B-BF16.gguf",
             "Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf", "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf",
         ):
             (folder / name).write_bytes(b"GGUF")
+
+    def test_shared_launcher_dispatch(self):
+        model = config.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
+        projector = config.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
+        for mode, (_, entry) in launch.MODES.items():
+            plan = launch.LaunchPlan(model, projector, mode)
+            with patch.dict("os.environ", plan.environment()):
+                self.assertEqual(restore.resolve_models(), (model, projector))
+            if entry:
+                with patch("piharness.launcher.ensure_runtime"), patch("piharness.launcher.api.print_hardware_profile"), \
+                        patch("piharness.launcher.subprocess.call", return_value=0) as call:
+                    self.assertEqual(plan.run(), 0)
+                    self.assertEqual(Path(call.call_args.args[0][1]).name, entry)
+                    self.assertEqual(call.call_args.kwargs["env"]["PIHARNESS_VISION"], "1")
+        with self.assertRaises(ValueError):
+            launch.LaunchPlan(model, None, "unknown").environment()
 
     def test_windows_launcher_prefers_windows_terminal(self) -> None:
         launcher = (ROOT / "start.bat").read_text(encoding="utf-8")
@@ -78,11 +95,11 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
     def test_bonsai_model_identity(self) -> None:
         self.assertEqual(restore.MODEL_ID, "bonsai-2-27b")
-        model = restore.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
+        model = config.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         self.assertEqual(restore.model_id(model), "bonsai-2-27b")
 
     def test_other_model_gets_own_identity_and_context(self) -> None:
-        ornith = restore.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
+        ornith = config.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
         self.assertEqual(restore.model_id(ornith), "ornith-1-5-9b-heretic-q4-k-m")
         selected_context = restore.recommended_context_size(ornith)
         model_limit = restore._model_context_limit(ornith)
@@ -91,19 +108,19 @@ class BonsaiConfigurationTests(unittest.TestCase):
             self.assertLessEqual(selected_context, model_limit[0])
         else:
             self.assertEqual(selected_context, restore.DEFAULT_CONTEXT_SIZE)
-        projector = restore.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
+        projector = config.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
         self.assertTrue(restore.projector_matches(ornith, projector))
-        generic_model = restore.MODELS / "Llama-3.2-11B-Vision-Instruct-Q4_K_M.gguf"
-        generic_projector = restore.MODELS / "mmproj-Llama-3.2-11B-F16.gguf"
+        generic_model = config.MODELS / "Llama-3.2-11B-Vision-Instruct-Q4_K_M.gguf"
+        generic_projector = config.MODELS / "mmproj-Llama-3.2-11B-F16.gguf"
         self.assertTrue(restore.projector_matches(generic_model, generic_projector))
 
     def test_tight_cache_budget_does_not_expand_context(self):
-        with patch.object(restore, "_model_context_limit", return_value=(131072, 163840)), \
-                patch.object(restore, "_context_cache_budget_mb", return_value=512):
+        with patch.object(gguf, "_model_context_limit", return_value=(131072, 163840)), \
+                patch.object(memory, "_context_cache_budget_mb", return_value=512):
             self.assertEqual(restore.recommended_context_size(), 4096)
-        projector = restore.MODELS / "mmproj-test.gguf"
+        projector = config.MODELS / "mmproj-test.gguf"
         projector.write_bytes(bytes(1024**2))
-        with patch.object(restore, "gpu_free_memory_mb", return_value=4096):
+        with patch.object(hardware, "gpu_free_memory_mb", return_value=4096):
             self.assertEqual(restore._context_cache_budget_mb(None, projector), 4096 - 768 - 1)
 
     def test_context_uses_model_metadata_and_available_memory(self) -> None:
@@ -111,8 +128,8 @@ class BonsaiConfigurationTests(unittest.TestCase):
             model = Path(temporary) / "context-test.gguf"
             _write_context_test_model(model)
             with (
-                patch.object(restore, "available_system_memory_mb", return_value=8192),
-                patch.object(restore, "gpu_free_memory_mb", return_value=4096),
+                patch.object(hardware, "available_system_memory_mb", return_value=8192),
+                patch.object(hardware, "gpu_free_memory_mb", return_value=4096),
             ):
                 selected = restore.recommended_context_size(model)
         self.assertGreaterEqual(selected, 4096)
@@ -166,7 +183,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
             projector.write_bytes(b"GGUF")
             suffix_projector.write_bytes(b"GGUF")
             with (
-                patch.object(restore, "MODELS", models),
+                patch.object(config, "MODELS", models),
                 patch.dict("os.environ", {}, clear=True),
             ):
                 restore.ensure_default_models()
@@ -176,21 +193,21 @@ class BonsaiConfigurationTests(unittest.TestCase):
                 self.assertIsNone(selected_projector)
 
     def test_vision_prompt_defaults_to_disabled_and_enables_matching_projector(self) -> None:
-        model = restore.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
-        projector = restore.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
+        model = config.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
+        projector = config.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
         with patch("builtins.input", return_value=""):
             self.assertIsNone(launch.choose_projector(model))
         with patch("builtins.input", return_value="2"):
             self.assertEqual(launch.choose_projector(model), projector.resolve())
 
-        bonsai = restore.MODELS / "Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf"
-        bonsai_projector = restore.MODELS / "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
+        bonsai = config.MODELS / "Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf"
+        bonsai_projector = config.MODELS / "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
         with patch("builtins.input", return_value="2"):
             self.assertEqual(launch.choose_projector(bonsai), bonsai_projector.resolve())
 
     def test_minicpm_v47_matches_generic_model_projector_and_prompts_for_vision(self) -> None:
-        model = restore.MODELS / "MiniCPM-V-4_7-1B-Q4_K_M.gguf"
-        projector = restore.MODELS / "mmproj-model-f16.gguf"
+        model = config.MODELS / "MiniCPM-V-4_7-1B-Q4_K_M.gguf"
+        projector = config.MODELS / "mmproj-model-f16.gguf"
         self.assertTrue(restore.projector_matches(model, projector))
         with (
             patch.object(launch, "matching_projectors", return_value=[projector.resolve()]),
@@ -201,8 +218,8 @@ class BonsaiConfigurationTests(unittest.TestCase):
         prompt.assert_called_once()
 
     def test_generic_model_projector_does_not_match_unrelated_models(self) -> None:
-        model = restore.MODELS / "Some-Other-Model-Q4.gguf"
-        projector = restore.MODELS / "mmproj-model-f16.gguf"
+        model = config.MODELS / "Some-Other-Model-Q4.gguf"
+        projector = config.MODELS / "mmproj-model-f16.gguf"
         self.assertFalse(restore.projector_matches(model, projector))
 
     def test_launcher_pairs_one_unambiguous_generic_projector_by_elimination(self) -> None:
@@ -212,29 +229,29 @@ class BonsaiConfigurationTests(unittest.TestCase):
             generic_projector = models_dir / "mmproj-model-f16.gguf"
             main_model.write_bytes(b"GGUF")
             generic_projector.write_bytes(b"GGUF")
-            with patch.object(restore, "MODELS", models_dir):
+            with patch.object(config, "MODELS", models_dir):
                 self.assertEqual(launch.matching_projectors(main_model), [generic_projector.resolve()])
 
     def test_multiple_projectors_and_manual_selection(self):
-        model = restore.MODELS / "Example-7B.gguf"
+        model = config.MODELS / "Example-7B.gguf"
         model.touch()
-        first = restore.MODELS / "Example-7B-mmproj-Q8_0.gguf"
-        second = restore.MODELS / "mmproj-Example-7B-F16.gguf"
+        first = config.MODELS / "Example-7B-mmproj-Q8_0.gguf"
+        second = config.MODELS / "mmproj-Example-7B-F16.gguf"
         first.touch()
         second.touch()
         with patch("builtins.input", return_value="3"):
             self.assertEqual(launch.choose_projector(model), second)
-        with patch("builtins.input", return_value="4"), patch.object(restore, "choose_gguf", return_value=first):
+        with patch("builtins.input", return_value="4"), patch.object(api, "choose_gguf", return_value=first):
             self.assertEqual(launch.choose_projector(model), first)
 
     def test_generic_pair_survives_launch_validation(self):
-        model = restore.MODELS / "Example-7B.gguf"
-        projector = restore.MODELS / "mmproj-model-f16.gguf"
+        model = config.MODELS / "Example-7B.gguf"
+        projector = config.MODELS / "mmproj-model-f16.gguf"
         model.touch()
         projector.touch()
         with patch.dict("os.environ", PIHARNESS_MODEL=str(model), PIHARNESS_MMPROJ=str(projector)):
             self.assertEqual(restore.resolve_models(), (model, projector))
-            (restore.MODELS / "Other.gguf").touch()
+            (config.MODELS / "Other.gguf").touch()
             with self.assertRaises(RuntimeError):
                 restore.resolve_models()
 
@@ -246,11 +263,11 @@ class BonsaiConfigurationTests(unittest.TestCase):
             generic_projector = models_dir / "mmproj-model-f16.gguf"
             for path in (first_model, second_model, generic_projector):
                 path.write_bytes(b"GGUF")
-            with patch.object(restore, "MODELS", models_dir):
+            with patch.object(config, "MODELS", models_dir):
                 self.assertEqual(launch.matching_projectors(first_model), [])
 
     def test_bonsai_output_budget_scales_with_context(self) -> None:
-        model = restore.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
+        model = config.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         self.assertEqual(restore.recommended_max_tokens(model, 49152), 2048)
         self.assertEqual(restore.recommended_max_tokens(model, 16384), 2048)
         self.assertEqual(restore.recommended_max_tokens(model, 8192), 1024)
@@ -275,12 +292,12 @@ class BonsaiConfigurationTests(unittest.TestCase):
         )
 
     def test_preserve_pi_customizations_and_reject_invalid_json(self):
-        data = restore.MODELS
+        data = config.MODELS
         settings, models, rules = (data / name for name in ("settings.json", "models.json", "AGENTS.md"))
         settings.write_text('{"theme":"mine","skills":["extra"]}')
         models.write_text('{"providers":{"custom":{}}}')
         rules.write_text("keep me")
-        with patch.object(restore, "PI_DATA", data), patch.object(launch_pi, "git_bash", return_value="bash"):
+        with patch.object(config, "PI_DATA", data), patch.object(launch_pi, "git_bash", return_value="bash"):
             launch_pi.configure(Path("demo.gguf"), None, 8192)
             self.assertEqual(json.loads(settings.read_text())["theme"], "mine")
             self.assertIn("extra", json.loads(settings.read_text())["skills"])
@@ -293,16 +310,16 @@ class BonsaiConfigurationTests(unittest.TestCase):
             self.assertEqual(settings.read_text(), "{")
 
     def test_workspace_isolation(self):
-        with patch.dict("os.environ", PIHARNESS_WORKSPACE=str(restore.MODELS)):
-            self.assertEqual(restore.pi_workspace(), restore.MODELS)
-            self.assertNotEqual(restore.pi_data_dir(), restore.PI_DATA)
+        with patch.dict("os.environ", PIHARNESS_WORKSPACE=str(config.MODELS)):
+            self.assertEqual(restore.pi_workspace(), config.MODELS)
+            self.assertNotEqual(restore.pi_data_dir(), config.PI_DATA)
             self.assertEqual(restore.pi_data_dir().parent, restore.LOCAL / "workspaces")
-        with patch.dict("os.environ", PIHARNESS_WORKSPACE=str(restore.MODELS / "missing")):
+        with patch.dict("os.environ", PIHARNESS_WORKSPACE=str(config.MODELS / "missing")):
             with self.assertRaises(ValueError):
                 restore.pi_workspace()
 
     def test_small_context_keeps_room_for_answers(self):
-        with patch.object(restore, "PI_DATA", restore.MODELS), patch.object(launch_pi, "git_bash", return_value="bash"):
+        with patch.object(config, "PI_DATA", config.MODELS), patch.object(launch_pi, "git_bash", return_value="bash"):
             for ctx, budget in [(4096, 512), (49152, 1024)]:
                 data = launch_pi.configure(Path("demo.gguf"), None, ctx)
                 settings = json.loads((data / "settings.json").read_text())
@@ -310,11 +327,11 @@ class BonsaiConfigurationTests(unittest.TestCase):
                 self.assertLessEqual(settings["compaction"]["reserveTokens"], ctx // 2)
 
     def test_compaction_has_output_and_recovery_headroom(self) -> None:
-        model = restore.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
+        model = config.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         with tempfile.TemporaryDirectory() as temporary:
             data = Path(temporary)
             with (
-                patch.object(restore, "PI_DATA", data),
+                patch.object(config, "PI_DATA", data),
                 patch.object(launch_pi, "git_bash", return_value=Path("C:/Program Files/Git/bin/bash.exe")),
             ):
                 launch_pi.configure(model, None, 49152)

@@ -7,8 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from llama_chat_common import ROOT, cleanup, selected_models, start_selected_server
-import restore
+from piharness.services import ROOT, cleanup, selected_models, start_selected_server
+from piharness import api as platform
 
 
 def git_bash() -> Path:
@@ -16,7 +16,7 @@ def git_bash() -> Path:
         Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe",
         Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Git" / "bin" / "bash.exe",
     ]
-    found = restore.command("bash.exe")
+    found = platform.command("bash.exe")
     if found:
         candidates.append(found)
     for candidate in candidates:
@@ -63,18 +63,18 @@ def save_config(path: Path, value: dict) -> None:
 
 
 def configure(model: Path, projector: Path | None, context_window: int) -> Path:
-    data = restore.pi_data_dir()
+    data = platform.pi_data_dir()
     data.mkdir(parents=True, exist_ok=True)
     settings_path = data / "settings.json"
     models_path = data / "models.json"
     previous_settings = read_object(settings_path)
     previous_models = read_object(models_path)
-    selected_model_id = restore.model_id(model)
+    selected_model_id = platform.model_id(model)
     sampling_params = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
     models = {
         "providers": {
             "piharness": {
-                "baseUrl": f"http://127.0.0.1:{restore.LLAMA_PORT}/v1",
+                "baseUrl": f"http://127.0.0.1:{platform.LLAMA_PORT}/v1",
                 "apiKey": "local-only",
                 "api": "openai-completions",
                 "compat": {
@@ -99,7 +99,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
                     "samplingParams": sampling_params,
                     "input": ["text", "image"] if projector else ["text"],
                     "contextWindow": context_window,
-                    "maxTokens": restore.recommended_max_tokens(model, context_window),
+                    "maxTokens": platform.recommended_max_tokens(model, context_window),
                     "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
                 }],
             }
@@ -111,7 +111,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     ]
     if "npm:pi-mcp-extension" not in installed_packages:
         installed_packages.append("npm:pi-mcp-extension")
-    max_tokens = restore.recommended_max_tokens(model, context_window)
+    max_tokens = platform.recommended_max_tokens(model, context_window)
     reserve_tokens = min(4096, context_window // 2)
     keep_recent_tokens = min(4096, max(1024, (context_window - reserve_tokens) // 2))
     settings = {
@@ -195,11 +195,11 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
 
 
 def main() -> None:
-    pi = restore.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
+    pi = platform.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
     if not pi.is_file():
         raise RuntimeError(f"Pi Agent is not installed. Run {ROOT / 'install_pi.bat'} once, then retry.")
-    restore.pi_workspace()
-    restore.ensure_python_dependencies()
+    platform.pi_workspace()
+    platform.ensure_python_dependencies()
     model, projector = selected_models()
     context_window = start_selected_server(model, projector)
     try:
@@ -209,8 +209,8 @@ def main() -> None:
         raise
     env = os.environ.copy()
     env["PI_CODING_AGENT_DIR"] = str(data)
-    env["PIHARNESS_ROOT"] = str(restore.pi_workspace())
-    node_runtime = restore.find_node_runtime()
+    env["PIHARNESS_ROOT"] = str(platform.pi_workspace())
+    node_runtime = platform.find_node_runtime()
     if not node_runtime:
         raise RuntimeError("A complete portable Node.js runtime is required. Run install_pi.bat to repair it.")
     node, _ = node_runtime
@@ -220,7 +220,7 @@ def main() -> None:
     print(f"[OK] Node.js: {node}")
     print(f"[OK] Local model: {model.name} ({context_window} token context)")
     print("Pi runs in the current PiHarness workspace. Use /model to verify the local model.")
-    raise SystemExit(subprocess.call(restore.native_command([pi, "--provider", "piharness", "--model", restore.model_id(model)]), cwd=restore.pi_workspace(), env=env))
+    raise SystemExit(subprocess.call(platform.native_command([pi, "--provider", "piharness", "--model", platform.model_id(model)]), cwd=platform.pi_workspace(), env=env))
 
 
 if __name__ == "__main__":

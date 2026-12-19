@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+from pathlib import Path
+import os
+import re
+import shutil
+
+from . import config
+
+
+def is_bonsai_2_27b(model: Path) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", model.name.lower())
+    return "ternarybonsai227b" in normalized
+
+
+def model_id(model: Path) -> str:
+    if is_bonsai_2_27b(model):
+        return config.MODEL_ID
+    stem = re.sub(r"[^a-z0-9]+", "-", model.stem.lower()).strip("-")
+    return stem or "local-gguf"
+
+
+def ensure_default_models(*, download_missing: bool = False) -> None:
+    config.MODELS.mkdir(parents=True, exist_ok=True)
+    for staged in config.MANUAL_MODELS.glob("*.gguf"):
+        target = config.MODELS / staged.name
+        if not target.exists():
+            print(f"Using manually staged model: {staged}")
+            shutil.move(str(staged), target)
+
+
+def available_models() -> list[Path]:
+    """Return launchable main models, excluding vision projector GGUF files."""
+    return sorted(
+        (path.resolve() for path in config.MODELS.glob("*.gguf") if valid_gguf(path, projector=False)),
+        key=lambda path: path.name.lower(),
+    )
+
+
+def choose_gguf(title: str, initial: Path) -> Path | None:
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        window = tk.Tk()
+        window.withdraw()
+        window.attributes("-topmost", True)
+        selected = filedialog.askopenfilename(
+            title=title,
+            initialdir=str(initial if initial.is_dir() else config.ROOT),
+            filetypes=(("GGUF models", "*.gguf"), ("All files", "*.*")),
+        )
+        window.destroy()
+        return Path(selected).resolve() if selected else None
+    except Exception as error:
+        print(f"File picker unavailable: {error}")
+        entered = input(f"{title}\nPaste the full path, or press Enter to cancel: ").strip().strip('"')
+        return Path(entered).expanduser().resolve() if entered else None
+
+
+def valid_gguf(path: Path | None, *, projector: bool) -> bool:
+    if not path or not path.is_file() or path.suffix.lower() != ".gguf":
+        return False
+    # Projectors are commonly named either `mmproj-<model>` or
+    # `<model>-mmproj-<precision>`. Exclude both forms from the main-model list.
+    is_projector = bool(re.search(r"(?:^|[-_. ])mmproj(?:[-_. ]|$)", path.stem, re.IGNORECASE))
+    return is_projector if projector else not is_projector
+
+
+def model_family(path: Path) -> str:
+    normalized = re.sub(r"[^a-z0-9]", "", path.name.lower())
+    if is_bonsai_2_27b(path):
+        return "ternarybonsai227b"
+    if "ornith159b" in normalized:
+        return "ornith159b"
+    return ""
+
+
+def projector_matches(model: Path, projector: Path) -> bool:
+    family = model_family(model)
+    projector_name = re.sub(r"[^a-z0-9]", "", projector.name.lower())
+    if family and family in projector_name:
+        return True
+
+    # MiniCPM-V GGUF releases commonly use the generic projector filename
+    # `mmproj-model-f16.gguf`, which does not contain the model family name.
+    # Associate that naming convention specifically with MiniCPM-V 4.7 rather
+    # than treating every generic projector as compatible with every model.
+    model_stem = model.stem.lower()
+    is_minicpm_v47 = bool(re.search(r"minicpm[-_. ]?v[-_. ]?4[-_. ]?7", model_stem))
+    is_generic_model_projector = bool(
+        re.match(r"^mmproj[-_. ]*model(?:[-_. ]|$)", projector.stem, re.IGNORECASE)
+    )
+    if is_generic_model_projector:
+        return is_minicpm_v47
+
+    # Conventional projector names are `mmproj-<model identity>-<precision>`.
+    # Match that identity against the main filename without assuming a fixed
+    # catalog of supported model families.
+    stem = re.sub(r"(?:^|[-_. ])mmproj(?=$|[-_. ])", "", projector.stem, flags=re.IGNORECASE)
+    stem = re.sub(r"[-_. ]q[0-9]+_[0-9]+$", "", stem, flags=re.IGNORECASE)
+    tokens = [token.lower() for token in re.findall(r"[a-zA-Z]+\d*[a-zA-Z]*|\d+[a-zA-Z]*", stem)]
+    precision = {"bf16", "f16", "fp16", "f32", "fp32", "q4", "q5", "q6", "q8"}
+    while tokens and (tokens[-1] in precision or re.fullmatch(r"q\d+[a-z0-9]*", tokens[-1])):
+        tokens.pop()
+    identity = "".join(tokens)
+    model_name = re.sub(r"[^a-z0-9]", "", model.stem.lower())
+    return len(identity) >= 4 and identity in model_name
+
+
+def matching_projectors(model: Path) -> list[Path]:
+    projectors = [path.resolve() for path in config.MODELS.glob("*.gguf") if valid_gguf(path, projector=True)]
+    direct_matches = sorted(
+        (path for path in projectors if projector_matches(model, path)),
+        key=lambda path: path.name.lower(),
+    )
+    if direct_matches:
+        return direct_matches
+
+    # Some GGUF publishers use generic names such as `mmproj-model-f16.gguf`.
+    # Pair by elimination only when exactly one main model and one projector
+    # remain unmatched; otherwise guessing could attach an incompatible vision
+    # encoder to a model.
+    models = available_models()
+    unmatched_models = [
+        candidate for candidate in models
+        if not any(projector_matches(candidate, projector) for projector in projectors)
+    ]
+    unmatched_projectors = [
+        projector for projector in projectors
+        if not any(projector_matches(candidate, projector) for candidate in models)
+    ]
+    if (
+        len(unmatched_models) == 1
+        and unmatched_models[0] == model.resolve()
+        and len(unmatched_projectors) == 1
+        and re.match(r"^mmproj[-_. ]*model(?:[-_. ]|$)", unmatched_projectors[0].stem, re.I)
+    ):
+        return unmatched_projectors
+    return []
+
+
+def resolve_models() -> tuple[Path, Path | None]:
+    ensure_default_models()
+    selected = os.getenv("PIHARNESS_MODEL")
+    if selected:
+        model = Path(selected).resolve()
+    else:
+        models = available_models()
+        if not models:
+            raise RuntimeError(f"No main GGUF model found in {config.MODELS}")
+        model = models[0]
+    if not valid_gguf(model, projector=False):
+        raise RuntimeError(f"Selected GGUF model is missing or invalid: {model}")
+    projector_value = os.getenv("PIHARNESS_MMPROJ")
+    projector = Path(projector_value).resolve() if projector_value else None
+    if projector and not valid_gguf(projector, projector=True):
+        raise RuntimeError(f"Selected vision projector is missing or invalid: {projector}")
+    if (projector and os.getenv("PIHARNESS_MANUAL_PAIR") != "1" and not projector_matches(model, projector)
+            and projector not in matching_projectors(model)):
+        raise RuntimeError(f"Vision projector does not match selected model: {projector}")
+    return model, projector

@@ -6,14 +6,14 @@ import subprocess
 import sys
 import time
 
-from llama_chat_common import service_command
+from piharness.services import service_command
 import launch_pi
-import restore
+from piharness import api as platform
 
 
 def memory():
-    print(f"Free GPU {restore.gpu_free_memory_mb()} / {restore.gpu_memory_mb()} MiB | "
-          f"free RAM {restore.available_system_memory_mb()} / {restore.system_memory_mb()} MiB")
+    print(f"Free GPU {platform.gpu_free_memory_mb()} / {platform.gpu_memory_mb()} MiB | "
+          f"free RAM {platform.available_system_memory_mb()} / {platform.system_memory_mb()} MiB")
 
 
 def inspect() -> int:
@@ -24,19 +24,19 @@ def inspect() -> int:
         if not ok:
             errors.append(name)
 
-    print("PiHarness", restore.ROOT)
+    print("PiHarness", platform.ROOT)
     memory()
     check("Python", sys.version_info >= (3, 11), "Install Python 3.11")
-    check("NVIDIA", restore.gpu_memory_mb(), "Check nvidia-smi")
+    check("NVIDIA", platform.gpu_memory_mb(), "Check nvidia-smi")
     for filename in ("llama-server.exe", "llama-cli.exe", "ggml-cuda.dll"):
-        check(filename, (restore.PRISM_LLAMA_DIR / filename).is_file(), "Check llama-prism")
-    check("Portable Node", restore.find_node_runtime(), "Run install_pi.bat")
+        check(filename, (platform.PRISM_LLAMA_DIR / filename).is_file(), "Check llama-prism")
+    check("Portable Node", platform.find_node_runtime(), "Run install_pi.bat")
     try:
         launch_pi.git_bash()
     except RuntimeError as error:
         check("Git Bash", False, str(error))
-    for folder, package, expected in ((restore.PI_DIR, "@earendil-works/pi-coding-agent", "0.85.1"),
-                                      (restore.PI_WEB_DIR, "@agegr/pi-web", "0.9.1")):
+    for folder, package, expected in ((platform.PI_DIR, "@earendil-works/pi-coding-agent", "0.85.1"),
+                                      (platform.PI_WEB_DIR, "@agegr/pi-web", "0.9.1")):
         try:
             version = json.loads((folder / "node_modules" / package / "package.json").read_text("utf8"))["version"]
         except (OSError, ValueError, KeyError, TypeError):
@@ -44,19 +44,19 @@ def inspect() -> int:
         check(f"{package} {version}", version == expected, f"Tested version {expected}")
     for name in ("settings.json", "models.json"):
         try:
-            launch_pi.read_object(restore.PI_DATA / name)
+            launch_pi.read_object(platform.PI_DATA / name)
         except (ValueError, OSError) as error:
             check(name, False, str(error))
     for package in ("ddgs", "pypdf", "pypdfium2"):
         if not importlib.util.find_spec(package):
             print(f"[OPTIONAL] {package} not installed")
-    models = restore.available_models()
-    check("GGUF models", models, str(restore.MODELS))
+    models = platform.available_models()
+    check("GGUF models", models, str(platform.MODELS))
     for model in models:
-        check(model.name, restore.gguf_context_metadata(model), "Check GGUF metadata")
-        print("  Matching projectors:", ", ".join(p.name for p in restore.matching_projectors(model)) or "none")
+        check(model.name, platform.gguf_context_metadata(model), "Check GGUF metadata")
+        print("  Matching projectors:", ", ".join(p.name for p in platform.matching_projectors(model)) or "none")
     for port in (18080, 18081, 30141):
-        if restore.port_open(port):
+        if platform.port_open(port):
             check(f"Listener {port}", subprocess.run(service_command(port)).returncode == 0, "Check port owner")
         else:
             print(f"[FREE] {port}")
