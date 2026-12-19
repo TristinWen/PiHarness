@@ -141,3 +141,45 @@ class ProxyRuntimeTests(unittest.TestCase):
         self.model.summary = "恢复正常"
         self.assertIn(self.model.summary, proxy.compact(self.history)[0]["content"])
         self.assertEqual(len(self.model.summaries), 3)
+
+    def test_small_context_reserves_full_output_and_rejects_conflicts(self):
+        self.model.context = 2048
+        messages = [{"role": "user", "content": "界" * 508}]
+        payload = self.read_chat(self.submit(messages, max_tokens=-1, max_completion_tokens=1400))
+        self.assertEqual(payload["max_tokens"], 1400)
+        self.assertNotIn("max_completion_tokens", payload)
+        self.assertEqual(payload["messages"], messages)
+        messages[0]["content"] += "界"
+        with self.submit(messages, n_predict=1400).getresponse() as response:
+            self.assertEqual(response.status, 413)
+        with self.submit(messages, max_tokens=50, max_completion_tokens=100).getresponse() as response:
+            self.assertEqual(response.status, 400)
+        self.assertEqual(len(self.model.chats), 1)
+        self.assertFalse(self.model.summaries)
+
+    def test_tool_definitions_and_call_arguments_consume_input_budget(self):
+        tool = {"type": "function", "function": {"name": "lookup", "description": "说" * 3000}}
+        call = {"type": "function", "id": "one", "function": {"name": "lookup", "arguments": "x" * 3000}}
+        messages = [{"role": "user", "content": "查找"}]
+        with self.submit(messages, tools=[tool]).getresponse() as response:
+            self.assertEqual(response.status, 413)
+        messages.append({"role": "assistant", "content": None, "tool_calls": [call]})
+        messages.append({"role": "tool", "content": "结果", "tool_call_id": "one"})
+        with self.submit(messages).getresponse() as response:
+            self.assertEqual(response.status, 413)
+        self.assertFalse(self.model.chats)
+        self.assertFalse(self.model.summaries)
+
+    def test_compaction_preserves_latest_tool_call_and_result_as_a_unit(self):
+        tools = [{"type": "function", "function": {"name": "lookup", "description": "工具定义"}}]
+        call = {"type": "function", "id": "one", "function": {"name": "lookup", "arguments": "{}"}}
+        messages = [
+            {"role": "user", "content": "历史" * 600},
+            {"role": "assistant", "content": "查询" * 800, "tool_calls": [call]},
+            {"role": "tool", "content": "结果" * 400, "tool_call_id": "one"},
+        ]
+        payload = self.read_chat(self.submit(messages, tools=tools))
+        self.assertEqual(payload["tools"], tools)
+        self.assertEqual(payload["messages"][1:], messages[1:])
+        self.assertIn(self.model.summary, payload["messages"][0]["content"])
+        self.assertNotIn("工具定义", repr(self.model.summaries))

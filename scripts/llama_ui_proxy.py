@@ -87,6 +87,17 @@ def estimate(content, *, upper=False) -> int:
     return estimate(json.dumps(content, ensure_ascii=False), upper=upper)
 
 
+def _tool_fields(data, names):
+    fields = {name: data[name] for name in names if data.get(name)}
+    return json.dumps(fields, ensure_ascii=False, separators=(",", ":")) if fields else ""
+
+
+def _message_cost(message, *, upper=False):
+    cost = estimate(message.get("content", ""), upper=upper) + 12
+    metadata = _tool_fields(message, ("name", "tool_calls", "tool_call_id", "function_call"))
+    return cost + estimate(metadata, upper=upper) if metadata else cost
+
+
 def database() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=30)
@@ -333,7 +344,7 @@ def _validate_messages(messages):
                     raise ValueError("Expected text in a text part")
 
 
-def _prepare(messages, *requests):
+def _prepare(messages, *requests, tools=""):
     explicit = _requested_output(*requests)
     _validate_messages(messages)
     model, context, *identity = active_settings(with_identity=True)
@@ -344,7 +355,7 @@ def _prepare(messages, *requests):
     marker = _tokenizer.set(cache_key)
     failure = _tokenizer_failed.set(False)
     try:
-        return _compact(messages, output, cache_key, context), output
+        return _compact(messages, output, cache_key, context, tools), output
     finally:
         _tokenizer_failed.reset(failure)
         _tokenizer.reset(marker)
@@ -355,26 +366,28 @@ def compact(messages: list[dict], output: int = 0) -> list[dict]:
     return _prepare(messages, output)[0]
 
 
-def _compact(messages, output, model, context):
+def _compact(messages, output, model, context, tools=""):
     budget = context - output - 128
     if budget <= 0:
         raise OverflowError("Output limit leaves no input context. Reduce the output limit or increase CTX_SIZE.")
     # Byte fallback bounds ordinary text without a separate HTTP request per turn.
-    upper = 0
+    upper = len(tools.encode("utf-8"))
     for count, message in enumerate(messages, 1):
         if count % 128 == 0:
             _check_client()
-        upper += estimate(message.get("content", ""), upper=True) + 12
+        upper += _message_cost(message, upper=True)
         if upper > budget:
             break
     else:
         return messages
     system, conversation = [], []
-    available = budget
+    available = budget - (tokens(tools) if tools else 0)
+    if available <= 0:
+        raise OverflowError("Tool definitions exceed the available input context.")
     for message in messages:
         if message.get("role") == "system":
             system.append(message)
-            available -= estimate(message.get("content", "")) + 12
+            available -= _message_cost(message)
         else:
             conversation.append(message)
 
@@ -386,17 +399,21 @@ def _compact(messages, output, model, context):
     for count, message in enumerate(reversed(conversation), 1):
         if count % 128 == 0:
             _check_client()
-        used += estimate(message.get("content", "")) + 12
-        if count == 1:
+        used += _message_cost(message)
+        # A tool result is only valid together with the assistant call that
+        # produced it. Decide whether to keep the group at its beginning.
+        if count < len(conversation) and message["role"] in ("tool", "function"):
+            continue
+        if not recent_count:
             limit = min(limit, available - used - 64)
-        if count == 1 or used <= keep:
+        if not recent_count or used <= keep:
             recent_count = count
         if used > available:
             break
     if used <= available:
         return messages
     if limit < 64 or recent_count == len(conversation):
-        raise OverflowError("System instructions or the latest message exceed the available context. Shorten the input, reduce the output limit or increase CTX_SIZE.")
+        raise OverflowError("Instructions, tools or the latest turn exceed the available context. Shorten the input, reduce the output limit or increase CTX_SIZE.")
     older, recent = conversation[:-recent_count], conversation[-recent_count:]
     summary = _shared_summary(older, model, context, limit)
     memory = {"role": "system", "content": "Compressed earlier conversation memory:\n" + summary}
@@ -468,6 +485,7 @@ class Proxy(BaseHTTPRequestHandler):
                 payload["messages"], payload["max_tokens"] = _prepare(
                     payload["messages"], payload.get("max_tokens"),
                     payload.pop("max_completion_tokens", None), payload.pop("n_predict", None),
+                    tools=_tool_fields(payload, ("tools", "functions")),
                 )
                 _check_client()
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
