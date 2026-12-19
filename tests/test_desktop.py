@@ -32,6 +32,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_monitor_reads_properties_once(self):
         with patch.object(backend.runtime, "port_open", return_value=True), \
+                patch.object(backend.telemetry, "server_stats", return_value=""), \
                 patch.object(backend.hardware, "gpu_sample", return_value=((1, 2), [])), \
                 patch.object(backend.services, "active_state", return_value=("demo", (True, 8192))) as state:
             self.assertEqual(backend.snapshot()["active"], (True, 8192))
@@ -173,3 +174,10 @@ class DesktopTests(unittest.TestCase):
         tasks.start(queue, "monitor", work, None, retries=1)
         self.assertEqual(queue.get(timeout=5)[2:], (42, None))
         self.assertEqual(work.call_count, 2)
+
+    def test_slot_context_usage(self):
+        with patch.object(backend.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'[{"n_ctx":4096,"n_ctx_used":1024}]'
+            self.assertIn("25%", backend.telemetry.slot_usage())

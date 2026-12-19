@@ -1,5 +1,8 @@
 """Bounded Windows and llama-server dashboard samples."""
 import ctypes
+import json
+import http.client
+from contextlib import closing
 import os
 import re
 from . import config
@@ -20,6 +23,22 @@ def cpu():
         return round(100 * (1 - (idle.value - before[0]) / (_previous[1] - before[1])))
 
 
+def slot_usage():
+    try:
+        with closing(http.client.HTTPConnection("127.0.0.1", config.LLAMA_PORT, timeout=.5)) as conn:
+            conn.request("GET", "/slots")
+            response = conn.getresponse()
+            if response.status == 200:
+                slot = json.loads(response.read(262144))[0]
+                used = int(slot["n_ctx_used"] if "n_ctx_used" in slot else slot["n_past"])
+                total = int(slot["n_ctx"])
+                if total > 0:
+                    return f"CTX {used}/{total} ({used / total:.0%})"
+    except (OSError, http.client.HTTPException, ValueError, TypeError, IndexError, KeyError):
+        pass
+    return ""
+
+
 def server_stats(active):
     try:
         with (config.LOGS / "llama-server.log").open("rb") as stream:
@@ -37,6 +56,9 @@ def server_stats(active):
         fields.append(f"{speed[-1]} tok/s")
     if prompt:
         fields.append(f"Prefill {prompt[-1]} ms")
-    if used:
+    usage = slot_usage()
+    if usage:
+        fields.append(usage)
+    elif used:
         fields.append(f"CTX {used[-1]}/{active[1]}")
     return "   ".join(fields)

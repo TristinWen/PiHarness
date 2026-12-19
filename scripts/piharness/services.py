@@ -165,7 +165,8 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
             actual = int(saved["actual"])
         except (OSError, ValueError, TypeError, KeyError):
             owner = requested = actual = 0
-        if (owner and active_model() == model and active_configuration() == (bool(projector), actual)
+        current, settings = active_state() if owner else (None, None)
+        if (owner and current == model and settings == (bool(projector), actual)
                 and (ctx == actual or (automatic and ctx <= requested))
                 and check_listener(owner, projector)):
             print(f"[OK] Reusing llama-server with {model.name}")
@@ -226,9 +227,9 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline and server_process.poll() is None:
             if healthy():
-                configuration = active_configuration()
+                current, configuration = active_state()
                 expected = (projector is not None, ctx)
-                if configuration != expected or active_model() != model:
+                if configuration != expected or current != model:
                     raise RuntimeError(
                         "llama-server started with unexpected model capabilities: "
                         f"expected vision={expected[0]}, context={expected[1]}; "

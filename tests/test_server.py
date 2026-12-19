@@ -21,20 +21,19 @@ class ServerTests(unittest.TestCase):
                            "context_size": Mock(return_value=8192), "port_open": Mock(return_value=False)}.items():
             stack.enter_context(patch.object(server.platform, key, value))
         stack.enter_context(patch.object(server.subprocess, "Popen", return_value=self.process))
-        stack.enter_context(patch.object(server, "active_model", return_value=self.model))
         stack.enter_context(patch.object(server, "stop_owned_server"))
         stack.enter_context(patch.object(server, "healthy", side_effect=[False, True]))
         self.addCleanup(server.cleanup)
 
     def test_reject_unexpected_vision(self):
-        with patch.object(server, "active_configuration", return_value=(True, 8192)):
+        with patch.object(server, "active_state", return_value=(self.model, (True, 8192))):
             with self.assertRaisesRegex(RuntimeError, "unexpected model"):
                 server.start_selected_server(self.model, None)
 
         self.process.terminate.assert_called_once()
 
     def test_accept_verified_listener(self):
-        with patch.object(server, "active_configuration", return_value=(False, 8192)), \
+        with patch.object(server, "active_state", return_value=(self.model, (False, 8192))), \
                 patch.object(server, "check_listener", return_value=True):
             self.assertEqual(server.start_selected_server(self.model, None), 8192)
 
@@ -65,7 +64,7 @@ class ServerTests(unittest.TestCase):
 
     def test_recompute_context_after_releasing_previous_model(self):
         with patch.object(server, "healthy", return_value=True), \
-                patch.object(server, "active_configuration", return_value=(False, 16384)), \
+                patch.object(server, "active_state", return_value=(self.model, (False, 16384))), \
                 patch.object(server, "check_listener", return_value=True), \
                 patch.object(server.platform, "recommended_context_size", return_value=16384), \
                 patch.dict(server.os.environ, PIHARNESS_AUTO_CTX="1"):
@@ -84,7 +83,7 @@ class ServerTests(unittest.TestCase):
             return self.process
 
         server.subprocess.Popen.side_effect = spawn
-        with patch.object(server, "active_configuration", return_value=(False, 4096)), \
+        with patch.object(server, "active_state", return_value=(self.model, (False, 4096))), \
                 patch.object(server, "check_listener", return_value=True), \
                 patch.object(server.time, "sleep"), patch.dict(server.os.environ, PIHARNESS_AUTO_CTX="1"):
             self.assertEqual(server.start_selected_server(self.model, None), 4096)
