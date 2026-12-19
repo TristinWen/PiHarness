@@ -11,7 +11,11 @@ The desktop and terminal are adapters. Shared Python code lives in `scripts/piha
 | services | Local server startup, retries, reuse, ownership and cleanup |
 | benchmark | Measurements and per-model profiles |
 | launcher | Mode registry, selection validation, child environment and dispatch |
-| knowledge | Workspace-local indexing, document lifecycle and source retrieval |
+| knowledge, documents, vectors | Named SQLite libraries, incremental migration, offline parsers and vector expansion |
+| engines | Loopback streaming adapters for desktop library answers |
+| lifecycle, telemetry | Exclusive transitions, rotating events and bounded runtime observations |
+| tasks, widgets, view_* | Worker dispatch, Tk components and separate page controllers |
+| sessions, maintenance | Session history, portable preferences and optional release checks |
 | desktop_runtime, desktop | Process and service actions, verified local question answering, native Tk views |
 | api | Shared imports for adapters and the legacy deployment entry point |
 

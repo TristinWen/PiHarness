@@ -78,7 +78,7 @@ Try the included [QUICKSTART.en.txt](QUICKSTART.en.txt) first. Full-text search 
 
 ![The English Knowledge page answers a question about startup and cites QUICKSTART.en.txt with the original passage](docs/screenshots/en/knowledge.png)
 
-**What gets indexed.** Only the files you import. Supported formats include Markdown, plain text, CSV, JSON, common source files and text PDFs, up to 32 MiB each. SQLite FTS5 ranks results with BM25 and indexes Chinese characters and adjacent pairs. No embedding model is required. Click **Refresh index** after editing a file. Failed updates preserve the last indexed copy. Removing an entry leaves the original file intact.
+**What gets indexed.** Only the files you import. Supported formats include Markdown, plain text, CSV, JSON, common source files, text PDFs, Word (.docx) and Excel (.xlsx), up to 32 MiB each. SQLite FTS5 ranks results with BM25 and indexes Chinese characters and adjacent pairs. No embedding model is required. Click **Refresh index** after editing a file. Failed updates preserve the last indexed copy. Removing an entry leaves the original file intact.
 
 **What the model sees.** The desktop sends your question and up to three excerpts of 650 characters each to the local model. Results show a source path and a starting line or PDF page. Check important claims against the passages, since the model generates its own citations.
 
@@ -93,12 +93,29 @@ Run these commands from the project root. If you switched folders on the desktop
 py -3.11 scripts/knowledge.py add README.en.md ARCHITECTURE.md
 py -3.11 scripts/knowledge.py search "VRAM budget"
 py -3.11 scripts/knowledge.py list
-py -3.11 scripts/knowledge.py refresh
+py -3.11 scripts/knowledge.py refresh --verify
+py -3.11 scripts/knowledge.py --library research folder D:\Notes
+py -3.11 scripts/knowledge.py --library research duplicates
 ```
 
 Before removing a document, check its ID with `list`. In `py -3.11 scripts/knowledge.py remove 1`, replace `1` with that ID.
 
 </details>
+
+### Manage collections and local inference
+
+- **Manage → Import folder** recursively indexes supported files. It skips dot-prefixed items, symlinks, `node_modules` and `__pycache__`. Exclude private material before importing. Cancelling a batch keeps completed documents.
+- **Switch or create library** creates independent collections within the workspace. New Pi sessions inherit the selected library. The initial collection is `default`. **Duplicates** groups identical files by digest and keeps the originals.
+- **Check indexed files every minute** is opt-in. It checks registered paths in the current collection. New files require another import. Refresh skips unchanged sizes and modification times. Run `refresh --verify` for a full digest check. Close older clients and back up workspace data before the automatic index migration.
+- Answers stream into the results panel. Click an underlined citation to preview the current source. Excel references use the worksheet XML number. Office extraction reads stored text and cached cell values, excluding embedded images, layout and formula evaluation.
+
+| Optional feature | Setup |
+|---|---|
+| OCR | Install Tesseract and language data on PATH. PNG and JPEG imports use OCR. Set `PIHARNESS_OCR=1` to process PDF pages without text. Select languages with `PIHARNESS_OCR_LANG`, for example `chi_sim+eng`. |
+| Hybrid retrieval | Install NumPy and point `PIHARNESS_VECTORS` at a local word2vec text file with a word count and dimension header. Similar terms supplement sparse full-text results. |
+| Other local chat servers | Set `PIHARNESS_CHAT_ENGINE` to `ollama`, `lmstudio` or `openai-local` on ports 11434, 1234 or 8080 respectively. Override the last port with `PIHARNESS_CHAT_PORT`. Select a model with `PIHARNESS_CHAT_MODEL`. |
+
+Set variables before launching the desktop. Default answers use a verified llama-server process. Other adapters apply only to desktop library answers. Start a trusted local server first. It receives the question and excerpts on loopback. PiHarness cannot verify third-party processes or constrain their outbound connections. See the [tested optional dependencies](requirements-optional.txt).
 
 ## Benchmarks
 
@@ -113,7 +130,7 @@ On a **GeForce RTX 4070 Laptop GPU with 8 GB VRAM and 16 GB system RAM**, Ornith
 
 Each configuration ran one short prompt at each of three window sizes, generating up to 64 tokens. Timing started after server startup. Vision runs loaded the projector but used text input. These measurements describe the listed variants under one machine’s load. They do not measure long-document throughput or image comprehension.
 
-**Benchmark your machine.** Stop the model server under **Services** to free port `18080`. On **Launch**, select a model and projector, clear the context field and click **Benchmark**. PiHarness selects the largest tested window that reached at least 90% of the fastest run. Choose **Measured** to reuse the result.
+**Benchmark your machine.** Stop the model server under **Services** to free port `18080`. On **Launch**, select a model and projector, clear the context field and click **Benchmark**. Current builds warm up each window, run three short prompts and one longer prompt, and sample whole-GPU peak memory. Windows with at least 256 MiB of free VRAM and 768 MiB of free RAM take priority. If none qualify, all successful runs count. Each score is the lower of median short throughput and long throughput. The largest window within 90% of the best score wins. Choose **Measured** to reuse the result.
 
 <details>
 <summary>View recorded runs, performance profiles and memory fallback rules</summary>
@@ -135,7 +152,7 @@ $env:PIHARNESS_PROFILE = "measured"
 .\start.bat --terminal-host
 ```
 
-The VRAM budget reserves 768 MiB for the desktop and compute buffers. Without usable model metadata, the fallback is 49,152 tokens for Bonsai 2 27B and 24,576 for other models. The server first tries all layers on the GPU with one slot, a Q4 KV cache and Flash Attention. After a memory allocation failure, it retries with 512 MiB and then 2,560 MiB of headroom. Automatic balanced mode can also halve the window. Native Llama CLI uses automatic layer fitting directly.
+The VRAM budget reserves 768 MiB for the desktop and compute buffers. Without usable model metadata, the fallback is 49,152 tokens for Bonsai 2 27B and 24,576 for other models. PiHarness reuses successful fitting strategies for the same model, projector, runtime and context. On first use the server tries all layers on the GPU with one slot, a Q4 KV cache and Flash Attention. After a memory allocation failure, it retries with 512 MiB and then 2,560 MiB of headroom. Automatic balanced mode can also halve the window. Native Llama CLI uses automatic layer fitting directly.
 
 </details>
 
@@ -171,6 +188,15 @@ Get-Content -LiteralPath "$zip.sha256"
 Stop related services first. Run `py -3.11 scripts/runtime_swap.py pi .local/pi.backup-ID` with the actual backup path printed by the installer. For Pi Web, use `pi-web` and `.local/pi-web.backup-ID`.
 
 </details>
+
+### Control center tools
+
+- **Model details** shows the GGUF tensor parameter count, quantization from the filename, suggested window and estimated VRAM. Runtime overhead and other applications affect actual usage.
+- **Services** charts RAM and VRAM alongside CPU load, GPU activity, temperature and power. Generation speed and context occupancy depend on available logs and server endpoints. Restart interrupts generation and requires a model launched and verified by this version.
+- **Tools** exports the displayed diagnostics and backs up or restores language, launch mode, performance profile and context preferences. Paths, sessions, models and libraries stay local. Check diagnostic paths before sharing. Startup checks for GitHub releases are opt-in.
+- **Sessions** searches the current workspace, pins favorites and exports Markdown or full JSON events. Close and unpin a session before archiving or restoring it. JSON can include tool arguments. **Global summaries** shows the latest 100 Llama Web summaries across workspaces.
+
+See the [changelog](CHANGELOG.md) and [contribution guide](CONTRIBUTING.md).
 
 ## Workspaces and data
 

@@ -78,7 +78,7 @@ Bonsai 2 的 PTQ1_0 和 PQ2_0 需要 PrismML 运行时。文件名中带独立 `
 
 ![中文知识库实测，模型引用 QUICKSTART.txt 回答启动问题并显示原文](docs/screenshots/zh/knowledge.png)
 
-**检索范围** · 只索引主动导入的文件，支持 Markdown、纯文本、CSV、JSON、常见代码和文字版 PDF，单文件上限 32 MiB。SQLite FTS5 结合中文单字、双字切分和 BM25 排序，无需向量模型。改动源文件后点 **更新索引**。刷新失败会保留旧内容，移除记录会保留原件。
+**检索范围** · 只索引主动导入的文件，支持 Markdown、纯文本、CSV、JSON、常见代码、文字版 PDF、Word (.docx) 和 Excel (.xlsx)，单文件上限 32 MiB。SQLite FTS5 结合中文单字、双字切分和 BM25 排序，无需向量模型。改动源文件后点 **更新索引**。刷新失败会保留旧内容，移除记录会保留原件。
 
 **回答依据** · 桌面问答最多发送 3 个检索片段给本机模型，每段最多 650 字符。来源显示文件路径和片段的起始行号或 PDF 页码。引用由模型生成，重要结论请核对原文。
 
@@ -93,12 +93,29 @@ Bonsai 2 的 PTQ1_0 和 PQ2_0 需要 PrismML 运行时。文件名中带独立 `
 py -3.11 scripts/knowledge.py add README.md ARCHITECTURE.md
 py -3.11 scripts/knowledge.py search "显存 预算"
 py -3.11 scripts/knowledge.py list
-py -3.11 scripts/knowledge.py refresh
+py -3.11 scripts/knowledge.py refresh --verify
+py -3.11 scripts/knowledge.py --library research folder D:\Notes
+py -3.11 scripts/knowledge.py --library research duplicates
 ```
 
 移除时先用 `list` 确认文档编号，再执行 `py -3.11 scripts/knowledge.py remove 1`，将 `1` 换成目标编号。
 
 </details>
+
+### 管理资料与本机推理
+
+- **管理 → 导入目录** 会递归读取所选目录中的支持文件，跳过点开头的文件与子目录、符号链接、`node_modules` 和 `__pycache__`。导入前请排除含敏感内容的目录。取消批量导入时，已提交的文档会保留。
+- **切换或新建库** 可以在当前工作区建立多个库。新启动的 Pi 会话继承所选库。默认库名为 `default`。**重复文档** 按文件内容分组，保留全部原件。
+- **每分钟检查已导入文件** 默认关闭。开启后，仅检查当前库已登记的路径，不会持续扫描目录。刷新依据文件大小与修改时间跳过未变文件。`refresh --verify` 可重新计算全部内容摘要。更新前请关闭旧版程序，备份工作区数据，首次打开时会自动迁移索引。
+- 回答会逐段显示。点击带下划线的来源即可预览当前原文。Excel 读取已保存的单元格值，引用的页号对应工作表 XML 编号。复杂排版、公式计算和图片内容不在 Office 文本提取范围内。
+
+| 可选功能 | 用法 |
+|---|---|
+| 扫描件 | 将 Tesseract 及语言包装到本机并加入 PATH。PNG、JPG 直接使用 OCR。设置 `PIHARNESS_OCR=1` 后对无文本的 PDF 页启用 OCR。中文可设 `PIHARNESS_OCR_LANG=chi_sim+eng`。 |
+| 混合检索 | 安装 NumPy，把 `PIHARNESS_VECTORS` 设为本地 word2vec 文本文件路径。首行写词数和维度。全文结果不足时，以相似词补充候选。 |
+| 其他本地问答服务 | 设置 `PIHARNESS_CHAT_ENGINE` 为 `ollama`、`lmstudio` 或 `openai-local`。对应端口为 11434、1234、8080，最后一项可通过 `PIHARNESS_CHAT_PORT` 调整。用 `PIHARNESS_CHAT_MODEL` 选择模型。 |
+
+以上变量需在启动控制中心之前设置。默认问答使用经进程校验的 llama-server。外部适配器仅用于桌面知识库问答，须自行启动可信的本机服务。程序会把问题与资料片段发到所选回环端口，无法验证第三方服务或控制其后续联网行为。参见[可选依赖版本](requirements-optional.txt)。
 
 ## 显存与实测速度
 
@@ -113,7 +130,7 @@ py -3.11 scripts/knowledge.py refresh
 
 每组测试 3 个窗口，每个窗口运行一次短文本生成，最多输出 64 tokens。首 token 延迟从服务就绪后开始计时。视觉组加载了投影，输入仍是文本。结果仅代表上述模型变体和当时负载，无法推断长文档吞吐量或图片理解效果。
 
-**在自己的电脑复测** · 先在 **服务与诊断** 停止模型服务，确保 `18080` 空闲。返回 **模型启动**，选择模型和投影，清空手动上下文后点击 **运行测速**。程序在达到本轮峰值速度 90% 的窗口中选择最大的一个。下次选择 **实测推荐** 使用记录。
+**在自己的电脑复测** · 先在 **服务与诊断** 停止模型服务，确保 `18080` 空闲。返回 **模型启动**，选择模型和投影，清空手动上下文后点击 **运行测速**。当前版本先预热，每档跑 3 次短提示和 1 次较长提示，记录首字延迟、整卡显存采样峰值和启动耗时。优先考虑剩余显存至少 256 MiB、内存至少 768 MiB 的档位，没有符合条件的档位时比较全部结果。取短提示速度中位数与长提示速度的较低值，在达到最佳值 90% 的档位中选最大窗口。下次选择 **实测推荐** 使用记录。
 
 <details>
 <summary>查看性能记录截图、五种性能模式和显存降级规则</summary>
@@ -135,7 +152,7 @@ $env:PIHARNESS_PROFILE = "measured"
 .\start.bat --terminal-host
 ```
 
-自动估算为桌面与计算缓冲预留 768 MiB。缺少可用模型元数据时，Bonsai 2 27B 默认 49,152，其他模型默认 24,576。服务先尝试全部层放在 GPU，启用单并发、Q4 KV 缓存和 Flash Attention。确认内存分配失败后按 512 MiB、2,560 MiB 安全余量重试。默认均衡模式还可将窗口减半。原生 Llama CLI 直接使用自动分层。
+自动估算为桌面与计算缓冲预留 768 MiB。缺少可用模型元数据时，Bonsai 2 27B 默认 49,152，其他模型默认 24,576。同一模型、投影、运行时和上下文会优先复用曾成功的加载策略。首次加载先尝试全部层放在 GPU，启用单并发、Q4 KV 缓存和 Flash Attention。确认内存分配失败后按 512 MiB、2,560 MiB 安全余量重试。默认均衡模式还可将窗口减半。原生 Llama CLI 直接使用自动分层。
 
 </details>
 
@@ -171,6 +188,15 @@ Get-Content -LiteralPath "$zip.sha256"
 回滚前先关闭相关服务，使用安装时输出的实际备份路径运行 `py -3.11 scripts/runtime_swap.py pi .local/pi.backup-实际编号`。Pi Web 对应 `pi-web` 和 `.local/pi-web.backup-实际编号`。
 
 </details>
+
+### 控制中心常用操作
+
+- **模型详情** 显示 GGUF 张量参数量、文件名中的量化格式、推荐上下文与显存估算。实际占用随运行时和后台负载变化。
+- **服务与诊断** 展示 CPU、GPU、温度、功耗和内存曲线。生成速度与上下文用量取决于服务日志和接口支持。重启会中断当前请求，仅适用于此版本启动且可以核验归属的模型。
+- **维护** 可导出当前诊断文本、备份或恢复语言、启动模式、性能模式与上下文偏好。备份不含路径、会话、模型或索引。诊断可能包含本机路径，分享前请检查。启动时检查 GitHub 更新需要主动开启。
+- **会话管理** 可搜索当前工作区、收藏置顶、归档、恢复和导出 Markdown 或 JSON。先关闭待移动的会话并取消收藏。JSON 包含完整事件，可能含工具参数。全局压缩记录会展示最近 100 条 Llama Web 摘要，跨工作区共享。
+
+参见[更新记录](CHANGELOG.md)和[贡献指南](CONTRIBUTING.md)。
 
 ## 工作区和数据
 
