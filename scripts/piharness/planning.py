@@ -5,12 +5,12 @@ import json
 import os
 from pathlib import Path
 
-from . import api as platform, hardware
+from . import api as platform, gguf, hardware
 
 
 def signature(model, projector, binary):
     parts = []
-    for path in (model, projector, binary):
+    for path in (*gguf.weight_files(model, projector), binary):
         if path:
             info = path.stat()
             parts.append((str(path.resolve()), info.st_size, info.st_mtime_ns))
@@ -61,7 +61,7 @@ def pressure(model, projector, context):
     free, total = hardware.gpu_memory()
     if not total:
         return None
-    weights = sum(p.stat().st_size for p in (model, projector) if p)
+    weights = gguf.weight_bytes(model, projector)
     metadata = platform._model_context_limit(model)
     kv = context * metadata[1] if metadata else 0
     return free - (weights + kv) / 1024**2

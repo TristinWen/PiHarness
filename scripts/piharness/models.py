@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 
-from . import config
+from . import config, gguf
 
 
 def is_bonsai_2_27b(model: Path) -> bool:
@@ -57,13 +57,27 @@ def choose_gguf(title: str, initial: Path) -> Path | None:
         return Path(entered).expanduser().resolve() if entered else None
 
 
-def valid_gguf(path: Path | None, *, projector: bool) -> bool:
-    if not path or not path.is_file() or path.suffix.lower() != ".gguf":
-        return False
+def _gguf_files(path: Path, *, projector: bool) -> tuple[Path, ...]:
     # Projectors are commonly named either `mmproj-<model>` or
     # `<model>-mmproj-<precision>`. Exclude both forms from the main-model list.
     is_projector = bool(re.search(r"(?:^|[-_. ])mmproj(?:[-_. ]|$)", path.stem, re.IGNORECASE))
-    return is_projector if projector else not is_projector
+    if is_projector != projector or path.suffix.lower() != ".gguf" or not path.is_file():
+        kind = "vision projector" if projector else "GGUF model"
+        raise RuntimeError(f"Selected {kind} is missing or invalid: {path}")
+    try:
+        return gguf.weight_files(path)
+    except (OSError, ValueError) as error:
+        raise RuntimeError(str(error)) from error
+
+
+def valid_gguf(path: Path | None, *, projector: bool) -> bool:
+    if not path:
+        return False
+    try:
+        _gguf_files(path, projector=projector)
+        return True
+    except RuntimeError:
+        return False
 
 
 def model_family(path: Path) -> str:
@@ -149,12 +163,13 @@ def resolve_models() -> tuple[Path, Path | None]:
         if not models:
             raise RuntimeError(f"No main GGUF model found in {config.MODELS}")
         model = models[0]
-    if not valid_gguf(model, projector=False):
-        raise RuntimeError(f"Selected GGUF model is missing or invalid: {model}")
     projector_value = os.getenv("PIHARNESS_MMPROJ")
     projector = Path(projector_value).resolve() if projector_value else None
-    if projector and not valid_gguf(projector, projector=True):
-        raise RuntimeError(f"Selected vision projector is missing or invalid: {projector}")
+    for path, is_projector in ((model, False), (projector, True)):
+        if path:
+            files = _gguf_files(path, projector=is_projector)
+            if len(files) > 1 and gguf.gguf_context_metadata(path) is None:
+                raise RuntimeError(f"Invalid or inconsistent GGUF shard metadata: {path}")
     if (projector and os.getenv("PIHARNESS_MANUAL_PAIR") != "1" and not projector_matches(model, projector)
             and projector not in matching_projectors(model)):
         raise RuntimeError(f"Vision projector does not match selected model: {projector}")
@@ -162,11 +177,11 @@ def resolve_models() -> tuple[Path, Path | None]:
 
 
 def inspect_model(model, projector=None):
-    from . import gguf, memory, hardware
+    from . import memory, hardware
     meta = gguf.gguf_context_metadata(model) or {}
     limit = gguf._model_context_limit(model)
     ctx = memory.recommended_context_size(model, projector)
-    size = sum(p.stat().st_size for p in (model, projector) if p) / 1024**2
+    size = gguf.weight_bytes(model, projector) / 1024**2
     free, total = hardware.gpu_memory()
     estimate = round(size + 768 + limit[1] * ctx / 1024**2) if limit and limit[1] else None
     quant = re.search(r"(?i)(?:^|[-.])((?:I|PT)?Q\d[\w]*|BF16|F16|F32)(?:[-.]|$)", model.stem)

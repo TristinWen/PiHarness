@@ -3,9 +3,40 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 import os
+import re
 import struct
 
 from . import config
+
+
+_SPLIT = re.compile(r"-([0-9]{5})-of-([0-9]{5})$", re.IGNORECASE)
+
+
+def weight_files(model: Path | None, projector: Path | None = None) -> tuple[Path, ...]:
+    """Expand llama.cpp's numbered GGUF sets without parsing vocabularies during discovery."""
+    files = []
+    for path in (model, projector):
+        if not path:
+            continue
+        match = _SPLIT.search(path.stem)
+        if not match:
+            files.append(path)
+            continue
+        index, count = map(int, match.groups())
+        if index != 1 or not 1 <= count <= 65535:
+            raise ValueError(f"Select the first shard of a valid GGUF set: {path}")
+        # Filenames are one-based. Keep the publisher's original prefix and suffix.
+        prefix, suffix = path.name[:match.start(1)], path.name[match.end(1):]
+        for number in range(1, count + 1):
+            shard = path.with_name(f"{prefix}{number:05d}{suffix}")
+            if not shard.is_file():
+                raise FileNotFoundError(f"Missing GGUF shard: {shard}")
+            files.append(shard)
+    return tuple(files)
+
+
+def weight_bytes(model: Path | None, projector: Path | None = None) -> int:
+    return sum(path.stat().st_size for path in weight_files(model, projector))
 
 
 def _read_gguf_string(stream) -> str:
@@ -71,12 +102,26 @@ def _skip_gguf_value(stream, value_type: int) -> None:
 
 
 def gguf_context_metadata(model: Path) -> dict[str, int | str] | None:
-    """Read the small set of GGUF metadata needed to size a model context."""
+    """Use the first shard's context metadata and count tensors across the entire set."""
     try:
-        stat = model.stat()
-    except OSError:
+        files = weight_files(model)
+        first = None
+        parameters = 0
+        for index, path in enumerate(files):
+            stat = path.stat()
+            metadata = _cached_gguf_context_metadata(str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+            if metadata is None or len(files) == 1:
+                return metadata
+            # Unlike filenames, GGUF split.no is zero-based.
+            if (metadata.get("split.no") != index or metadata.get("split.count") != len(files)
+                    or "parameters" not in metadata):
+                return None
+            if index == 0:
+                first = metadata
+            parameters += metadata["parameters"]
+        return {**first, "parameters": parameters} if first else None
+    except (OSError, ValueError):
         return None
-    return _cached_gguf_context_metadata(str(model.resolve()), stat.st_size, stat.st_mtime_ns)
 
 
 @lru_cache(maxsize=64)
@@ -99,6 +144,7 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict
                 value_type = struct.unpack("<I", raw_type)[0]
                 relevant = (
                     key in {"general.architecture", "general.file_type", "general.size_label", "general.name"}
+                    or key in {"split.no", "split.count"}
                     or key.endswith(".context_length")
                     or key.endswith(".embedding_length")
                     or key.endswith(".block_count")
@@ -116,7 +162,8 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict
                     values[key] = struct.unpack("<" + _GGUF_SCALAR_FORMATS[value_type], raw)[0]
                 else:
                     _skip_gguf_value(stream, value_type)
-            if 0 < _tensor_count <= 250000:
+            # A metadata-only first shard is valid when split with --no-tensor-first-split.
+            if 0 < _tensor_count <= 250000 or (_tensor_count == 0 and "split.count" in values):
                 from math import prod
                 parameters = 0
                 for _ in range(_tensor_count):

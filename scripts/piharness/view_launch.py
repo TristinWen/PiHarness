@@ -2,7 +2,7 @@
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from . import config, desktop_runtime as backend, models
+from . import config, desktop_runtime as backend, gguf, models
 from .launcher import LaunchPlan, MODES
 from .widgets import MUTED, WHITE, TEAL, label, button, row, card, field
 
@@ -106,7 +106,12 @@ class LaunchPage:
             profile = self.prefs.get("profile:" + key, "balanced")
             if profile in backend.PROFILES.values():
                 self.profile.current(list(backend.PROFILES.values()).index(profile))
-        self.weight.configure(text=f"GGUF   /   {model.stat().st_size / 1024**3:.2f} GiB" if model and model.is_file() else self.tr("请先选择一个 GGUF 文件"))
+        try:
+            size = gguf.weight_bytes(model)
+        except (OSError, ValueError):
+            size = None
+        self.weight.configure(text=f"GGUF   /   {size / 1024**3:.2f} GiB"
+                              if model and size is not None else self.tr("请先选择一个 GGUF 文件"))
 
     def browse(self, vision=False):
         value = filedialog.askopenfilename(initialdir=config.MODELS, title=self.tr("指定投影" if vision else "浏览 GGUF"), filetypes=[("GGUF", "*.gguf")])
