@@ -87,20 +87,41 @@ def transcript_text(message: dict) -> str:
     return f"{message.get('role')}: {content}"
 
 
-def summarize(transcript: str, context: int, limit: int) -> str:
-    summary = ""
+def summarize(transcript: str, context: int, limit: int, summary: str = "") -> str:
     # At most four UTF-8 bytes per character, with room for previous memory.
     batch = max(128, (context - 2 * limit - 256) // 4)
-    while transcript:
-        end = min(len(transcript), batch)
-        while end < len(transcript) and tokens(transcript[:end * 2]) < context - 2 * limit - 256:
-            end = min(len(transcript), end * 2)
+    start = 0
+    while start < len(transcript):
+        end = min(len(transcript), start + batch)
+        while end < len(transcript):
+            candidate = min(len(transcript), end + (end - start))
+            if tokens(transcript[start:candidate]) >= context - 2 * limit - 256:
+                break
+            end = candidate
         summary = request_json([
             {"role": "system", "content": "Update the concise task memory. Preserve goals, constraints, facts, progress and unresolved tasks."},
-            {"role": "user", "content": summary + "\n" + transcript[:end]},
+            {"role": "user", "content": summary + "\n" + transcript[start:end]},
         ], limit)
-        transcript = transcript[end:]
+        if not summary or tokens(summary) > limit:
+            raise ValueError("Invalid summary")
+        start = end
     return summary
+
+
+def _summary_keys(older: list[dict], model: str, context: int, limit: int) -> dict[str, int]:
+    """Match existing v2 keys for the full history and up to 32 recent prefixes."""
+    digest = hashlib.sha256(f"v2:{model}:{context}:{limit}:[".encode("utf8"))
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
+    keys = {}
+    for count, message in enumerate(older, 1):
+        if count > 1:
+            digest.update(b",")
+        digest.update(encoder.encode(message).encode("utf8"))
+        if len(older) - count <= 32:
+            prefix = digest.copy()
+            prefix.update(b"]")
+            keys[prefix.hexdigest()] = count
+    return keys
 
 
 def compact(messages: list[dict], output: int = 0) -> list[dict]:
@@ -118,47 +139,51 @@ def _compact(messages, output, model, context):
     # Byte fallback bounds ordinary text without a separate HTTP request per turn.
     if sum(estimate(m.get("content", ""), upper=True) + 12 for m in messages) <= budget:
         return messages
-    sizes = [estimate(m.get("content", "")) + 12 for m in messages]
-    if sum(sizes) <= budget:
-        return messages
     system, conversation = [], []
     available = budget
-    for message, size in zip(messages, sizes):
+    for message in messages:
         if message.get("role") == "system":
             system.append(message)
-            available -= size
+            available -= estimate(message.get("content", "")) + 12
         else:
-            conversation.append((message, size))
+            conversation.append(message)
+
+    # Stop as soon as the suffix alone fills the window. Tokenizing the entire
+    # prefix on every turn evicts the reusable tail from the bounded cache.
+    used = recent_count = 0
     limit = max(64, min(SUMMARY_MAX, available // 4))
     keep = min(KEEP_RECENT, available - limit - 64)
-    recent, used = [], 0
-    for message, size in reversed(conversation):
-        if recent and used + size > keep:
+    for count, message in enumerate(reversed(conversation), 1):
+        used += estimate(message.get("content", "")) + 12
+        if count == 1:
+            limit = min(limit, available - used - 64)
+        if count == 1 or used <= keep:
+            recent_count = count
+        if used > available:
             break
-        recent.append(message); used += size
-    recent.reverse()
-    old_count = len(conversation) - len(recent)
-    if old_count <= 0 or used + limit + 64 > available:
+    if used <= available:
+        return messages
+    if limit < 64 or recent_count == len(conversation):
         raise OverflowError("System instructions or the latest message exceed the available context. Shorten the input or increase CTX_SIZE.")
-    older = [message for message, _ in conversation[:old_count]]
-    serialized = json.dumps(older, ensure_ascii=False, separators=(",", ":"))
-    key = hashlib.sha256(f"v2:{model}:{context}:{limit}:{serialized}".encode("utf-8")).hexdigest()
+    older, recent = conversation[:-recent_count], conversation[-recent_count:]
+    keys = _summary_keys(older, model, context, limit)
+    key = next(reversed(keys))
     connection = database()
     try:
-        row = connection.execute("SELECT value FROM summaries WHERE key=?", (key,)).fetchone()
-        if row:
-            summary = row[0]
-        else:
-            transcript = "\n".join(map(transcript_text, older))
+        placeholders = ",".join("?" for _ in keys)
+        rows = connection.execute(f"SELECT key,value FROM summaries WHERE key IN ({placeholders})", tuple(keys))
+        covered, summary = max(((keys[k], text) for k, text in rows), default=(0, ""))
+        if covered < len(older):
+            transcript = "\n".join(map(transcript_text, older[covered:]))
             try:
-                summary = summarize(transcript, context, limit)
-                if not summary or tokens(summary) > limit:
-                    raise ValueError("Invalid summary")
+                summary = summarize(transcript, context, limit, summary)
             except (OSError, ValueError, TypeError, KeyError, IndexError):
                 # Keep a bounded excerpt and retry summarization on the next request.
-                summary = "[Excerpt] " + transcript[-max(1, (limit - 16) // 4):]
+                width = max(1, (limit - 16) // 4)
+                summary = "[Excerpt] " + (summary + "\n" + transcript[-width:])[-width:]
             else:
-                connection.execute("INSERT OR REPLACE INTO summaries(key,value) VALUES(?,?)", (key, summary)); connection.commit()
+                connection.execute("INSERT OR REPLACE INTO summaries(key,value) VALUES(?,?)", (key, summary))
+                connection.commit()
     finally:
         connection.close()
     memory = {"role": "system", "content": "Compressed earlier conversation memory:\n" + summary}
