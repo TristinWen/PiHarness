@@ -97,6 +97,15 @@ class BonsaiConfigurationTests(unittest.TestCase):
         generic_projector = restore.MODELS / "mmproj-Llama-3.2-11B-F16.gguf"
         self.assertTrue(restore.projector_matches(generic_model, generic_projector))
 
+    def test_tight_cache_budget_does_not_expand_context(self):
+        with patch.object(restore, "_model_context_limit", return_value=(131072, 163840)), \
+                patch.object(restore, "_context_cache_budget_mb", return_value=512):
+            self.assertEqual(restore.recommended_context_size(), 4096)
+        projector = restore.MODELS / "mmproj-test.gguf"
+        projector.write_bytes(bytes(1024**2))
+        with patch.object(restore, "gpu_free_memory_mb", return_value=4096):
+            self.assertEqual(restore._context_cache_budget_mb(None, projector), 4096 - 768 - 1)
+
     def test_context_uses_model_metadata_and_available_memory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             model = Path(temporary) / "context-test.gguf"

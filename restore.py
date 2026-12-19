@@ -268,30 +268,30 @@ def _model_context_limit(model: Path | None) -> tuple[int, float] | None:
     return min(context_length, MAX_CONTEXT_SIZE), bytes_per_token
 
 
-def _context_cache_budget_mb() -> int:
-    available_ram = available_system_memory_mb()
-    available_vram = gpu_free_memory_mb()
-    budgets = []
-    if available_ram:
-        budgets.append(available_ram * 0.20)
-    if available_vram:
-        budgets.append(available_vram * 0.25)
-    if not budgets:
-        return DEFAULT_CONTEXT_SIZE
-    # Keep the estimate bounded; llama.cpp's --fit remains the final allocator.
-    return max(512, min(int(sum(budgets)), 8192))
+def _context_cache_budget_mb(model: Path | None = None, projector: Path | None = None) -> int:
+    ram = available_system_memory_mb()
+    vram = gpu_free_memory_mb()
+    weights = sum(p.stat().st_size for p in (model, projector) if p and p.is_file()) // 1024**2
+    if vram:
+        # Leave space for compute buffers and the desktop before allocating KV.
+        return max(0, min(8192, vram - weights - 768))
+    if ram:
+        return max(0, min(2048, (ram - weights - 1024) // 4))
+    return 512
 
 
-def recommended_context_size(model: Path | None = None) -> int:
+def recommended_context_size(model: Path | None = None, projector: Path | None = None) -> int:
     model_limit = _model_context_limit(model)
     if model_limit:
         context_limit, bytes_per_token = model_limit
         if bytes_per_token > 0:
-            cache_budget_bytes = _context_cache_budget_mb() * 1024**2
+            cache_budget_bytes = _context_cache_budget_mb(model, projector) * 1024**2
             estimated_limit = int(cache_budget_bytes / bytes_per_token)
             selected = min(context_limit, estimated_limit)
-            if selected >= 4096:
-                return max(4096, selected // 1024 * 1024)
+            if selected < 4096:
+                print("[WARN] Estimated KV budget is below 4096 tokens. CPU offload may be required.")
+                return 4096
+            return selected // 1024 * 1024
         return min(context_limit, DEFAULT_CONTEXT_SIZE)
     if model and is_bonsai_2_27b(model):
         return min(MAX_CONTEXT_SIZE, 49152)
@@ -346,20 +346,20 @@ def llama_full_gpu_args() -> list[str]:
     ]
 
 
-def context_size(model: Path | None = None) -> int:
+def context_size(model: Path | None = None, projector: Path | None = None) -> int:
     override = os.getenv("CTX_SIZE")
     if not override:
-        return recommended_context_size(model)
+        return recommended_context_size(model, projector)
     selected = int(override)
     model_limit = _model_context_limit(model)
     maximum = min(model_limit[0], MAX_CONTEXT_SIZE) if model_limit else MAX_CONTEXT_SIZE
     return min(max(selected, min(4096, maximum)), maximum)
 
 
-def print_hardware_profile(model: Path | None = None) -> None:
+def print_hardware_profile(model: Path | None = None, selected: int | None = None) -> None:
     vram = gpu_memory_mb()
     ram = system_memory_mb()
-    selected = context_size(model)
+    selected = selected or context_size(model)
     source = "CTX_SIZE override" if os.getenv("CTX_SIZE") else "automatic profile"
     print(f"Hardware profile: VRAM {vram or 'unknown'} MiB, RAM {ram or 'unknown'} MiB")
     print(f"Context window: {selected} tokens ({source})")
@@ -698,12 +698,13 @@ def main() -> None:
     ensure_default_models()
     model, mmproj = resolve_models()
     llama = cuda_llama(model)
-    print_hardware_profile(model)
+    ctx = context_size(model, mmproj)
+    print_hardware_profile(model, ctx)
 
     if not port_open(LLAMA_PORT):
         server_args = [
             llama, "-m", model, "--alias", model_id(model), "--host", "127.0.0.1",
-            "--port", str(LLAMA_PORT), "--ctx-size", str(context_size(model)), "--parallel", "1",
+            "--port", str(LLAMA_PORT), "--ctx-size", str(ctx), "--parallel", "1",
             *llama_memory_args(),
             "--jinja", "--ui", *llama_model_args(model),
         ]
