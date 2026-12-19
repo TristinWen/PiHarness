@@ -87,9 +87,12 @@ function python(script: string, args: string[], signal?: AbortSignal, timeoutMs 
     const child = spawn("py.exe", ["-3.11", path.join(ROOT, "scripts", script), ...args], {
       cwd: ROOT, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
     });
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    let timedOut = false;
     let stdout = "";
     let stderr = "";
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
     const abort = () => child.kill();
     signal?.addEventListener("abort", abort, { once: true });
     child.stdout.on("data", chunk => { stdout += chunk.toString("utf8"); });
@@ -98,6 +101,7 @@ function python(script: string, args: string[], signal?: AbortSignal, timeoutMs 
     child.on("close", code => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
+      if (timedOut) return reject(new Error(script + " timed out after " + timeoutMs + " ms"));
       if (code !== 0) return reject(new Error(stderr.trim() || stdout.trim() || `${script} exited with ${code}`));
       try { resolve(JSON.parse(stdout)); }
       catch { reject(new Error(`${script} returned invalid JSON: ${stdout.slice(-1000)}`)); }
@@ -163,6 +167,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool(webfetch);
   pi.registerTool(documentRead);
 
+  const failedTargets = new Map<string, number>();
   let lastFailed = "";
   let consecutiveFailures = 0;
   let toolCallsThisRequest = 0;
@@ -171,6 +176,9 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("before_agent_start", () => {
     toolCallsThisRequest = 0;
+    lastFailed = "";
+    consecutiveFailures = 0;
+    failedTargets.clear();
   });
 
   pi.on("session_before_compact", event => durableCompaction(event));
@@ -201,14 +209,19 @@ export default function (pi: ExtensionAPI) {
       }
     }
     if (event.toolName === "edit") {
-      const oldText = typeof event.input?.oldText === "string" ? event.input.oldText : "";
-      const newText = typeof event.input?.newText === "string" ? event.input.newText : "";
-      if (oldText.length + newText.length > MAX_FILE_MUTATION_CHARS) {
+      const input = event.input as { edits?: { oldText?: string; newText?: string }[]; oldText?: string; newText?: string };
+      const edits = Array.isArray(input.edits) ? input.edits : [input];
+      const size = edits.reduce((sum, edit) => sum + (edit.oldText?.length ?? 0) + (edit.newText?.length ?? 0), 0);
+      if (size > MAX_FILE_MUTATION_CHARS) {
         return {
           block: true,
-          reason: `This edit contains ${oldText.length + newText.length} characters. Split it into focused edits below ${MAX_FILE_MUTATION_CHARS} characters and verify each edit.`,
+          reason: `This edit contains ${size} characters. Split it into focused edits below ${MAX_FILE_MUTATION_CHARS} characters and verify each edit.`,
         };
       }
+    }
+    const file = typeof event.input.path === "string" ? event.input.path : "";
+    if (file && event.toolName === "edit" && (failedTargets.get(file) ?? 0) >= 3) {
+      return { block: true, reason: "Three edits failed on this file. Read the target again before editing." };
     }
     const current = signature(event.toolName, event.input);
     if (current === lastFailed && consecutiveFailures >= 2) {
@@ -221,6 +234,12 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_result", event => {
     const current = signature(event.toolName, event.input);
+    const file = typeof event.input.path === "string" ? event.input.path : "";
+    if (file && event.toolName === "edit" && event.isError) {
+      failedTargets.set(file, (failedTargets.get(file) ?? 0) + 1);
+    } else if (file && !event.isError && ["read", "edit"].includes(event.toolName)) {
+      failedTargets.delete(file);
+    }
     if (event.isError) {
       consecutiveFailures = current === lastFailed ? consecutiveFailures + 1 : 1;
       lastFailed = current;
