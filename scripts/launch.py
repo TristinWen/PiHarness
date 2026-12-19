@@ -75,7 +75,10 @@ def main() -> None:
         mode = input("Select (default 1): ").strip() or "1"
     else:
         raise ValueError("Unknown launcher arguments")
-    raise SystemExit(LaunchPlan(model, projector, mode).run())
+    status = LaunchPlan(model, projector, mode).run()
+    if "--configured" in sys.argv and (mode == "5" or status):
+        input("Press Enter to close...")
+    raise SystemExit(status)
 
 
 if __name__ == "__main__":
@@ -86,4 +89,6 @@ if __name__ == "__main__":
         raise SystemExit(1)
     except Exception as error:
         print(f"\n[ERROR] {error}")
+        if "--configured" in sys.argv:
+            input("Press Enter to close...")
         raise SystemExit(1)

@@ -43,8 +43,8 @@ def pi_workspace() -> Path:
     return folder
 
 
-def pi_data_dir() -> Path:
-    folder = pi_workspace()
+def pi_data_dir(workspace: Path | None = None) -> Path:
+    folder = workspace.resolve() if workspace else pi_workspace()
     if folder == ROOT:
         return PI_DATA
     key = hashlib.sha256(os.path.normcase(str(folder)).encode()).hexdigest()[:20]

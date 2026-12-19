@@ -1,0 +1,97 @@
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from piharness import desktop_runtime as backend, config
+from piharness.launcher import LaunchPlan
+
+
+class DesktopTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.model = self.folder / "example.gguf"
+        self.model.touch()
+        self.enterContext(patch.object(config, "MODELS", self.folder))
+        self.enterContext(patch.object(config, "LOCAL", self.folder / "local"))
+        self.enterContext(patch.object(backend, "PREFERENCES", self.folder / "desktop.json"))
+        self.enterContext(patch.dict(os.environ, PIHARNESS_WORKSPACE=str(self.folder), CTX_SIZE="8192"))
+
+    def test_launch_profile_is_child_local(self):
+        plan = LaunchPlan(self.model, None, "2")
+        profile = next(iter(backend.PROFILES))
+        env = backend.launch_environment(plan, self.folder, profile, "")
+        self.assertNotIn("CTX_SIZE", env)
+        self.assertEqual(os.getenv("CTX_SIZE"), "8192")
+        self.assertEqual(env["PIHARNESS_MODE"], "2")
+        self.assertEqual(env["PIHARNESS_MODEL"], str(self.model))
+        with self.assertRaises(ValueError):
+            backend.launch_environment(plan, self.folder, profile, "-1")
+
+    def test_settings_and_workspaces(self):
+        backend.save({"workspace": str(self.folder)})
+        self.assertEqual(backend.settings()["workspace"], str(self.folder))
+        self.assertEqual(config.pi_data_dir(self.folder), config.pi_data_dir())
+        backend.PREFERENCES.write_text("{")
+        self.assertEqual(backend.settings(), {})
+
+    def test_no_unverified_inference_requests(self):
+        with patch.object(backend.runtime, "port_open", return_value=True), \
+                patch.object(backend, "service", side_effect=RuntimeError), \
+                patch.object(backend.http.client, "HTTPConnection") as http:
+            with self.assertRaises(RuntimeError):
+                backend.answer("demo", [{"text": "private"}])
+            http.assert_not_called()
+
+    def test_desktop_navigation_and_document_actions(self):
+        try:
+            from piharness import desktop
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        try:
+            app = desktop.Center(False)
+        except desktop.tk.TclError as exc:
+            if "display" in str(exc):
+                self.skipTest(str(exc))
+            raise
+        app.withdraw()
+        self.addCleanup(app.destroy)
+        errors = []
+        app.report_callback_exception = lambda *args: errors.append(str(args[1]))
+        self.enterContext(patch.object(desktop.messagebox, "showerror", side_effect=lambda *a, **k: errors.append(a)))
+        def wait():
+            until = time.monotonic() + 8
+            while app.busy and time.monotonic() < until:
+                app.update()
+                time.sleep(.02)
+            self.assertFalse(app.busy)
+            self.assertFalse(errors)
+
+        for i in [2, 3, 0, 1]:
+            app.show(i)
+            app.update()
+            self.assertEqual(app.current, i)
+            wait()
+        source = self.folder / "test.md"
+        source.write_text("本地知识库 示例", "utf8")
+        with patch.object(desktop.filedialog, "askopenfilenames", return_value=[str(source)]):
+            app.add_docs()
+            wait()
+        app.query.insert(0, "知识库")
+        app.search()
+        wait()
+        self.assertIn("test.md", app.results.get("1.0", "end"))
+        app.docs.selection_set(app.docs.get_children()[0])
+        with patch.object(desktop.messagebox, "askyesno", return_value=True):
+            app.remove_doc()
+            wait()
+        self.assertEqual(app.docs.get_children(), ())
+        self.assertTrue(source.exists())
+        app.show(0)
+        with patch.object(backend, "start_console") as start:
+            app.launch(False)
+            self.assertEqual(start.call_args.args[0]["PIHARNESS_MODEL"], str(self.model))

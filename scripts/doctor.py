@@ -44,7 +44,7 @@ def inspect() -> int:
         check(f"{package} {version}", version == expected, f"Tested version {expected}")
     for name in ("settings.json", "models.json"):
         try:
-            launch_pi.read_object(platform.PI_DATA / name)
+            launch_pi.read_object(platform.pi_data_dir() / name)
         except (ValueError, OSError) as error:
             check(name, False, str(error))
     for package in ("ddgs", "pypdf", "pypdfium2"):

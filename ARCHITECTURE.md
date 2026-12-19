@@ -11,6 +11,8 @@ The desktop and terminal are adapters. Shared Python code lives in `scripts/piha
 | services | Local server startup, retries, reuse, ownership and cleanup |
 | benchmark | Measurements and per-model profiles |
 | launcher | Mode registry, selection validation, child environment and dispatch |
+| knowledge | Workspace-local indexing, document lifecycle and source retrieval |
+| desktop_runtime, desktop | Process and service actions, verified local question answering, native Tk views |
 | api | Shared imports for adapters and the legacy deployment entry point |
 
 Both front ends construct a LaunchPlan. The terminal runs it directly. A desktop launch passes its environment to a separate Python process running `scripts/launch.py --configured` so each interactive session has its own console and process environment. Model selection is resolved again before dispatch. Do not run slow operations in the UI event loop.

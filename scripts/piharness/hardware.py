@@ -4,12 +4,14 @@ import ctypes
 import os
 import subprocess
 
+from .config import CREATE_NO_WINDOW
+
 
 def gpu_memory_mb() -> int:
     try:
         result = subprocess.run(
             ["nvidia-smi.exe", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-            check=True, capture_output=True, text=True, timeout=10,
+            check=True, capture_output=True, text=True, timeout=10, creationflags=CREATE_NO_WINDOW,
         )
         return int(result.stdout.strip().splitlines()[0])
     except (OSError, ValueError, subprocess.SubprocessError, IndexError):
@@ -60,7 +62,7 @@ def gpu_free_memory_mb() -> int:
     try:
         result = subprocess.run(
             ["nvidia-smi.exe", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-            check=True, capture_output=True, text=True, timeout=10,
+            check=True, capture_output=True, text=True, timeout=10, creationflags=CREATE_NO_WINDOW,
         )
         return int(result.stdout.strip().splitlines()[0])
     except (OSError, ValueError, subprocess.SubprocessError, IndexError):

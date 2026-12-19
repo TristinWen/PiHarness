@@ -3,6 +3,7 @@ import time
 import urllib.request
 import webbrowser
 
+from piharness.runtime import port_open
 from piharness.services import ensure_proxy, cleanup, selected_models, start_selected_server
 
 CHAT_URL = "http://127.0.0.1:18081/"
@@ -29,18 +30,18 @@ def show_ui() -> None:
     print(f"[OK] Native UI with automatic memory: {CHAT_URL}")
     print("Original llama.cpp UI | GPU ON | Thinking OFF | Auto compaction")
     webbrowser.open(CHAT_URL)
-    try:
-        while True:
-            time.sleep(1)
-    except KeyboardInterrupt:
-        print("\nStopping...")
+    while port_open(18081):
+        time.sleep(1)
+    # The desktop stopped just the proxy. Leave the shared model available.
 
 
 if __name__ == "__main__":
     try:
         main()
+    except KeyboardInterrupt:
+        cleanup()
+        print("\nStopping...")
     except Exception as error:
+        cleanup()
         print(f"\n[ERROR] {error}")
         sys.exit(1)
-    finally:
-        cleanup()
