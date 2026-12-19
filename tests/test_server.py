@@ -117,3 +117,12 @@ class ServerTests(unittest.TestCase):
             self.assertTrue(server.check_listener(41, self.model))
             self.assertIn("-Projector", run.call_args.args[0])
             self.assertEqual(run.call_count, 2)
+
+    def test_probe_uses_short_connect_and_separate_read_timeout(self):
+        with patch.object(server.http.client, "HTTPConnection") as factory:
+            connection = factory.return_value
+            connection.getresponse.return_value.status = 503
+            self.assertIsNone(server._probe("/health"))
+            self.assertLess(factory.call_args.kwargs["timeout"], .5)
+            connection.sock.settimeout.assert_called_once_with(2)
+            connection.close.assert_called_once()

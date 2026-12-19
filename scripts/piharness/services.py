@@ -7,8 +7,8 @@ import os
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
+import http.client
+from contextlib import closing
 from pathlib import Path
 
 from . import api as platform
@@ -24,23 +24,33 @@ def selected_models() -> tuple[Path, Path | None]:
     return platform.resolve_models()
 
 
+def _probe(path):
+    # Keep refusal latency short on Windows without shortening the response deadline.
+    with closing(http.client.HTTPConnection("127.0.0.1", platform.LLAMA_PORT, timeout=.12)) as conn:
+        conn.connect()
+        conn.sock.settimeout(2)
+        conn.request("GET", path)
+        response = conn.getresponse()
+        if response.status != 200:
+            return None
+        return json.load(response) if path == "/props" else True
+
+
 def healthy() -> bool:
     try:
-        with urllib.request.urlopen(SERVER_URL + "/health", timeout=2) as response:
-            return response.status == 200
-    except Exception:
+        return _probe("/health") is True
+    except (OSError, http.client.HTTPException):
         return False
 
 
 def active_state():
     try:
-        with urllib.request.urlopen(SERVER_URL + "/props", timeout=2) as response:
-            props = json.load(response)
+        props = _probe("/props")
         value = props.get("model_path")
         vision = bool(props.get("modalities", {}).get("vision"))
         context = int(props.get("default_generation_settings", {}).get("n_ctx", 0))
         return Path(value).resolve() if value else None, (vision, context)
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (OSError, http.client.HTTPException, ValueError, TypeError, AttributeError):
         return None, None
 
 
@@ -94,6 +104,10 @@ def stop_owned_server() -> None:
     result = subprocess.run(service_command() + ["-Stop"])
     if result.returncode:
         raise RuntimeError(f"Port {platform.LLAMA_PORT} belongs to another program; refusing to stop it.")
+    _wait_for_stop()
+
+
+def _wait_for_stop():
     for _ in range(30):
         if not platform.port_open(platform.LLAMA_PORT):
             return
@@ -112,18 +126,22 @@ def fit_cache(model, projector, binary, context):
     return platform.LOGS.parent / "fits" / (key + ".json")
 
 
-def start_selected_server(model: Path, projector: Path | None, *, benchmark_context: int | None = None) -> int:
+def _load(model, projector, benchmark_context=None):
     global server_process
+    server_process = None
+    try:
+        ctx = _start(model, projector, benchmark_context)
+        lifecycle.event(platform.LOGS, "ready", str(ctx))
+        return ctx
+    except BaseException as error:
+        cleanup()
+        lifecycle.event(platform.LOGS, "failed", type(error).__name__, logging.ERROR)
+        raise
+
+
+def start_selected_server(model: Path, projector: Path | None, *, benchmark_context: int | None = None) -> int:
     with lifecycle.transition(platform.LOGS):
-        server_process = None
-        try:
-            ctx = _start(model, projector, benchmark_context)
-            lifecycle.event(platform.LOGS, "ready", str(ctx))
-            return ctx
-        except BaseException as error:
-            cleanup()
-            lifecycle.event(platform.LOGS, "failed", type(error).__name__, logging.ERROR)
-            raise
+        return _load(model, projector, benchmark_context)
 
 
 def restart():
@@ -136,20 +154,9 @@ def restart():
                 or not check_listener(int(state["pid"]), projector)):
             raise RuntimeError("Could not verify the current model configuration")
         subprocess.run(service_command() + ["-ExpectedProcess", str(state["pid"]), "-Stop"], check=True)
-        for _ in range(30):
-            if not platform.port_open(platform.LLAMA_PORT):
-                break
-            time.sleep(.2)
-        else:
-            raise RuntimeError("Model is still stopping")
+        _wait_for_stop()
         os.environ.update(CTX_SIZE=str(state["actual"]), PIHARNESS_AUTO_CTX="0")
-        try:
-            ctx = _start(model, projector, None)
-            lifecycle.event(platform.LOGS, "ready", str(ctx))
-        except BaseException as error:
-            cleanup()
-            lifecycle.event(platform.LOGS, "failed", type(error).__name__, logging.ERROR)
-            raise
+        _load(model, projector)
 
 
 def _start(model: Path, projector: Path | None, benchmark_context: int | None) -> int:
@@ -258,7 +265,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
                 print()
                 break
             print(".", end="", flush=True)
-            time.sleep(1)
+            time.sleep(.25)
         if server_process.poll() is None:
             raise TimeoutError("Model loading exceeded five minutes.")
         with log_path.open("rb") as stream:
