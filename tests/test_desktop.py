@@ -21,6 +21,15 @@ class DesktopTests(unittest.TestCase):
         self.enterContext(patch.object(backend, "PREFERENCES", self.folder / "desktop.json"))
         self.enterContext(patch.dict(os.environ, PIHARNESS_WORKSPACE=str(self.folder), CTX_SIZE="8192"))
 
+    def test_streaming_and_cancellation(self):
+        from piharness.engines import decode_stream
+        data = [b'data: {"choices":[{"delta":{"content":"Hi"}}]}', b'data: [DONE]']
+        chunks = []
+        self.assertEqual(decode_stream(data, chunks.append, lambda: False), "Hi")
+        self.assertEqual(chunks, ["Hi"])
+        with self.assertRaises(InterruptedError):
+            decode_stream(data, chunks.append, lambda: True)
+
     def test_monitor_reads_properties_once(self):
         with patch.object(backend.runtime, "port_open", return_value=True), \
                 patch.object(backend.hardware, "gpu_memory", return_value=(1, 2)), \

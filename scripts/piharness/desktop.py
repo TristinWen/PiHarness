@@ -507,11 +507,21 @@ class Center(tk.Tk):
         if not query:
             return self.clear_results()
         library = self.library
+        def append(text):
+            self.results.configure(state="normal")
+            self.results.insert("end", text)
+            self.results.see("end")
+            self.results.configure(state="disabled")
+
+        if ask and "library" not in self.busy:
+            self.display(self.results, "")
+
         def retrieve():
             hits = library.search(query, 3 if ask else 10)
             if ask and hits:
                 hits = list(excerpts(query, hits))
-                return hits, backend.answer(query, hits, self.language)
+                return hits, backend.answer(query, hits, self.language,
+                                            lambda t: self.events.put(("progress", append, t, None)), self.cancel.is_set)
             return hits, None
         def render(result):
             hits, reply = result
@@ -523,10 +533,32 @@ class Center(tk.Tk):
                 self.results.insert("end", reply + "\n\n")
             for n, hit in enumerate(hits, 1):
                 pos = self.tr("第 {} 页", hit['page']) if hit["page"] else self.tr("第 {} 行起", hit['line'])
-                self.results.insert("end", f"[{n}]  {hit['path']}   ·   {pos}\n", "ref")
+                tag = f"source{n}"
+                self.results.tag_configure(tag, underline=True)
+                self.results.tag_bind(tag, "<Button-1>", lambda _, h=hit: self.preview(h))
+                self.results.insert("end", f"[{n}]  {hit['path']}   ·   {pos}\n", ("ref", tag))
                 self.results.insert("end", hit["text"].strip() + "\n\n")
             self.results.configure(state="disabled")
         self.submit("library", retrieve, render, self.tr("正在检索并请求本机模型…") if ask else self.tr("正在检索…"))
+
+    def preview(self, hit):
+        from .knowledge import pages, MAX_BYTES
+        path = Path(hit["path"])
+        def read():
+            if path.stat().st_size > MAX_BYTES:
+                raise ValueError("Source too large")
+            return next(text for page, text in pages(path, path.read_bytes()) if page == hit["page"])
+        def show(text):
+            window = tk.Toplevel(self)
+            window.title(f"{path.name} · {hit['page'] or hit['line']}")
+            window.geometry("780x540")
+            box = self.text_box(window)
+            self.display(box, text)
+            start = box.search(hit["text"], f"{hit['line']}.0", stopindex="end", exact=True)
+            if start:
+                box.tag_add("ref", start, f"{start}+{len(hit['text'])}c")
+            box.see(start or f"{hit['line']}.0")
+        self.submit("library", read, show)
 
     def build_services(self):
         page = self.pages[2]
