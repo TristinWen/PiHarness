@@ -1,0 +1,62 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from piharness.knowledge import Library
+
+
+class KnowledgeTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.lib = Library(self.root)
+        self.file = self.root / "使用说明.md"
+        self.file.write_text("显存预算\nGPU Memory Allocation\n" + "模型参数\n" * 200 + "checkpoint", "utf8")
+
+    def test_unicode_boundaries_and_isolation(self):
+        self.lib.add(self.file)
+        self.assertEqual(self.lib.search("显存预算")[0]["path"], str(self.file))
+        self.assertIn("GPU", self.lib.search("gpu MEMORY")[0]["text"])
+        self.assertGreater(self.lib.search("checkpoint")[0]["line"], 1)
+        self.assertEqual(self.lib.search('"""*'), [])
+        self.assertEqual(Library(self.root / "other").search("显存预算"), [])
+
+    def test_incremental_update_and_remove(self):
+        doc = self.lib.add(self.file)
+        self.assertEqual(self.lib.add(self.file)["status"], "unchanged")
+        self.file.write_text("replacement", "utf8")
+        self.assertEqual(self.lib.refresh()[0]["status"], "updated")
+        self.assertFalse(self.lib.search("gpu"))
+        self.assertEqual(len(self.lib.documents()), 1)
+        self.assertTrue(self.lib.remove(doc["id"]))
+        self.assertFalse(self.lib.search("replacement"))
+        self.assertTrue(self.file.exists())
+
+    def test_failed_refresh_preserves_last_good_index(self):
+        self.lib.add(self.file)
+        self.file.write_bytes(b"")
+        self.assertIn("error", self.lib.refresh()[0])
+        self.assertTrue(self.lib.search("GPU"))
+        self.file.unlink()
+        self.assertIn("error", self.lib.refresh()[0])
+        self.assertEqual(len(self.lib.documents()), 1)
+
+    def test_page_citation(self):
+        with patch("piharness.knowledge.pages", return_value=[(1, "intro"), (2, "appendix")]):
+            self.lib.add(self.file)
+        self.assertEqual(self.lib.search("appendix")[0]["page"], 2)
+
+    def test_command_transport(self):
+        shutil.copytree(SCRIPTS / "piharness", self.root / "scripts/piharness")
+        cli = shutil.copy(SCRIPTS / "knowledge.py", self.root / "scripts")
+        command = [sys.executable, "-B", cli]
+        subprocess.check_output([*command, "add", str(self.file)])
+        hits = json.loads(subprocess.check_output([*command, "search", "--limit", "1", "--", "模型参数"]))
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["path"], str(self.file))

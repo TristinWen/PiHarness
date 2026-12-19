@@ -1,0 +1,165 @@
+"""Workspace-local full-text retrieval. Only explicitly added files are read."""
+from contextlib import closing, contextmanager
+import hashlib
+from io import BytesIO
+from pathlib import Path
+import re
+import sqlite3
+import unicodedata
+
+from .config import pi_data_dir
+
+EXTENSIONS = {".md", ".txt", ".pdf", ".csv", ".json", ".py", ".js", ".ts", ".html",
+              ".xml", ".rst", ".log", ".yaml", ".yml", ".toml", ".sql", ".ps1"}
+HAN = r"[\u3400-\u9fff\uf900-\ufaff]"
+WORDS = re.compile(HAN + r"+|(?:(?!" + HAN + r")[^\W_])+")
+MAX_BYTES = 32 * 1024 * 1024
+
+
+def terms(text: str, *, query=False):
+    for match in WORDS.finditer(unicodedata.normalize("NFKC", text).casefold()):
+        word = match.group()
+        if re.match(HAN, word):
+            if not query or len(word) == 1:
+                yield from word
+            for i in range(len(word) - 1):
+                yield word[i:i + 2]
+        else:
+            yield word[:80]
+
+
+def pages(path: Path, raw: bytes):
+    if path.suffix.lower() == ".pdf":
+        try:
+            from pypdf import PdfReader
+        except ImportError as exc:
+            raise ValueError("PDF 需要 pypdf，请运行 py -3.11 -m pip install pypdf") from exc
+        reader = PdfReader(BytesIO(raw))
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise ValueError("PDF 已加密")
+        for page, item in enumerate(reader.pages, 1):
+            yield page, item.extract_text() or ""
+    else:
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            text = raw.decode("utf-16")
+        else:
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("gb18030")
+        if "\x00" in text:
+            raise ValueError("无法索引二进制文件")
+        yield 0, text
+
+
+def chunks(text: str):
+    start, line = 0, 1
+    while start < len(text):
+        end = min(start + 850, len(text))
+        if end < len(text):
+            boundary = text.rfind("\n", start + 450, end)
+            if boundary > start:
+                end = boundary + 1
+        body = text[start:end]
+        if body.strip():
+            yield line, body
+        if end == len(text):
+            break
+        following = end - 110
+        line += text.count("\n", start, following)
+        start = following
+
+
+class Library:
+    def __init__(self, directory: Path | None = None):
+        self.path = (directory or pi_data_dir()) / "knowledge.sqlite3"
+
+    @contextmanager
+    def connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path, timeout=10)) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS documents (
+                    id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, digest TEXT NOT NULL,
+                    size INTEGER NOT NULL, updated TEXT DEFAULT CURRENT_TIMESTAMP, parts INTEGER DEFAULT 0
+                );
+                CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(
+                    title, terms, doc UNINDEXED, page UNINDEXED, line UNINDEXED, body UNINDEXED
+                );
+            """)
+            with db:
+                yield db
+
+    def documents(self):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute("SELECT id,path,size,updated,parts FROM documents ORDER BY path")]
+
+    def add(self, source: Path):
+        path = source.expanduser().resolve(strict=True)
+        if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
+            raise ValueError("不支持的文档格式")
+        if path.stat().st_size > MAX_BYTES:
+            raise ValueError("单个文件不能超过 32 MiB")
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        key = str(path)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("SELECT * FROM documents WHERE path=?", (key,)).fetchone()
+            if old and old["digest"] == digest:
+                return {"id": old["id"], "parts": old["parts"], "status": "unchanged"}
+            if old:
+                doc = old["id"]
+                db.execute("DELETE FROM passages WHERE doc=?", (doc,))
+            else:
+                doc = db.execute("INSERT INTO documents(path,digest,size) VALUES (?,?,?)",
+                                 (key, digest, len(raw))).lastrowid
+            count = 0
+            title = " ".join(terms(path.stem))
+            for page, text in pages(path, raw):
+                for line, body in chunks(text):
+                    index = " ".join(terms(body))
+                    if not index:
+                        continue
+                    db.execute("INSERT INTO passages VALUES (?,?,?,?,?,?)",
+                               (title, index, doc, page, line, body))
+                    count += 1
+            if not count:
+                raise ValueError("没有可检索的文本，扫描件需要先做 OCR")
+            db.execute("UPDATE documents SET digest=?,size=?,updated=CURRENT_TIMESTAMP,parts=? WHERE id=?",
+                       (digest, len(raw), count, doc))
+        return {"id": doc, "parts": count, "status": "updated" if old else "added"}
+
+    def remove(self, doc: int):
+        with self.connect() as db:
+            db.execute("DELETE FROM passages WHERE doc=?", (doc,))
+            return db.execute("DELETE FROM documents WHERE id=?", (doc,)).rowcount == 1
+
+    def refresh(self):
+        results = []
+        for item in self.documents():
+            try:
+                results.append({"path": item["path"], **self.add(Path(item["path"]))})
+            except Exception as error:
+                results.append({"path": item["path"], "error": str(error)})
+        return results
+
+    def search(self, query: str, limit: int = 5):
+        words = list(dict.fromkeys(terms(query[:500], query=True)))[:32]
+        if not words:
+            return []
+        # Quote each term so FTS syntax is never interpreted as a user command.
+        quoted = ['"' + word + '"' for word in words]
+        sql = """
+            SELECT d.id,d.path,p.page,p.line,p.body AS text
+            FROM passages p JOIN documents d ON d.id=p.doc
+            WHERE passages MATCH ?
+            ORDER BY bm25(passages, 1.8, 1), p.rowid LIMIT ?
+        """
+        with self.connect() as db:
+            size = max(1, min(20, limit))
+            rows = db.execute(sql, (" AND ".join(quoted), size)).fetchall()
+            if not rows and len(words) > 1:
+                rows = db.execute(sql, (" OR ".join(quoted), size)).fetchall()
+            return [dict(row) for row in rows]

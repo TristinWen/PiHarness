@@ -11,7 +11,8 @@ registerHooks({
 });
 const { default: extension } = await import("../pi-extensions/piharness-tools.ts");
 const hooks = {};
-extension({ registerTool() {}, on(name, callback) { hooks[name] = callback; } });
+const tools = new Map();
+extension({ registerTool(tool) { tools.set(tool.name, tool); }, on(name, callback) { hooks[name] = callback; } });
 
 test("aggregate nested edits and reset failure guards after reading", () => {
   const edit = { toolName: "edit", input: { path: "demo", edits: [{ newText: "x".repeat(6001) }, { oldText: "x".repeat(6000) }] } };
@@ -39,4 +40,9 @@ test("keep the original goal and failed steps across repeated compaction", () =>
     assert.ok(compaction.summary.length < 1600);
     previousSummary = compaction.summary;
   }
+});
+
+test("register local retrieval without index mutation tools", () => {
+  assert.equal(typeof tools.get("knowledge_search").execute, "function");
+  assert.deepEqual([...tools.keys()].filter(name => name.startsWith("knowledge_")), ["knowledge_search"]);
 });

@@ -67,6 +67,20 @@ $env:PIHARNESS_PROFILE = "measured"
 
 安装脚本校验 Node.js 24.20.0 Windows x64 ZIP 的 SHA-256，固定 Pi Agent 0.85.1 和 Pi Web 0.9.1。Pi Web 依赖该版本的工作目录补丁。安装在独立目录验证后切换，原安装保留在 `.local/`。需要回滚时，先关闭相关服务，使用安装输出中的备份目录，例如 `py -3.11 scripts/runtime_swap.py pi .local/pi.backup-实际编号`。Web 使用 `pi-web` 和对应的备份。
 
+## 本地知识库
+
+仅导入主动选择的文件，索引按工作区隔离。支持 Markdown、文本、CSV、JSON、常用代码和含文字的 PDF。单文件上限 32 MiB，PDF 需要安装 pypdf，扫描件需先做 OCR。检索使用 SQLite FTS5、中文单字与双字切分和 BM25 排序，无需向量模型或联网。优先查找包含全部关键词的片段，无结果时放宽到任意关键词。
+
+在项目目录执行以下命令。移除前先用 list 查看实际编号。
+
+    py -3.11 scripts/knowledge.py add README.md ARCHITECTURE.md
+    py -3.11 scripts/knowledge.py search "显存 预算"
+    py -3.11 scripts/knowledge.py list
+    py -3.11 scripts/knowledge.py refresh
+    py -3.11 scripts/knowledge.py remove 1
+
+Pi CLI 和 Pi Web 的新会话可以调用 knowledge_search。例如输入“请用 knowledge_search 检索显存预算，引用来源文件和页码或起始行号”。原生 Llama 界面没有 Pi 工具。索引以明文保存在 Pi 数据目录的 knowledge.sqlite3。刷新失败时保留最近一次成功导入的内容，移除只清除索引中的记录，原文件不变。检索片段会进入当前模型的对话上下文。
+
 ## 开发验证
 
 ```powershell

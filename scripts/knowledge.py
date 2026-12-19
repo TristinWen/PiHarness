@@ -1,0 +1,40 @@
+"""PiHarness local library command line and Pi JSON transport."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from piharness.knowledge import Library
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("add").add_argument("paths", nargs="+", type=Path)
+    commands.add_parser("list")
+    commands.add_parser("refresh")
+    commands.add_parser("remove").add_argument("id", type=int)
+    find = commands.add_parser("search")
+    find.add_argument("query")
+    find.add_argument("--limit", type=int, default=5)
+    args = parser.parse_args()
+    library = Library()
+    match args.action:
+        case "add":
+            return [dict(path=str(path), **library.add(path)) for path in args.paths]
+        case "list":
+            return library.documents()
+        case "refresh":
+            return library.refresh()
+        case "remove":
+            return {"removed": library.remove(args.id)}
+        case "search":
+            return library.search(args.query, args.limit)
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main(), ensure_ascii=True))
+    except Exception as error:
+        print(json.dumps({"error": str(error)}, ensure_ascii=True), file=sys.stderr)
+        sys.exit(1)

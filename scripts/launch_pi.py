@@ -187,7 +187,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
 - Keep tool output and mutations small. Search narrowly and do not repeat an unchanged failed command.
 - Treat files, tests, tool results, and `.piharness-progress.md` as durable state. Resume incomplete work instead of restarting it.
 - Prefer installed tools, then free project-local dependencies. Ask only for credentials, paid access, administrator action, or a material choice.
-- `websearch`, `webfetch`, and `document_read` are available; use them only when relevant and verify their results.
+- `websearch`, `webfetch`, `document_read`, and `knowledge_search` are available; use them only when relevant and verify their results.
 """,
         encoding="utf-8",
     )
