@@ -136,9 +136,25 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
   assert.equal(second.session.messages.length, 1);
   assert.match(await second.run("save"), /Handoff saved/);
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).handoff, JSON.parse(saved).handoff);
-  writeFileSync(file, "{");
-  assert.match(await second.run("resume"), /接力失败/);
-  assert.equal(second.session.messages.length, 1);
+
+  // A record saved with older redaction rules may contain credentials and extra fields.
+  const legacy = JSON.parse(saved);
+  legacy.handoff.next = "Check --token ExampleSecret";
+  legacy.handoff.debug = "raw output";
+  writeFileSync(file, JSON.stringify(legacy));
+  const other = await open("model-three");
+  await other.run("resume");
+  const entry = other.session.sessionManager.getLeafEntry();
+  assert.equal(entry.type, "custom_message");
+  assert.doesNotMatch(JSON.stringify(entry), /ExampleSecret|raw output/);
+  assert.equal(entry.details.handoff.next, "Check [redacted]");
+
+  for (const invalid of ["{", JSON.stringify({ ...legacy, id: "not-an-id" }),
+    JSON.stringify({ ...legacy, stamps: [{}] }), JSON.stringify({ ...legacy, workspace: "different" })]) {
+    writeFileSync(file, invalid);
+    assert.match(await second.run("resume"), /接力失败/);
+    assert.equal(second.session.messages.length, 1);
+  }
   assert.match(await second.run("clear"), /handoff cleared/);
   assert.equal(existsSync(file), false);
   assert.match(await second.run("show"), /暂无接力/);

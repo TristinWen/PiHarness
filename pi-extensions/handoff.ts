@@ -174,10 +174,17 @@ function readRecord(file: string, workspace: string): RecordV1 {
   const data = record?.handoff;
   if (record?.schema !== 1 || record.workspace !== workspace || !data ||
       ![record.id, record.saved, record.model, data.goal, data.progress, data.next].every(v => typeof v === "string") ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(record.id) ||
       ![data.files, data.failures].every(a => Array.isArray(a) && a.every(v => typeof v === "string")) ||
       data.files.length > 16 || data.failures.length > 5 || !Array.isArray(record.stamps) ||
-      record.stamps.length !== data.files.length) throw new Error("Invalid project handoff");
-  return record;
+      !record.stamps.every(s => s === null || typeof s === "string")) throw new Error("Invalid project handoff");
+  // Pi persists custom message details as well as visible text. Reapply current field
+  // selection and redaction to older records before either can reach a session.
+  const entry = { type: "custom_message", customType: "piharness-handoff", details: { handoff: data } };
+  const handoff = buildHandoff([entry], data.next);
+  if (record.stamps.length !== data.files.length || handoff.files.length !== data.files.length)
+    throw new Error("Invalid project handoff");
+  return { ...record, handoff };
 }
 
 export function registerHandoff(pi: ExtensionAPI, root: string) {
