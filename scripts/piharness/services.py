@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing, contextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from . import api as platform, lifecycle, listener, planning
@@ -114,11 +115,11 @@ def _wait_for_stop():
     raise RuntimeError("The previous llama-server did not stop.")
 
 
-def _load(model, projector, benchmark_context=None):
+def _load(model, projector, benchmark_context=None, *, resume=None):
     global server_process
     server_process = None
     try:
-        ctx = _start(model, projector, benchmark_context)
+        ctx = _start(model, projector, benchmark_context, resume)
         lifecycle.event(platform.LOGS, "ready", str(ctx))
         return ctx
     except BaseException as error:
@@ -159,34 +160,38 @@ def restart():
                 or active != (bool(projector), state["actual"]) or (projector and not projector.is_file())
                 or not check_listener(int(state["pid"]), projector)):
             raise RuntimeError("Could not verify the current model configuration")
+        resume = (planning.InferencePolicy.saved(state), int(state["actual"]), int(state["requested"]))
         subprocess.run(service_command() + ["-ExpectedProcess", str(state["pid"]), "-Stop"], check=True)
         _wait_for_stop()
-        os.environ.update(CTX_SIZE=str(state["actual"]), PIHARNESS_AUTO_CTX="0")
-        _load(model, projector)
+        _load(model, projector, resume=resume)
 
 
-def _start(model: Path, projector: Path | None, benchmark_context: int | None) -> int:
+def _start(model: Path, projector: Path | None, benchmark_context: int | None, resume=None) -> int:
     global server_process, server_log
-    ctx = benchmark_context or platform.context_size(model, projector)
-    automatic = os.getenv("PIHARNESS_AUTO_CTX") == "1" or not os.getenv("CTX_SIZE")
-    if benchmark_context:
+    if resume:
+        policy, ctx, requested = resume
         automatic = False
-    mode = os.environ.get("PIHARNESS_PLANNED_PROFILE")
+    else:
+        policy = planning.InferencePolicy.current()
+        ctx = benchmark_context or platform.context_size(model, projector)
+        automatic = not benchmark_context and (os.getenv("PIHARNESS_AUTO_CTX") == "1" or not os.getenv("CTX_SIZE"))
+    mode = policy.plan
     state = platform.LOGS / "listener.json"
     if healthy():
-        if benchmark_context:
+        if benchmark_context or resume:
             raise RuntimeError("Model port already in use")
         try:
             saved = json.loads(state.read_text("utf8"))
             owner = int(saved["pid"])
-            requested = int(saved["requested"])
+            previous = planning.InferencePolicy.saved(saved)
+            previous_request = int(saved["requested"])
             actual = int(saved["actual"])
         except (OSError, ValueError, TypeError, KeyError):
-            owner = requested = actual = 0
+            owner = 0
         current, settings = active_state() if owner else (None, None)
-        same_plan = bool(owner and mode and saved.get("plan") == mode and ctx <= requested)
         if (owner and current == model and settings == (bool(projector), actual)
-                and (ctx == actual or (automatic and ctx <= requested) or same_plan)
+                and previous == policy
+                and (ctx == actual or ((automatic or mode) and ctx <= previous_request))
                 and check_listener(owner, projector)):
             print(f"[OK] Reusing llama-server with {model.name}")
             return actual
@@ -201,7 +206,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
     llama = platform.cuda_llama(model)
     platform.LOGS.mkdir(parents=True, exist_ok=True)
     headroom = planning.pressure(model, projector, ctx)
-    batch_args = planning.microbatch_args(headroom)
+    batch_args = policy.microbatch_args(headroom)
     cache = preferred = None
     if not benchmark_context and Path(llama).is_file():
         try:
@@ -209,7 +214,8 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
             preferred = read_settings(cache).get("profile")
         except (OSError, ValueError):
             cache = None
-    requested = ctx
+    if not resume:
+        requested = ctx
     profiles = planning.load_attempts(ctx, automatic, headroom, preferred)
     log_path = platform.LOGS / ("benchmark.log" if benchmark_context else "llama-server.log")
     for attempt, (label, fit_target, ctx) in enumerate(profiles, 1):
@@ -231,7 +237,8 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
             server_log.write(f"\n--- Retrying with {label} ---\n")
             server_log.flush()
         offset = log_path.stat().st_size
-        server_process = subprocess.Popen(command, cwd=ROOT, stdout=server_log, stderr=subprocess.STDOUT)
+        server_process = subprocess.Popen(command, cwd=ROOT, env=policy.environment(),
+                                          stdout=server_log, stderr=subprocess.STDOUT)
         print(f"Loading the selected model on GPU ({label})", end="", flush=True)
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline and server_process.poll() is None:
@@ -255,7 +262,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
                             write_settings(cache, {"profile": label, "context": ctx})
                         except OSError:
                             print("[WARN] Could not save load profile")
-                    write_json(state, {"pid": server_process.pid, "plan": mode, "requested": requested,
+                    write_json(state, {"pid": server_process.pid, **asdict(policy), "requested": requested,
                                        "actual": ctx, "model": str(model),
                                        "projector": str(projector) if projector else None})
                 server_log.close()

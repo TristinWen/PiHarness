@@ -1,4 +1,5 @@
 """Model identity and resource policy shared by all inference entry points."""
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -66,14 +67,45 @@ def pressure(model, projector, context):
     return free - (weights + kv) / 1024**2
 
 
-def microbatch_args(headroom):
-    if os.getenv("LLAMA_ARG_UBATCH"):
+@dataclass(frozen=True)
+class InferencePolicy:
+    """Stable launch choices, independent of memory consumed by an active model."""
+    plan: str | None
+    low: bool
+    ubatch: str | None
+
+    def __post_init__(self):
+        if self.ubatch is not None and (not isinstance(self.ubatch, str)
+                                        or not self.ubatch.isdecimal() or int(self.ubatch) <= 0):
+            raise ValueError("LLAMA_ARG_UBATCH must be a positive integer")
+
+    @classmethod
+    def current(cls):
+        plan = os.getenv("PIHARNESS_PLANNED_PROFILE") or None
+        low = (plan or os.getenv("PIHARNESS_PROFILE", "")).lower() == "low"
+        return cls(plan, low, os.getenv("LLAMA_ARG_UBATCH") or None)
+
+    @classmethod
+    def saved(cls, state):
+        plan = state.get("plan")
+        return cls(plan, state.get("low", plan == "low"), state.get("ubatch"))
+
+    def environment(self):
+        env = os.environ.copy()
+        if self.ubatch:
+            env["LLAMA_ARG_UBATCH"] = self.ubatch
+        else:
+            env.pop("LLAMA_ARG_UBATCH", None)
+        return env
+
+    def microbatch_args(self, headroom):
+        if self.ubatch:
+            return []
+        if self.low or headroom is not None and headroom < 256:
+            return ["--ubatch-size", "128"]
+        if headroom is not None and headroom < 768:
+            return ["--ubatch-size", "256"]
         return []
-    if os.getenv("PIHARNESS_PROFILE", "").lower() == "low" or headroom is not None and headroom < 256:
-        return ["--ubatch-size", "128"]
-    if headroom is not None and headroom < 768:
-        return ["--ubatch-size", "256"]
-    return []
 
 
 def load_attempts(context, automatic, headroom, preferred=None):

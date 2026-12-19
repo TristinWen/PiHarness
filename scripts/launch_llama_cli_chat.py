@@ -17,7 +17,7 @@ def main() -> int:
         "--model", str(model),
         "--ctx-size", str(ctx),
         *platform.llama_memory_args(),
-        *planning.microbatch_args(planning.pressure(model, projector, ctx)),
+        *planning.InferencePolicy.current().microbatch_args(planning.pressure(model, projector, ctx)),
         "--jinja",
         "--color", "on",
         *platform.llama_model_args(model),

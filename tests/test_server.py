@@ -144,11 +144,11 @@ class ServerTests(unittest.TestCase):
         plans = server.planning.load_attempts(8192, False, -200, "full GPU")
         self.assertTrue(all(target and ctx == 8192 for _, target, ctx in plans))
         with patch.dict(server.os.environ, {}, clear=True):
-            self.assertEqual(server.planning.microbatch_args(100), ["--ubatch-size", "128"])
-            self.assertEqual(server.planning.microbatch_args(500), ["--ubatch-size", "256"])
-            self.assertEqual(server.planning.microbatch_args(1000), [])
+            self.assertEqual(server.planning.InferencePolicy.current().microbatch_args(100), ["--ubatch-size", "128"])
+            self.assertEqual(server.planning.InferencePolicy.current().microbatch_args(500), ["--ubatch-size", "256"])
+            self.assertEqual(server.planning.InferencePolicy.current().microbatch_args(1000), [])
             server.os.environ["LLAMA_ARG_UBATCH"] = "64"
-            self.assertEqual(server.planning.microbatch_args(100), [])
+            self.assertEqual(server.planning.InferencePolicy.current().microbatch_args(100), [])
 
     def test_launch_persists_profile_identity(self):
         import json
@@ -186,3 +186,49 @@ class ServerTests(unittest.TestCase):
             with server.benchmark_server(self.model, None, 8192):
                 pass
         self.process.terminate.assert_called_once()
+
+
+    def test_profile_change_replans_even_at_the_same_window(self):
+        state = self.folder / "listener.json"
+        state.write_text('{"pid":41,"requested":4096,"actual":4096,"plan":"low"}')
+        with patch.object(server, "healthy", return_value=True), \
+                patch.object(server, "active_state", side_effect=[(self.model, (False, 4096)), (self.model, (False, 8192))]), \
+                patch.object(server, "check_listener", return_value=True), \
+                patch.object(server.platform, "context_size", return_value=4096), \
+                patch.object(server.planning, "automatic_context", return_value=8192), \
+                patch.dict(server.os.environ, PIHARNESS_PLANNED_PROFILE="balanced", PIHARNESS_AUTO_CTX="1"):
+            self.assertEqual(server.start_selected_server(self.model, None), 8192)
+            server.stop_owned_server.assert_called_once()
+            server.subprocess.Popen.assert_called_once()
+
+    def test_restart_keeps_context_and_explicit_batch_without_mutating_environment(self):
+        import json
+        state = self.folder / "listener.json"
+        state.write_text(json.dumps({"model": str(self.model), "pid": 41, "requested": 8192,
+                                     "actual": 4096, "plan": "balanced", "ubatch": "64"}))
+        with patch.object(server, "active_state", return_value=(self.model, (False, 4096))), \
+                patch.object(server, "check_listener", return_value=True), patch.object(server.subprocess, "run"), \
+                patch.dict(server.os.environ, CTX_SIZE="16384", LLAMA_ARG_UBATCH="512"):
+            server.restart()
+            self.assertEqual(server.os.environ["CTX_SIZE"], "16384")
+            self.assertEqual(server.os.environ["LLAMA_ARG_UBATCH"], "512")
+            self.assertEqual(server.subprocess.Popen.call_args.kwargs["env"]["LLAMA_ARG_UBATCH"], "64")
+            updated = json.loads(state.read_text())
+            self.assertEqual((updated["plan"], updated["requested"], updated["actual"]), ("balanced", 8192, 4096))
+
+    def test_explicit_batch_change_disables_warm_reuse(self):
+        state = self.folder / "listener.json"
+        state.write_text('{"pid":41,"requested":8192,"actual":8192,"ubatch":"128"}')
+        with patch.object(server, "healthy", return_value=True), \
+                patch.object(server, "active_state", return_value=(self.model, (False, 8192))), \
+                patch.object(server, "check_listener", return_value=True), \
+                patch.dict(server.os.environ, CTX_SIZE="8192", LLAMA_ARG_UBATCH="64"):
+            server.start_selected_server(self.model, None)
+            server.stop_owned_server.assert_called_once()
+            self.assertEqual(server.subprocess.Popen.call_args.kwargs["env"]["LLAMA_ARG_UBATCH"], "64")
+
+    def test_invalid_batch_does_not_interrupt_the_active_model(self):
+        with patch.object(server, "healthy", return_value=True), \
+                patch.dict(server.os.environ, LLAMA_ARG_UBATCH="invalid"), self.assertRaises(ValueError):
+            server.start_selected_server(self.model, None)
+        server.stop_owned_server.assert_not_called()
