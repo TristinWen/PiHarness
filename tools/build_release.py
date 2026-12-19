@@ -19,6 +19,7 @@ SCREENSHOTS = {
     for locale in ("zh", "en")
     for page in ("launch", "knowledge", "services", "benchmarks")
 }
+OPTIONAL = {"CHANGELOG.md", "CONTRIBUTING.md", "requirements-optional.txt"}
 SUFFIXES = {"scripts": {".py", ".ps1", ".bat"}, "pi-extensions": {".ts"}, "pi-skills": {".md"}}
 
 
@@ -28,7 +29,7 @@ def git(*args):
 
 def included(name):
     path = PurePosixPath(name)
-    return name in FILES or name in SCREENSHOTS or path.suffix in SUFFIXES.get(path.parts[0], set())
+    return name in FILES or name in OPTIONAL or name in SCREENSHOTS or path.suffix in SUFFIXES.get(path.parts[0], set())
 
 
 def build(version: str, ref: str, destination: Path) -> Path:

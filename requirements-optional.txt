@@ -1,0 +1,6 @@
+# Tested direct dependencies on Windows x64 with Python 3.11
+ddgs==9.16.0
+pypdf==6.18.0
+pypdfium2==5.13.0
+Pillow==12.3.0
+numpy==2.4.6
