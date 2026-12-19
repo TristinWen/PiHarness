@@ -16,6 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 
+from piharness.gguf import weight_files
+
 UPSTREAM = "http://127.0.0.1:18080"
 HOST, PORT = "127.0.0.1", 18081
 DB_PATH = Path(__file__).resolve().parent.parent / ".local" / "llama-memory.sqlite3"
@@ -32,6 +34,7 @@ class _Summary(Future):
     waiters = 0  # Protected by _summary_lock.
 
 
+_model_alias = ContextVar("model_alias", default="")
 _tokenizer = ContextVar("tokenizer", default="")
 _disconnected = ContextVar("disconnected", default=lambda: False)
 _summary_lock = Lock()
@@ -45,9 +48,10 @@ def _check_client():
 
 def tokens(text: str) -> int:
     try:
-        if len(text) > 16384:
+        identity = _tokenizer.get()
+        if not identity or len(text) > 16384:
             return _count(text)
-        return _cached_count(_tokenizer.get(), text)
+        return _cached_count(identity, text)
     except (OSError, KeyError, ValueError, TypeError):
         return len(text.encode("utf-8"))
 
@@ -80,23 +84,47 @@ def database() -> sqlite3.Connection:
     return connection
 
 
-def active_settings() -> tuple[str, int]:
+def _model_identity(alias, path):
+    # Aliases can collide across folders or survive a GGUF replacement.
+    if not alias or not isinstance(path, str) or not path:
+        return ""
+    try:
+        file = Path(path)
+        if not file.is_absolute() or file.drive.startswith("\\\\"):
+            return ""
+        fields = [alias]
+        for part in weight_files(file):
+            info = part.stat()
+            fields.append((str(part), info.st_size, info.st_mtime_ns, info.st_ino))
+    except (OSError, ValueError):
+        return ""
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
+def active_settings(*, with_identity=False):
     try:
         with urllib.request.urlopen(UPSTREAM + "/v1/models", timeout=3) as response:
             model = json.load(response)["data"][0]["id"]
+            if not isinstance(model, str) or not model:
+                raise ValueError("Missing model alias")
     except (OSError, HTTPException, KeyError, IndexError, TypeError, ValueError):
-        model = "local-gguf"
+        model = ""
     try:
         with urllib.request.urlopen(UPSTREAM + "/props", timeout=3) as response:
-            context = int(json.load(response)["default_generation_settings"]["n_ctx"])
+            props = json.load(response)
+            context = int(props["default_generation_settings"]["n_ctx"])
+            path = props.get("model_path")
     except (OSError, HTTPException, KeyError, TypeError, ValueError):
-        context = 4096
-    return model, context
+        context, path = 4096, None
+    settings = (model or "local-gguf", context)
+    if with_identity:
+        return (*settings, _model_identity(model, path))
+    return settings
 
 
 def request_json(messages: list[dict], limit: int) -> str:
     _check_client()
-    model = _tokenizer.get() or active_settings()[0]
+    model = _model_alias.get() or active_settings()[0]
     body = json.dumps({
         "model": model, "messages": messages, "stream": False,
         "max_tokens": limit, "temperature": 0.2,
@@ -156,29 +184,38 @@ def _summary_keys(older: list[dict], model: str, context: int, limit: int) -> di
 
 
 def _read_or_generate(older, keys, key, context, limit):
-    # Release the read cursor and connection before any slow model calls.
-    with closing(database()) as connection:
-        placeholders = ",".join("?" for _ in keys)
-        rows = connection.execute(f"SELECT key,value FROM summaries WHERE key IN ({placeholders})", tuple(keys))
-        covered, summary = max(((keys[k], text) for k, text in rows), default=(0, ""))
+    covered, summary = 0, ""
+    if key:
+        # Release the read cursor and connection before any slow model calls.
+        with closing(database()) as connection:
+            placeholders = ",".join("?" for _ in keys)
+            rows = connection.execute(f"SELECT key,value FROM summaries WHERE key IN ({placeholders})", tuple(keys))
+            covered, summary = max(((keys[k], text) for k, text in rows), default=(0, ""))
     if covered == len(older):
         return summary
 
     transcript = "\n".join(map(transcript_text, older[covered:]))
+    # One-off candidate slices and generated text should not evict the chat tail.
+    marker = _tokenizer.set("")
     try:
         summary = summarize(transcript, context, limit, summary)
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         # Share the excerpt with current waiters only. A later request can retry.
         width = max(1, (limit - 16) // 4)
         return "[Excerpt] " + (summary + "\n" + transcript[-width:])[-width:]
-    with closing(database()) as connection, connection:
-        connection.execute("INSERT OR REPLACE INTO summaries(key,value) VALUES(?,?)", (key, summary))
+    finally:
+        _tokenizer.reset(marker)
+    if key:
+        with closing(database()) as connection, connection:
+            connection.execute("INSERT OR REPLACE INTO summaries(key,value) VALUES(?,?)", (key, summary))
     return summary
 
 
 def _shared_summary(older, model, context, limit):
     """Coalesce identical work without blocking other conversations."""
     _check_client()
+    if not model:
+        return _read_or_generate(older, {}, None, context, limit)
     keys = _summary_keys(older, model, context, limit)
     key = next(reversed(keys))
     with _summary_lock:
@@ -246,13 +283,17 @@ def _output_limit(context: int, *requests) -> int:
 def _prepare(messages, *requests):
     if not isinstance(messages, list) or any(not isinstance(m, dict) for m in messages):
         raise ValueError("Expected a list of messages")
-    model, context = active_settings()
+    model, context, *identity = active_settings(with_identity=True)
+    # Two-field settings providers supply their own stable model ID.
+    cache_key = identity[0] if identity else (model if model != "local-gguf" else "")
     output = _output_limit(context, *requests)
-    marker = _tokenizer.set(model)
+    alias = _model_alias.set(model)
+    marker = _tokenizer.set(cache_key)
     try:
-        return _compact(messages, output, model, context), output
+        return _compact(messages, output, cache_key, context), output
     finally:
         _tokenizer.reset(marker)
+        _model_alias.reset(alias)
 
 
 def compact(messages: list[dict], output: int = 0) -> list[dict]:
