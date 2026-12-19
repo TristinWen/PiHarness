@@ -28,6 +28,25 @@ _GGUF_SCALAR_FORMATS = {
 _GGUF_SCALAR_SIZES = {kind: struct.calcsize("<" + fmt) for kind, fmt in _GGUF_SCALAR_FORMATS.items()}
 
 
+def _skip_string_array(stream, count: int) -> None:
+    """Walk tokenizer lengths in memory without loading the vocabulary or tensor data."""
+    length_at = struct.Struct("<Q").unpack_from
+    while count:
+        # Even empty strings take eight bytes, so this cannot read past the array.
+        size = min(count * 8, 256 * 1024)
+        block = stream.read(size)
+        if len(block) != size:
+            raise ValueError("truncated GGUF string array")
+        offset = 0
+        last_prefix = size - 8
+        while offset <= last_prefix:
+            offset += 8 + length_at(block, offset)[0]
+            count -= 1
+        # Skip the final payload or rewind a partial length prefix.
+        if offset != size:
+            stream.seek(offset - size, os.SEEK_CUR)
+
+
 def _skip_gguf_value(stream, value_type: int) -> None:
     if value_type in _GGUF_SCALAR_SIZES:
         stream.seek(_GGUF_SCALAR_SIZES[value_type], os.SEEK_CUR)
@@ -42,11 +61,7 @@ def _skip_gguf_value(stream, value_type: int) -> None:
             raise ValueError("truncated GGUF array header")
         item_type, count = struct.unpack("<IQ", raw)
         if item_type == 8:
-            for _ in range(count):
-                raw_length = stream.read(8)
-                if len(raw_length) != 8:
-                    raise ValueError("truncated GGUF array string length")
-                stream.seek(struct.unpack("<Q", raw_length)[0], os.SEEK_CUR)
+            _skip_string_array(stream, count)
         elif item_type in _GGUF_SCALAR_SIZES:
             stream.seek(_GGUF_SCALAR_SIZES[item_type] * count, os.SEEK_CUR)
         else:
@@ -112,7 +127,8 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict
                     parameters += prod(struct.unpack("<" + "Q" * rank, stream.read(8 * rank)))
                     stream.seek(12, os.SEEK_CUR)
                 values["parameters"] = parameters
-            return values
+            # Seeking over the final metadata payload can succeed past EOF.
+            return values if stream.tell() <= _size else None
     except (OSError, UnicodeDecodeError, ValueError, struct.error, OverflowError):
         return None
 
