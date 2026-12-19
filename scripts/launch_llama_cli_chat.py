@@ -1,22 +1,23 @@
 from __future__ import annotations
 
 import subprocess
-from piharness.runtime import llama_executable
 
-from piharness.services import selected_models
-
+from piharness import api as platform, planning
 from piharness.config import ROOT
-from piharness import api as platform
+from piharness.runtime import llama_executable
+from piharness.services import selected_models
 
 
 def main() -> int:
     model, projector = selected_models()
     executable = llama_executable("llama-cli.exe")
+    ctx = platform.context_size(model, projector)
     command = [
         str(executable),
         "--model", str(model),
-        "--ctx-size", str(platform.context_size(model, projector)),
+        "--ctx-size", str(ctx),
         *platform.llama_memory_args(),
+        *planning.microbatch_args(planning.pressure(model, projector, ctx)),
         "--jinja",
         "--color", "on",
         *platform.llama_model_args(model),

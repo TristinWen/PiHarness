@@ -21,6 +21,7 @@ class ServerTests(unittest.TestCase):
                            "context_size": Mock(return_value=8192), "port_open": Mock(return_value=False)}.items():
             stack.enter_context(patch.object(server.platform, key, value))
         stack.enter_context(patch.object(server.subprocess, "Popen", return_value=self.process))
+        stack.enter_context(patch.object(server.planning, "pressure", return_value=1024))
         stack.enter_context(patch.object(server, "stop_owned_server"))
         stack.enter_context(patch.object(server, "healthy", side_effect=[False, True]))
         self.addCleanup(server.cleanup)
@@ -138,3 +139,21 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(server.start_selected_server(self.model, None), 8192)
             server.stop_owned_server.assert_not_called()
             server.subprocess.Popen.assert_not_called()
+
+    def test_pressure_fallback_keeps_manual_window(self):
+        plans = server.planning.load_attempts(8192, False, -200, "full GPU")
+        self.assertTrue(all(target and ctx == 8192 for _, target, ctx in plans))
+        with patch.dict(server.os.environ, {}, clear=True):
+            self.assertEqual(server.planning.microbatch_args(100), ["--ubatch-size", "128"])
+            self.assertEqual(server.planning.microbatch_args(500), ["--ubatch-size", "256"])
+            self.assertEqual(server.planning.microbatch_args(1000), [])
+            server.os.environ["LLAMA_ARG_UBATCH"] = "64"
+            self.assertEqual(server.planning.microbatch_args(100), [])
+
+    def test_launch_persists_profile_identity(self):
+        import json
+        with patch.object(server, "active_state", return_value=(self.model, (False, 8192))), \
+                patch.object(server, "check_listener", return_value=True), \
+                patch.dict(server.os.environ, PIHARNESS_PLANNED_PROFILE="fast"):
+            server.start_selected_server(self.model, None)
+            self.assertEqual(json.loads((self.folder / "listener.json").read_text())["plan"], "fast")

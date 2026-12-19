@@ -53,3 +53,38 @@ def fit_cache(model, projector, binary, context):
     files = signature(model, projector, Path(binary))
     key = hashlib.sha256(json.dumps([files, context]).encode()).hexdigest()[:24]
     return platform.LOGS.parent / "fits" / (key + ".json")
+
+
+def pressure(model, projector, context):
+    """Estimate headroom after weights and KV, before runtime compute buffers."""
+    free = platform.gpu_free_memory_mb()
+    if not free:
+        return None
+    weights = sum(p.stat().st_size for p in (model, projector) if p)
+    metadata = platform._model_context_limit(model)
+    kv = context * metadata[1] if metadata else 0
+    return free - (weights + kv) / 1024**2
+
+
+def microbatch_args(headroom):
+    if os.getenv("LLAMA_ARG_UBATCH"):
+        return []
+    if os.getenv("PIHARNESS_PROFILE", "").lower() == "low" or headroom is not None and headroom < 256:
+        return ["--ubatch-size", "128"]
+    if headroom is not None and headroom < 768:
+        return ["--ubatch-size", "256"]
+    return []
+
+
+def load_attempts(context, automatic, headroom, preferred=None):
+    """Avoid forcing all layers into VRAM when even the weights cannot fit."""
+    targets = [("balanced fallback", platform.GPU_FIT_TARGET_MB),
+               ("safe fallback", platform.GPU_FIT_FALLBACK_TARGET_MB)]
+    if headroom is None or headroom >= 0:
+        targets.insert(0, ("full GPU", None))
+    targets.sort(key=lambda pair: pair[0] != preferred)
+    plans = [(label, target, context) for label, target in targets]
+    if automatic and context > 4096:
+        plans.append(("smaller context", platform.GPU_FIT_FALLBACK_TARGET_MB,
+                      max(4096, context // 2048 * 1024)))
+    return plans

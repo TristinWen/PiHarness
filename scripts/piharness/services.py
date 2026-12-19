@@ -183,44 +183,33 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
 
     llama = platform.cuda_llama(model)
     platform.LOGS.mkdir(parents=True, exist_ok=True)
-    profiles = [
-        ("full GPU", platform.llama_full_gpu_args(), None),
-        ("balanced fallback", platform.llama_memory_args(), platform.GPU_FIT_TARGET_MB),
-        (
-            "safe fallback",
-            platform.llama_memory_args(platform.GPU_FIT_FALLBACK_TARGET_MB),
-            platform.GPU_FIT_FALLBACK_TARGET_MB,
-        ),
-    ]
-    cache = None
+    headroom = planning.pressure(model, projector, ctx)
+    batch_args = planning.microbatch_args(headroom)
+    cache = preferred = None
     if not benchmark_context and Path(llama).is_file():
         try:
             cache = planning.fit_cache(model, projector, llama, ctx)
             preferred = read_settings(cache).get("profile")
-            profiles.sort(key=lambda row: row[0] != preferred)
         except (OSError, ValueError):
             cache = None
     requested = ctx
-    if automatic and ctx > 4096:
-        profiles.append(("smaller context", platform.llama_memory_args(2560), 2560))
+    profiles = planning.load_attempts(ctx, automatic, headroom, preferred)
     log_path = platform.LOGS / ("benchmark.log" if benchmark_context else "llama-server.log")
-    for attempt, (label, memory_args, fit_target) in enumerate(profiles, 1):
-        if label == "smaller context":
-            ctx = max(4096, ctx // 2048 * 1024)
+    for attempt, (label, fit_target, ctx) in enumerate(profiles, 1):
+        memory_args = platform.llama_full_gpu_args() if fit_target is None else platform.llama_memory_args(fit_target)
         lifecycle.event(platform.LOGS, "loading", f"{attempt}/{len(profiles)} · {label} · {ctx}")
         command = [
             str(llama), "--model", str(model), "--alias", platform.model_id(model),
             "--host", "127.0.0.1", "--port", str(platform.LLAMA_PORT),
             "--ctx-size", str(ctx), "--parallel", "1",
-            *memory_args, "--jinja", "--ui",
+            *memory_args, *batch_args, "--jinja", "--ui",
             *platform.llama_model_args(model),
         ]
         if projector:
             command[3:3] = ["--mmproj", str(projector)]
         if server_log:
             server_log.close()
-        mode = "w" if attempt == 1 else "a"
-        server_log = log_path.open(mode, encoding="utf-8", errors="replace")
+        server_log = log_path.open("w" if attempt == 1 else "a", encoding="utf-8", errors="replace")
         if attempt > 1:
             server_log.write(f"\n--- Retrying with {label} ---\n")
             server_log.flush()
@@ -244,7 +233,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
                 if not check_listener(server_process.pid, projector):
                     raise RuntimeError("Unexpected llama-server process or vision projector.")
                 if not benchmark_context:
-                    if cache and ctx == requested:
+                    if cache and ctx == requested and (headroom is None or headroom >= 0):
                         try:
                             write_settings(cache, {"profile": label, "context": ctx})
                         except OSError:
