@@ -70,6 +70,18 @@ def chunks(text: str):
         start = following
 
 
+def excerpts(query, hits, width=650):
+    """Keep the densest window of query terms and adjust line citations."""
+    words = set(terms(query, query=True))
+    for hit in hits:
+        body = hit["text"]
+        positions = [m.start() for word in words for m in re.finditer(re.escape(word), body, re.I)]
+        starts = {0, max(0, len(body) - width)}
+        starts.update(max(0, min(len(body) - width, pos - width // 2)) for pos in positions)
+        start = max(starts, key=lambda n: (sum(n <= p < n + width for p in positions), -n))
+        yield dict(hit, text=body[start:start + width], line=hit["line"] + body.count("\n", 0, start))
+
+
 class Library:
     def __init__(self, directory: Path | None = None):
         self.path = (directory or pi_data_dir()) / "knowledge.sqlite3"

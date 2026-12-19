@@ -10,7 +10,7 @@ import webbrowser
 
 from . import config, desktop_runtime as backend, models
 from .i18n import translate
-from .knowledge import Library, EXTENSIONS
+from .knowledge import excerpts, Library, EXTENSIONS
 from .launcher import LaunchPlan, MODES
 
 INK, MUTED, BG, WHITE = "#142639", "#55697b", "#f1f5f8", "#ffffff"
@@ -475,6 +475,7 @@ class Center(tk.Tk):
         def retrieve():
             hits = library.search(query, 3 if ask else 10)
             if ask and hits:
+                hits = list(excerpts(query, hits))
                 return hits, backend.answer(query, hits, self.language)
             return hits, None
         def render(result):

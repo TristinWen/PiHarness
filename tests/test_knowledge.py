@@ -60,3 +60,11 @@ class KnowledgeTests(unittest.TestCase):
         hits = json.loads(subprocess.check_output([*command, "search", "--limit", "1", "--", "模型参数"]))
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["path"], str(self.file))
+
+    def test_answer_includes_late_match(self):
+        from piharness.knowledge import excerpts
+        self.file.write_text("intro " * 120 + " referenceTarget1234", "utf8")
+        self.lib.add(self.file)
+        result = list(excerpts("referenceTarget1234", self.lib.search("referenceTarget1234")))
+        self.assertIn("referenceTarget1234", result[0]["text"])
+        self.assertLessEqual(len(result[0]["text"]), 650)
