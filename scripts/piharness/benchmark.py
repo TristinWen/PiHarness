@@ -84,15 +84,18 @@ def measure(model: Path, projector: Path | None, ctx: int, *, trial=None) -> dic
     gpu = hardware.gpu_memory()
     before = gpu[0]
     peak = 0
-    minimum = None
+    minimum = minimum_ram = None
 
     def monitor():
-        nonlocal peak, minimum
+        nonlocal peak, minimum, minimum_ram
         while not stop.is_set():
             free, total = hardware.gpu_memory()
             if total:
                 peak = max(peak, total - free)
                 minimum = free if minimum is None else min(minimum, free)
+            available, physical = hardware.system_memory()
+            if physical:
+                minimum_ram = available if minimum_ram is None else min(minimum_ram, available)
             stop.wait(.8)
     worker = Thread(target=monitor, daemon=True)
     worker.start()
@@ -114,12 +117,14 @@ def measure(model: Path, projector: Path | None, ctx: int, *, trial=None) -> dic
             target = min(8192, actual * 3 // 5)
             stress = sample(model, f"Extended.\n{context_prompt(target)}\n{prompt}")
             free = platform.gpu_free_memory_mb()
+            ram = platform.available_system_memory_mb()
             return {"runtime": runtime, "headroom_mb": headroom,
                     "initial_free_vram_mb": before, "minimum_free_vram_mb": min(free, minimum) if minimum is not None else free,
+                    "minimum_free_ram_mb": min(ram, minimum_ram) if minimum_ram is not None else ram,
                     "context": actual, "startup_s": round(loaded - start, 3), **summarize(samples),
                     "samples": samples, "long": long, "long_samples": long_samples,
-                    "stress": stress, "stress_target": target, "peak_vram_mb": peak,
-                    "free_vram_mb": free, "free_ram_mb": platform.available_system_memory_mb()}
+                    "stress": stress, "stress_target": target, "peak_vram_mb": max(peak, gpu[1] - free),
+                    "free_vram_mb": free, "free_ram_mb": ram}
     finally:
         stop.set()
         worker.join(timeout=2)
@@ -206,7 +211,7 @@ def tune_batch(model, projector, baseline):
 
 def has_headroom(row):
     return (row.get("minimum_free_vram_mb", row.get("free_vram_mb", 512)) >= 256
-            and row.get("free_ram_mb", 1024) >= 768)
+            and row.get("minimum_free_ram_mb", row.get("free_ram_mb", 1024)) >= 768)
 
 
 def response_cost(row):

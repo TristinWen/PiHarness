@@ -152,6 +152,30 @@ class InferencePolicyTests(unittest.TestCase):
                 self.assertFalse(path.exists())
                 tune.assert_not_called()
 
+    def test_calibration_keeps_memory_lows_even_when_the_last_sample_recovers(self):
+        from threading import Event
+        observed = Event()
+
+        def ram():
+            observed.set()
+            return 657, 16384
+
+        def sample(*args):
+            self.assertTrue(observed.wait(2), "No RAM sample during inference")
+            return {"tokens_s": 20}
+
+        with patch.object(services, "benchmark_server", return_value=nullcontext((4096, Mock(args=[])))), \
+                patch.object(benchmark, "sample", side_effect=sample), \
+                patch.object(benchmark, "context_prompt", return_value="context"), \
+                patch.object(hardware, "system_memory", side_effect=ram), \
+                patch.object(api, "gpu_free_memory_mb", return_value=1024), \
+                patch.object(api, "available_system_memory_mb", return_value=2048):
+            row = benchmark.measure(self.model, None, 4096)
+        self.assertEqual(row["free_ram_mb"], 2048)
+        self.assertEqual(row["minimum_free_ram_mb"], 657)
+        self.assertEqual(row["peak_vram_mb"], 8192 - 1024)
+        self.assertFalse(benchmark.has_headroom(row))
+
     def test_runtime_replacement_during_sampling_publishes_neither_profile(self):
         original = planning.profile_path(self.model, None)
 
