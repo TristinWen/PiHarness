@@ -7,7 +7,11 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Pi = Join-Path $Root '.local\pi\node_modules\.bin\pi.cmd'
 $PiData = Join-Path $Root '.local\pi-data-bonsai'
 $WebRoot = Join-Path $Root '.local\pi-web'
+# Preserve offline packages on existing installs. New installs share Pi's cache.
 $CacheRoot = Join-Path $Root '.local\downloads\pi-web\npm-cache'
+if (-not (Test-Path -LiteralPath $CacheRoot -PathType Container)) {
+    $CacheRoot = Join-Path $Root '.local\downloads\pi\npm-cache'
+}
 $Node = Get-ChildItem -LiteralPath (Join-Path $Root 'node-bin') -Filter node.exe -Recurse -File -ErrorAction SilentlyContinue |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.Directory.FullName 'node_modules\npm\bin\npm-cli.js') } |
     Select-Object -First 1
