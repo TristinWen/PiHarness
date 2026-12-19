@@ -4,9 +4,9 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
+from piharness.config import atomic_write
 from piharness.services import ROOT, cleanup, selected_models, start_selected_server
 from piharness import api as platform
 
@@ -35,21 +35,6 @@ def read_object(path: Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError(f"Expected a JSON object in {path}")
     return value
-
-
-def atomic_write(path: Path, content: bytes) -> None:
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temp = Path(stream.name)
-        try:
-            stream.write(content)
-        except Exception:
-            stream.close()
-            temp.unlink(missing_ok=True)
-            raise
-    try:
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 def save_config(path: Path, value: dict) -> None:

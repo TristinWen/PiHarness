@@ -412,3 +412,12 @@ class ConfigMigrationTests(unittest.TestCase):
                 file.touch()
             with patch.object(Path, "rglob", return_value=iter(())):
                 self.assertEqual(find_node_runtime()[0], (folder / "node.exe").resolve())
+
+    def test_failed_atomic_replace_leaves_no_temp_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            path.write_bytes(b"old")
+            with patch.object(Path, "replace", side_effect=PermissionError), self.assertRaises(PermissionError):
+                config.write_settings(path, {"new": True})
+            self.assertEqual(path.read_bytes(), b"old")
+            self.assertEqual(list(path.parent.iterdir()), [path])

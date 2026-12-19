@@ -1,7 +1,6 @@
 """Repeated short and long prompt benchmark. Never switch a live model for measurement."""
 import json
 from pathlib import Path
-import tempfile
 import time
 from statistics import median
 from threading import Event, Thread
@@ -9,8 +8,7 @@ import urllib.request
 
 from . import services as server
 from . import api as platform
-
-
+from .config import write_json
 from .planning import planned_context, profile_path
 
 
@@ -90,10 +88,7 @@ def run(model: Path, projector: Path | None) -> dict:
     data = {"model": model.name, "vision": projector.name if projector else None,
             "recommended": selected, "measurements": results}
     path = profile_path(model, projector)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as output:
-        json.dump(data, output, indent=2)
-    Path(output.name).replace(path)
+    write_json(path, data)
     print(f"Recommended context {selected}. Saved {path}")
     return data
 

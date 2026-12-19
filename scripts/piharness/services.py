@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 
 from . import api as platform
-from .config import ROOT, read_settings, write_settings
+from .config import ROOT, read_settings, write_settings, write_json
 
 SERVER_URL = f"http://127.0.0.1:{platform.LLAMA_PORT}"
 API_URL = SERVER_URL + "/v1/chat/completions"
@@ -238,8 +238,9 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
                             write_settings(cache, {"profile": label, "context": ctx})
                         except OSError:
                             print("[WARN] Could not save load profile")
-                    state.write_text(json.dumps({"pid": server_process.pid, "plan": mode, "requested": requested, "actual": ctx,
-                                                 "model": str(model), "projector": str(projector) if projector else None}), "utf8")
+                    write_json(state, {"pid": server_process.pid, "plan": mode, "requested": requested,
+                                       "actual": ctx, "model": str(model),
+                                       "projector": str(projector) if projector else None})
                 server_log.close()
                 return ctx
             if server_process.poll() is not None:

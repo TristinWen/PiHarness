@@ -65,13 +65,27 @@ def read_settings(path: Path):
     return data["settings"]
 
 
-def write_settings(path: Path, settings):
-    import json
+def atomic_write(path: Path, content: bytes):
+    """Keep the previous file intact and clean up failed writes, including close errors."""
     import tempfile
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False, encoding="utf8") as temp:
-        json.dump({"schema": 1, "settings": settings}, temp, indent=2)
-    Path(temp.name).replace(path)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".piharness-", suffix=".tmp", delete=False)
+    pending = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def write_json(path: Path, data):
+    import json
+    atomic_write(path, json.dumps(data, indent=2).encode("utf8"))
+
+
+def write_settings(path: Path, settings):
+    write_json(path, {"schema": 1, "settings": settings})
 
 
 def launch_options(workspace, profile, context):
