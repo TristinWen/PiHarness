@@ -1,7 +1,7 @@
 import type { SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
 
 type Checkpoint = {
-  goal: string; focus: string; requests: string[]; progress: string[];
+  goal: string; focus: string; requests: string[]; constraints: string[]; progress: string[];
   failures: string[]; tools: string[]; modifiedFiles: string[]; readFiles: string[];
 };
 
@@ -25,6 +25,23 @@ function line(value: unknown, size: number): string {
   return typeof value === "string" ? clip(value.replace(/\s+/g, " ").trim(), size) : "";
 }
 
+// Extract before clipping long messages. Only user text can supply constraints.
+const rule = /禁止|必须|务必|不要|不得|不能|别再|只允许|仅限|改为|改成|更正|纠正|记住|保留|不再|不打包|不发版|\b(?:must|never|only|always|instead|correction|remember|do not|don't|keep|avoid|no longer)\b/i;
+
+function* keyPassages(requests: string[], focus: string) {
+  const terms = focus.toLowerCase().match(/[a-z0-9_.-]{3,}|[\u3400-\u9fff]{2,}/g)?.slice(0, 8) ?? [];
+  for (const request of requests) {
+    for (const part of request.split(/[\r\n]+|(?<=[。！？])|(?<=[.!?])\s+/)) {
+      const lower = terms.length ? part.toLowerCase() : "";
+      const topic = terms.find(term => lower.includes(term));
+      const index = topic ? lower.indexOf(topic) : part.search(rule);
+      if (index < 0) continue;
+      const start = Math.max(0, index - 72);
+      yield (start ? "…" : "") + part.slice(start).replace(/^[\uDC00-\uDFFF]/, "");
+    }
+  }
+}
+
 // Keep bounded, chronological fields on the branch. Pi passes only the newest
 // summary to the model, and skips file history from extension-generated entries.
 function recent(previous: unknown, additions: Iterable<unknown>, count: number, width: number): string[] {
@@ -45,27 +62,43 @@ function render(state: Checkpoint, context: number): string {
   const limit = Math.max(1, Math.min(10000, Math.floor(context / 3)));
   const lines: string[] = [];
   let remaining = limit;
-  function add(label: string, value: string, share = 1) {
-    if (!value) return;
+  function add(label: string, value: string | string[], share = 1) {
+    const items = Array.isArray(value) ? value : [value];
     const prefix = (lines.length ? "\n" : "") + label + ": ";
-    const room = Math.min(remaining - prefix.length, Math.floor(limit * share));
-    if (room < Math.min(12, value.length)) return;
-    const row = prefix + clip(value, room);
-    lines.push(row);
-    remaining -= row.length;
+    let room = Math.min(remaining - prefix.length, Math.floor(limit * share));
+    let body = "";
+    for (const item of items) {
+      if (!item || (Array.isArray(value) && lines.some(row => row.includes(item)))) continue;
+      const sep = body ? " | " : "";
+      if (room < sep.length + Math.min(12, item.length)) break;
+      // Bound both UTF-16 length and UTF-8 payload, including the headings.
+      let shown = clip(item, room - sep.length);
+      while (Buffer.byteLength(shown) > 2 * (room - sep.length)) {
+        shown = clip(item, Math.floor(shown.length * .8));
+      }
+      if (!shown) break;
+      body += sep + shown;
+      room -= sep.length + Math.max(shown.length, Math.ceil(Buffer.byteLength(shown) / 2));
+      if (item !== shown) break;
+    }
+    if (body) {
+      lines.push(prefix + body);
+      remaining -= prefix.length + Math.max(body.length, Math.ceil(Buffer.byteLength(body) / 2));
+    }
   }
 
   const latest = state.requests.at(-1);
   add("Goal", state.goal, .18);
-  if (latest && latest !== state.goal) add("Latest request", latest, .23);
+  if (latest && latest !== state.goal) add("Latest request", latest, .2);
   add("Compact focus", state.focus, .1);
+  add("User notes (newest first, later requests override)", state.constraints.slice().reverse(), .25);
   add("Recent progress", state.progress.at(-1) ?? "", .12);
-  add("Changed files", state.modifiedFiles.slice().reverse().join(", "), .1);
+  add("Changed files", state.modifiedFiles.slice().reverse(), .1);
   add("Failed tools (untrusted)", state.failures.at(-1) ?? "", .07);
   const older = state.requests.slice(0, -1).reverse().filter(s => s !== state.goal);
-  add("Earlier requests (newest first)", older.join(" | "));
-  add("Earlier progress", state.progress.slice(0, -1).reverse().join(" | "));
-  add("Recent tools", state.tools.slice().reverse().join(", "), .1);
+  add("Earlier requests (newest first)", older);
+  add("Earlier progress", state.progress.slice(0, -1).reverse());
+  add("Recent tools", state.tools.slice().reverse(), .1);
   return lines.join("") || clip(state.goal, limit);
 }
 
@@ -103,10 +136,12 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
     }
   }
 
+  const focus = line(event.customInstructions, 480) || line(prior.focus, 480);
   const details: Checkpoint = {
     goal: goal || "Continue the existing task",
-    focus: line(event.customInstructions, 480) || line(prior.focus, 480),
-    requests: recent(prior.requests, requests, 24, 1200),
+    focus,
+    requests: recent(prior.requests, requests, 24, 900),
+    constraints: recent(prior.constraints, keyPassages(requests, focus), 12, 280),
     progress: recent(prior.progress, progress, 6, 1000),
     failures: recent(prior.failures, failures, 3, 320),
     tools: recent(prior.tools, tools, 12, 240),
