@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import telemetry, config, hardware, runtime, services
+from . import listener, telemetry, config, hardware, runtime, services
 from .launcher import LaunchPlan
 from .i18n import translate
 
@@ -56,6 +56,12 @@ def start_console(env):
 def service(port, stop=False):
     if port not in PORTS or not runtime.port_open(port):
         raise RuntimeError("端口未监听，请刷新状态")
+    if port == config.LLAMA_PORT and not stop:
+        verified = listener.verified_model()
+        if verified is True:
+            return port
+        if verified is False:
+            raise RuntimeError("无法确认进程属于当前安装，或服务操作失败。请运行环境诊断。")
     command = services.service_command(port) + (["-Stop"] if stop else [])
     result = subprocess.run(command, capture_output=True, timeout=25, creationflags=config.CREATE_NO_WINDOW)
     if result.returncode:

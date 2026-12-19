@@ -106,3 +106,14 @@ class ServerTests(unittest.TestCase):
         rows = [{"context": 4096, "tokens_s": 12}, {"context": 8192, "tokens_s": 14, "free_vram_mb": 90},
                 {"context": 16384, "tokens_s": 15, "long": {"tokens_s": 6}}]
         self.assertEqual(recommend(rows), 4096)
+
+    def test_verified_listener_fallback_and_projector(self):
+        with patch.object(server.listener, "verified_model", return_value=False) as verify, \
+                patch.object(server.subprocess, "run", return_value=Mock(returncode=0)) as run:
+            self.assertFalse(server.check_listener(41, None))
+            run.assert_not_called()
+            verify.return_value = None
+            self.assertTrue(server.check_listener(41, None))
+            self.assertTrue(server.check_listener(41, self.model))
+            self.assertIn("-Projector", run.call_args.args[0])
+            self.assertEqual(run.call_count, 2)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from . import lifecycle
+from . import lifecycle, listener
 import os
 import subprocess
 import sys
@@ -58,6 +58,10 @@ def service_command(port: int = platform.LLAMA_PORT) -> list[str]:
 
 
 def check_listener(pid: int, projector: Path | None) -> bool:
+    if not projector:
+        verified = listener.verified_model(pid)
+        if verified is not None:
+            return verified
     args = service_command() + ["-ExpectedProcess", str(pid)]
     if projector:
         args += ["-Projector", str(projector)]
