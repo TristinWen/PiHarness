@@ -146,7 +146,7 @@ def run(model: Path, projector: Path | None) -> dict:
             "recommended": selected, "measurements": results}
     initial = [row["initial_free_vram_mb"] for row in results if "initial_free_vram_mb" in row]
     if (len(results) != len(contexts) or (initial and max(initial) - min(initial) >= 512)
-            or (path.is_file() and not any(map(has_headroom, results)))):
+            or not any(map(has_headroom, results))):
         print("[WARN] Incomplete results, changing VRAM or insufficient memory headroom. No profile saved.")
         return {**data, "saved": False}
     baseline = next(row for row in results if row["context"] == selected)

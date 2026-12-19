@@ -140,6 +140,18 @@ class InferencePolicyTests(unittest.TestCase):
                 self.assertFalse(benchmark.run(self.model, None)["saved"])
                 self.assertEqual(path.read_bytes(), previous)
 
+    def test_first_calibration_never_publishes_a_profile_without_memory_reserves(self):
+        path = planning.profile_path(self.model, None)
+        for reading in ({"minimum_free_vram_mb": 255}, {"free_ram_mb": 657}):
+            row = {"context": 4096, "tokens_s": 30, **reading}
+            with self.subTest(reading=reading), patch.object(api, "context_size", return_value=4096), \
+                    patch.object(benchmark, "measure", return_value=row), \
+                    patch.object(benchmark, "tune_batch", return_value=None) as tune:
+                result = benchmark.run(self.model, None)
+                self.assertFalse(result.get("saved", True))
+                self.assertFalse(path.exists())
+                tune.assert_not_called()
+
     def test_runtime_replacement_during_sampling_publishes_neither_profile(self):
         original = planning.profile_path(self.model, None)
 
