@@ -21,6 +21,7 @@ NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
 NODE_SHA256 = "6cac9ffbca8f6a47091e4b5c772e0606049c3871cb67d900c0cedde630e545ba"
 MODEL_ID = "bonsai-2-27b"
+MIN_CONTEXT_SIZE = 512
 MAX_CONTEXT_SIZE = 262144
 DEFAULT_CONTEXT_SIZE = 24576
 # Prefer full GPU residency for speed. Server launchers retry with the larger
@@ -93,7 +94,7 @@ def launch_options(workspace, profile, context):
         raise ValueError("请选择已有工作目录")
     result = {"PIHARNESS_WORKSPACE": str(workspace.resolve()), "PIHARNESS_PROFILE": profile}
     if context:
-        if not context.isdecimal() or not 4096 <= int(context) <= MAX_CONTEXT_SIZE:
-            raise ValueError("上下文请输入 4096 到 262144 之间的整数，或留空自动选择")
+        if not context.isdecimal() or not MIN_CONTEXT_SIZE <= int(context) <= MAX_CONTEXT_SIZE:
+            raise ValueError("上下文请输入 512 到 262144 之间的整数，或留空自动选择")
         result["CTX_SIZE"] = context
     return result

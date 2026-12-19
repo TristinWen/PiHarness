@@ -22,6 +22,8 @@ def recommended_context_size(model: Path | None = None, projector: Path | None =
     model_limit = gguf._model_context_limit(model)
     if model_limit:
         context_limit, bytes_per_token = model_limit
+        if context_limit <= 4096:
+            return context_limit
         if bytes_per_token > 0:
             cache_budget_bytes = _context_cache_budget_mb(model, projector) * 1024**2
             estimated_limit = int(cache_budget_bytes / bytes_per_token)
@@ -37,7 +39,7 @@ def recommended_context_size(model: Path | None = None, projector: Path | None =
 
 
 def recommended_max_tokens(model: Path, context_window: int) -> int:
-    return min(2048, max(1024, context_window // 8))
+    return min(max(1, context_window // 4), 2048, max(1024, context_window // 8))
 
 
 def llama_model_args(model: Path) -> list[str]:
@@ -69,7 +71,7 @@ def context_size(model: Path | None = None, projector: Path | None = None) -> in
     selected = int(override)
     model_limit = gguf._model_context_limit(model)
     maximum = min(model_limit[0], config.MAX_CONTEXT_SIZE) if model_limit else config.MAX_CONTEXT_SIZE
-    return min(max(selected, min(4096, maximum)), maximum)
+    return min(max(selected, config.MIN_CONTEXT_SIZE), maximum)
 
 
 def print_hardware_profile(model: Path | None = None, selected: int | None = None) -> None:

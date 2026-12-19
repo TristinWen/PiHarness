@@ -53,6 +53,11 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     models_path = data / "models.json"
     previous_settings = read_object(settings_path)
     previous_models = read_object(models_path)
+    previous_provider = previous_models.get("providers", {}).get("piharness")
+    old_entries = previous_provider.get("models") if isinstance(previous_provider, dict) else None
+    old_limit = None
+    if isinstance(old_entries, list) and old_entries and isinstance(old_entries[0], dict):
+        old_limit = old_entries[0].get("maxTokens")
     selected_model_id = platform.model_id(model)
     sampling_params = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
     models = {
@@ -97,7 +102,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         installed_packages.append("npm:pi-mcp-extension")
     max_tokens = platform.recommended_max_tokens(model, context_window)
     reserve_tokens = min(4096, context_window // 2)
-    keep_recent_tokens = min(4096, max(1024, (context_window - reserve_tokens) // 2))
+    keep_recent_tokens = min(4096, max(1, (context_window - reserve_tokens) // 2))
     settings = {
         "defaultProvider": "piharness",
         "defaultModel": selected_model_id,
@@ -151,7 +156,10 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     defaults = settings["thinkingBudgets"]
     scaled = {key: value * max_tokens // 2048 for key, value in defaults.items()}
     prior = previous_settings.get("thinkingBudgets", {})
-    if prior in ({}, defaults, {key: value // 2 for key, value in defaults.items()}):
+    # Recognize defaults from the previous window, including sub-4K and intermediate sizes.
+    old_scaled = ({key: value * old_limit // 2048 for key, value in defaults.items()}
+                  if isinstance(old_limit, int) else {})
+    if prior in ({}, defaults, old_scaled, {key: value // 2 for key, value in defaults.items()}):
         merged["thinkingBudgets"] = scaled
     else:
         merged["thinkingBudgets"] = {key: min(value, max_tokens // 2) if isinstance(value, int) else value

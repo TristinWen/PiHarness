@@ -191,7 +191,7 @@ def _model_context_limit(model: Path | None) -> tuple[int, float] | None:
         return None
     prefix = f"{architecture}."
     context_length = metadata.get(prefix + "context_length")
-    if not isinstance(context_length, int) or context_length < 4096:
+    if type(context_length) is not int or context_length <= 0:
         return None
 
     layers = metadata.get(prefix + "block_count")

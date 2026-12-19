@@ -132,7 +132,7 @@ ENGLISH = {
     "长上下文 · 最高 64K": "Long · Up to 64K",
     "实测推荐": "Measured",
     "请选择已有工作目录": "Choose an existing workspace folder.",
-    "上下文请输入 4096 到 262144 之间的整数，或留空自动选择": "Enter a context from 4096 to 262144 or leave it blank for automatic sizing.",
+    "上下文请输入 512 到 262144 之间的整数，或留空自动选择": "Enter a context from 512 to 262144 or leave it blank for automatic sizing.",
     "端口未监听，请刷新状态": "No listener on this port. Refresh the service status.",
     "无法确认进程属于当前安装，或服务操作失败。请运行环境诊断。": "Could not verify or manage this service. Run diagnostics to check the process owner.",
     "模型服务未就绪": "The model server is not ready.",

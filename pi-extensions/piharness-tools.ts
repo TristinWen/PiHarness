@@ -21,6 +21,7 @@ function contentText(content: unknown): string {
 
 function bounded(text: string, limit = MAX_SUMMARY_SECTION_CHARS): string {
   if (text.length <= limit) return text;
+  if (limit <= 40) return text.slice(0, limit);
   const head = Math.floor((limit - 36) * 0.65);
   const tail = Math.max(1, limit - head - 36);
   return `${text.slice(0, head)}\n[...middle omitted by PiHarness...]\n${text.slice(-tail)}`;
@@ -63,7 +64,7 @@ function durableCompaction(event: any, context = 24576) {
     failures, tools: toolCalls.slice(-20), modifiedFiles: uniqueModified, readFiles,
   };
   // Keep the initial request across repeated compactions without nesting prior summaries.
-  const limit = Math.max(600, Math.min(10000, Math.floor(context / 3)));
+  const limit = Math.max(1, Math.min(10000, Math.floor(context / 3)));
   const prior = previous.split("\nEarlier state:")[0].replace(/^Goal: .*\n?/, "");
   const sections = [
     ["Goal", goal, 0.16],
@@ -79,7 +80,7 @@ function durableCompaction(event: any, context = 24576) {
     .join("\n") + "\nResume unfinished work from verified files. Check results before repeating failed steps.";
   return {
     compaction: {
-      summary,
+      summary: context < 2048 ? summary.slice(0, limit) : summary,
       firstKeptEntryId: preparation.firstKeptEntryId,
       tokensBefore: preparation.tokensBefore,
       details: checkpoint,
@@ -138,7 +139,8 @@ function readLimits(ctx: ExtensionContext, maxChars: number): string[] {
   const reserve = Math.min(4096, Math.floor(window / 2));
   const used = usage?.tokens ?? window / 4;
   // Leave room for metadata and another tool result. Keep a small readable chunk near the threshold.
-  const tokens = Math.max(256, Math.floor(Math.min(window / 5, (window - reserve - used - 160) / 2)));
+  const minimum = Math.max(1, Math.min(256, Math.floor(window / 8)));
+  const tokens = Math.max(minimum, Math.floor(Math.min(window / 5, (window - reserve - used - 160) / 2)));
   // Approximate three ASCII characters or one Chinese character per token. Python owns the offsets.
   const bytes = tokens * 3;
   return ["--max-chars", String(Math.min(maxChars, bytes)), "--max-bytes", String(bytes)];

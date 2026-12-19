@@ -23,7 +23,7 @@ def restore(path, current):
     if not data or data.get("language", "en") not in {"zh", "en"}:
         raise ValueError("Invalid desktop backup")
     ctx = data.get("context", "")
-    if ctx and (not ctx.isdecimal() or not 4096 <= int(ctx) <= config.MAX_CONTEXT_SIZE):
+    if ctx and (not ctx.isdecimal() or not config.MIN_CONTEXT_SIZE <= int(ctx) <= config.MAX_CONTEXT_SIZE):
         raise ValueError("Invalid context")
     return {**current, **data}
 
