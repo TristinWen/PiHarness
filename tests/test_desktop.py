@@ -59,7 +59,7 @@ class DesktopTests(unittest.TestCase):
     def test_no_unverified_inference_requests(self):
         with patch.object(backend.runtime, "port_open", return_value=True), \
                 patch.object(backend, "service", side_effect=RuntimeError), \
-                patch.object(backend.http.client, "HTTPConnection") as http:
+                patch("http.client.HTTPConnection") as http:
             with self.assertRaises(RuntimeError):
                 backend.answer("demo", [{"text": "private"}])
             http.assert_not_called()
@@ -176,7 +176,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(work.call_count, 2)
 
     def test_slot_context_usage(self):
-        with patch.object(backend.http.client, "HTTPConnection") as connection:
+        with patch("http.client.HTTPConnection") as connection:
             response = connection.return_value.getresponse.return_value
             response.status = 200
             response.read.return_value = b'[{"n_ctx":4096,"n_ctx_used":1024}]'

@@ -1,17 +1,16 @@
 from __future__ import annotations
 
+import http.client
 import json
 import logging
-from . import lifecycle, listener, planning
 import os
 import subprocess
 import sys
 import time
-import http.client
 from contextlib import closing
 from pathlib import Path
 
-from . import api as platform
+from . import api as platform, lifecycle, listener, planning
 from .config import ROOT, read_settings, write_settings, write_json
 
 SERVER_URL = f"http://127.0.0.1:{platform.LLAMA_PORT}"

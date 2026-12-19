@@ -53,7 +53,7 @@ class LaunchPlan:
         if self.projector and not api.valid_gguf(self.projector, projector=True):
             raise ValueError(f"Invalid projector: {self.projector}")
         manual = self.projector and self.projector not in api.matching_projectors(self.model)
-        return dict(os.environ, PIHARNESS_ENGINE="llama", PIHARNESS_MODEL=str(self.model.resolve()),
+        return dict(os.environ, PIHARNESS_MODEL=str(self.model.resolve()),
                     PIHARNESS_MMPROJ=str(self.projector.resolve()) if self.projector else "",
                     PIHARNESS_VISION="1" if self.projector else "0", PIHARNESS_MANUAL_PAIR="1" if manual else "0",
                     PIHARNESS_MODE=self.mode)

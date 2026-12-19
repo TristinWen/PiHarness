@@ -1,6 +1,5 @@
 """Non-UI operations for the desktop controller."""
 from concurrent.futures import ThreadPoolExecutor
-import http.client
 import os
 import time
 from pathlib import Path
@@ -82,8 +81,6 @@ def answer(query, hits, language="zh", emit=lambda text: None, cancelled=lambda:
     from .engines import chat
 
     def verify(port):
-        if not runtime.port_open(port):
-            raise RuntimeError("请先启动 Pi Agent 或 Llama Web，再使用基于资料回答。")
         service(port)
 
     sources = "\n".join(f"[{n}] {item['text']}" for n, item in enumerate(hits[:3], 1))

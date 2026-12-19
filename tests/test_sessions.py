@@ -45,3 +45,11 @@ class ManagerTests(unittest.TestCase):
             sessions.move(root, path)
             sessions.move(root, root / "session-archive" / path.name)
             self.assertTrue(path.is_file())
+
+    def test_optional_launcher_calls_archiver_without_extra_interpreter(self):
+        from unittest.mock import patch
+        import launch_with_cleanup as launcher
+        with patch.object(launcher, "manage") as archive, patch.object(launcher.subprocess, "call", return_value=7) as run:
+            self.assertEqual(launcher.main(), 7)
+            archive.assert_called_once_with(launcher.SESSION_DIR, 30, "archive")
+            run.assert_called_once()
