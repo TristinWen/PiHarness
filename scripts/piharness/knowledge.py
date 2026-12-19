@@ -1,6 +1,8 @@
 """Workspace-local full-text retrieval. Only explicitly added files are read."""
 from contextlib import closing, contextmanager
 import hashlib
+import os
+from .documents import office, ocr
 from io import BytesIO
 from pathlib import Path
 import re
@@ -9,7 +11,7 @@ import unicodedata
 
 from .config import pi_data_dir
 
-EXTENSIONS = {".md", ".txt", ".pdf", ".csv", ".json", ".py", ".js", ".ts", ".html",
+EXTENSIONS = {".docx", ".xlsx", ".png", ".jpg", ".jpeg", ".md", ".txt", ".pdf", ".csv", ".json", ".py", ".js", ".ts", ".html",
               ".xml", ".rst", ".log", ".yaml", ".yml", ".toml", ".sql", ".ps1"}
 HAN = r"[\u3400-\u9fff\uf900-\ufaff]"
 WORDS = re.compile(HAN + r"+|(?:(?!" + HAN + r")[^\W_])+")
@@ -29,7 +31,12 @@ def terms(text: str, *, query=False):
 
 
 def pages(path: Path, raw: bytes):
-    if path.suffix.lower() == ".pdf":
+    suffix = path.suffix.lower()
+    if suffix in {".docx", ".xlsx"}:
+        yield from office(raw, suffix)
+    elif suffix in {".png", ".jpg", ".jpeg"}:
+        yield 1, ocr(raw)
+    elif suffix == ".pdf":
         try:
             from pypdf import PdfReader
         except ImportError as exc:
@@ -38,7 +45,10 @@ def pages(path: Path, raw: bytes):
         if reader.is_encrypted and not reader.decrypt(""):
             raise ValueError("PDF 已加密")
         for page, item in enumerate(reader.pages, 1):
-            yield page, item.extract_text() or ""
+            body = item.extract_text() or ""
+            if not body.strip() and os.getenv("PIHARNESS_OCR") == "1":
+                body = ocr(raw, page - 1)
+            yield page, body
     else:
         if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
             text = raw.decode("utf-16")

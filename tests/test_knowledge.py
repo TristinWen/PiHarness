@@ -80,3 +80,15 @@ class KnowledgeTests(unittest.TestCase):
         self.lib.remove(self.lib.documents()[0]["id"])
         self.assertEqual(len(self.lib.search("GPU")), 1)
         self.assertFalse(self.lib.duplicates())
+
+    def test_office_readers(self):
+        from zipfile import ZipFile
+        for ext, entry, xml in [
+            ("docx", "word/document.xml", "<doc><p><t>Airport</t></p></doc>"),
+            ("xlsx", "xl/worksheets/sheet1.xml", '<s><row><c t="inlineStr"><is><t>Airport</t></is></c></row></s>'),
+        ]:
+            path = self.root / ("office." + ext)
+            with ZipFile(path, "w") as archive:
+                archive.writestr(entry, xml)
+            self.lib.add(path)
+        self.assertEqual(len(self.lib.search("airport")), 2)
