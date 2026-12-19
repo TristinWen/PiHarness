@@ -152,9 +152,15 @@ $env:PIHARNESS_PROFILE = "measured"
 .\start.bat --terminal-host
 ```
 
-The VRAM budget reserves 768 MiB for the desktop and compute buffers. Without usable model metadata, the fallback is 49,152 tokens for Bonsai 2 27B and 24,576 for other models. PiHarness reuses successful fitting strategies for the same model, projector, runtime and context. On first use the server tries all layers on the GPU with one slot, a Q4 KV cache and Flash Attention. After a memory allocation failure, it retries with 512 MiB and then 2,560 MiB of headroom. Automatic balanced mode can also halve the window. Native Llama CLI uses automatic layer fitting directly.
+The VRAM budget reserves 768 MiB for the desktop and compute buffers. Without usable model metadata, the fallback is 49,152 tokens for Bonsai 2 27B and 24,576 for other models. PiHarness reuses successful fitting strategies for the same model, projector, runtime and context. When weights, projector and estimated KV memory exceed available VRAM, the server starts with automatic layer fitting. Otherwise it tries full GPU offload first. Both paths use one slot, a Q4 KV cache and Flash Attention. After a memory allocation failure, it retries with 512 MiB and then 2,560 MiB of headroom. Automatic balanced mode can also halve the window. Native Llama CLI uses automatic layer fitting directly.
 
 </details>
+
+### Runtime tuning
+
+- Low VRAM mode uses a physical prompt batch of 128. Other profiles use 128 below 256 MiB of estimated headroom after weights and KV, 256 below 768 MiB, and the runtime default otherwise. An explicit `LLAMA_ARG_UBATCH` takes precedence. Smaller batches can reduce temporary memory use at the cost of slower long-prompt processing.
+- A running model can lower the estimated window on the next launch. When the automatic profile matches, PiHarness checks the model, projector, actual context and process before reusing the server. A manual window requires the matching actual size. Stop the old server before changing batch settings.
+- Compare runs with the same model, projector, context and inputs. Pause competing GPU workloads. Benchmark records include initial, minimum sampled and final free VRAM along with launch parameters. The recommendation favors windows that retain headroom throughout sampling.
 
 ## Troubleshooting
 

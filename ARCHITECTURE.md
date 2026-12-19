@@ -8,7 +8,8 @@ The desktop and terminal are adapters. Shared Python code lives in `scripts/piha
 | hardware, gguf | Memory probes and bounded metadata reads |
 | models, memory | Model discovery, vision matching, context and offload policy |
 | runtime | Portable dependencies, archive checks and process utilities |
-| services | Local server startup, retries, reuse, ownership and cleanup |
+| planning | Model signatures, context profiles, batch selection and ordered fallback attempts |
+| services, listener | Local server startup, verified ownership, reuse and recovery |
 | benchmark | Measurements and per-model profiles |
 | launcher | Mode registry, selection validation, child environment and dispatch |
 | knowledge, documents, vectors | Named SQLite libraries, incremental migration, offline parsers and vector expansion |
@@ -21,7 +22,7 @@ The desktop and terminal are adapters. Shared Python code lives in `scripts/piha
 
 Both front ends construct a LaunchPlan. The terminal runs it directly. A desktop launch passes its environment to a separate Python process running `scripts/launch.py --configured` so each interactive session has its own console and process environment. Model selection is resolved again before dispatch. Do not run slow operations in the UI event loop.
 
-Keep installation state, configuration, indexes and logs under the ignored `.local/` tree. The Pi data directory is workspace-specific, while model and Web listeners are machine-wide. Use `services.service_command` to verify or stop a listener. Do not assume that a busy port belongs to PiHarness.
+Keep installation state, configuration, indexes and logs under the ignored `.local/` tree. The Pi data directory is workspace-specific, while model and Web listeners are machine-wide. Use `services.check_listener` to verify the model PID. Windows text-only checks match the loopback port owner and executable in process. Vision verification and stop requests use `services.service_command` for additional checks. Do not assume that a busy port belongs to PiHarness.
 
 The deployment command remains `restore.py`. The old benchmark and llama chat helper files remain compatibility entry points. To add a run mode, register its label and entry script in `launcher.MODES`, add any installation checks in `ensure_runtime`, and exercise the shared dispatch tests.
 
