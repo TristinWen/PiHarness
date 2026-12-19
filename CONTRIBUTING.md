@@ -12,4 +12,4 @@ py -3.11 tools/build_release.py v0.0.0-preview --output "$env:TEMP/PiHarness-$([
 
 Use temporary workspaces and synthetic documents in tests. Exercise both language settings. Include your reproduction steps and test results in the pull request. Keep model weights, API keys, sessions, indexes, personal paths and local logs out of commits and issue reports.
 
-Windows CI builds a launcher archive from the committed tree. Pushing a version tag such as `v1.2.3` publishes the verified ZIP and SHA-256 checksum. Reserve tags for intended releases.
+Run checks locally for routine pushes. Pull requests, manual runs and version tags build a Windows launcher archive from the committed tree. Pushing a version tag such as `v1.2.3` publishes the verified ZIP and SHA-256 checksum. Reserve tags for intended releases.
