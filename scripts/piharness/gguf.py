@@ -10,6 +10,10 @@ from . import config
 
 
 _SPLIT = re.compile(r"-([0-9]{5})-of-([0-9]{5})$", re.IGNORECASE)
+_LAYER_FIELDS = (".attention.head_count", ".attention.head_count_kv",
+                 ".attention.key_length", ".attention.value_length")
+_Metadata = dict[str, int | str | tuple[int, ...]]
+_MAX_LAYERS = 4096
 
 
 def weight_files(model: Path | None, projector: Path | None = None) -> tuple[Path, ...]:
@@ -101,12 +105,13 @@ def _skip_gguf_value(stream, value_type: int) -> None:
         raise ValueError("unsupported GGUF metadata type")
 
 
-def gguf_context_metadata(model: Path) -> dict[str, int | str] | None:
+def gguf_context_metadata(model: Path) -> _Metadata | None:
     """Use the first shard's context metadata and count tensors across the entire set."""
     try:
         files = weight_files(model)
         first = None
         parameters = 0
+        recurrent, attention = set(), set()
         for index, path in enumerate(files):
             stat = path.stat()
             metadata = _cached_gguf_context_metadata(str(path.resolve()), stat.st_size, stat.st_mtime_ns)
@@ -119,13 +124,18 @@ def gguf_context_metadata(model: Path) -> dict[str, int | str] | None:
             if index == 0:
                 first = metadata
             parameters += metadata["parameters"]
-        return {**first, "parameters": parameters} if first else None
+            recurrent.update(metadata.get("_recurrent_layers", ()))
+            attention.update(metadata.get("_attention_layers", ()))
+        if first:
+            return {**first, "parameters": parameters, "_recurrent_layers": tuple(sorted(recurrent)),
+                    "_attention_layers": tuple(sorted(attention))}
+        return None
     except (OSError, ValueError):
         return None
 
 
 @lru_cache(maxsize=64)
-def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict[str, int | str] | None:
+def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> _Metadata | None:
     try:
         with Path(path).open("rb") as stream:
             header = stream.read(24)
@@ -135,7 +145,7 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict
             if version not in (2, 3) or metadata_count > 100_000:
                 return None
 
-            values: dict[str, int | str] = {}
+            values: _Metadata = {}
             for _ in range(metadata_count):
                 key = _read_gguf_string(stream)
                 raw_type = stream.read(4)
@@ -148,12 +158,18 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict
                     or key.endswith(".context_length")
                     or key.endswith(".embedding_length")
                     or key.endswith(".block_count")
-                    or key.endswith(".attention.head_count")
-                    or key.endswith(".attention.head_count_kv")
-                    or key.endswith(".attention.key_length")
-                    or key.endswith(".attention.value_length")
+                    or key.endswith(_LAYER_FIELDS)
                 )
-                if relevant and value_type == 8:
+                if value_type == 9 and key.endswith(_LAYER_FIELDS):
+                    # Read bounded integer vectors only, never arbitrary vocabulary arrays.
+                    item, count = struct.unpack("<IQ", stream.read(12))
+                    if item in (0, 1, 2, 3, 4, 5, 10, 11) and 0 < count <= _MAX_LAYERS:
+                        fmt = struct.Struct(f"<{count}{_GGUF_SCALAR_FORMATS[item]}")
+                        values[key] = fmt.unpack(stream.read(fmt.size))
+                    else:
+                        stream.seek(-12, os.SEEK_CUR)
+                        _skip_gguf_value(stream, value_type)
+                elif relevant and value_type == 8:
                     values[key] = _read_gguf_string(stream)
                 elif relevant and value_type in _GGUF_SCALAR_FORMATS:
                     raw = stream.read(_GGUF_SCALAR_SIZES[value_type])
@@ -166,14 +182,25 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict
             if 0 < _tensor_count <= 250000 or (_tensor_count == 0 and "split.count" in values):
                 from math import prod
                 parameters = 0
+                recurrent, attention = set(), set()
                 for _ in range(_tensor_count):
-                    _read_gguf_string(stream)
+                    name = _read_gguf_string(stream)
+                    if name.startswith("blk."):
+                        number, _, tensor = name[4:].partition(".")
+                        if number.isdecimal() and len(number) <= 4:
+                            if tensor.startswith("ssm_"):
+                                recurrent.add(int(number))
+                            elif tensor in ("attn_k.weight", "attn_v.weight", "attn_qkv.weight"):
+                                attention.add(int(number))
                     rank, = struct.unpack("<I", stream.read(4))
                     if not 1 <= rank <= 4:
                         return None
                     parameters += prod(struct.unpack("<" + "Q" * rank, stream.read(8 * rank)))
                     stream.seek(12, os.SEEK_CUR)
                 values["parameters"] = parameters
+                if recurrent or "split.count" in values:
+                    values["_recurrent_layers"] = tuple(sorted(recurrent))
+                    values["_attention_layers"] = tuple(sorted(attention))
             # Seeking over the final metadata payload can succeed past EOF.
             return values if stream.tell() <= _size else None
     except (OSError, UnicodeDecodeError, ValueError, struct.error, OverflowError):
@@ -194,20 +221,39 @@ def _model_context_limit(model: Path | None) -> tuple[int, float] | None:
     if type(context_length) is not int or context_length <= 0:
         return None
 
-    layers = metadata.get(prefix + "block_count")
-    embedding = metadata.get(prefix + "embedding_length")
-    heads = metadata.get(prefix + "attention.head_count")
-    kv_heads = metadata.get(prefix + "attention.head_count_kv", heads)
-    key_length = metadata.get(prefix + "attention.key_length")
-    value_length = metadata.get(prefix + "attention.value_length")
-    if not isinstance(key_length, int) and isinstance(embedding, int) and isinstance(heads, int) and heads:
-        key_length = embedding // heads
-    if not isinstance(value_length, int):
-        value_length = key_length
-    if not all(isinstance(value, int) and value > 0 for value in (layers, kv_heads, key_length, value_length)):
-        return min(context_length, config.MAX_CONTEXT_SIZE), 0.0
+    return min(context_length, config.MAX_CONTEXT_SIZE), _kv_bytes_per_token(metadata, prefix)
 
-    # Runtime uses Q4_0 K/V caches (18 bytes per 32 values); include 25% for
-    # alignment and backend bookkeeping so the estimate remains conservative.
-    bytes_per_token = layers * kv_heads * (key_length + value_length) * (18 / 32) * 1.25
-    return min(context_length, config.MAX_CONTEXT_SIZE), bytes_per_token
+
+def _kv_bytes_per_token(metadata: _Metadata, prefix: str) -> float:
+    """Estimate the growing Q4_0 cache separately from fixed compute/state buffers."""
+    layers = metadata.get(prefix + "block_count")
+    if type(layers) is not int or not 0 < layers <= _MAX_LAYERS:
+        return 0.0
+    embedding = metadata.get(prefix + "embedding_length")
+    fields = [metadata.get(prefix + "attention." + key)
+              for key in ("head_count", "head_count_kv", "key_length", "value_length")]
+    if any(isinstance(field, tuple) and len(field) != layers for field in fields):
+        return 0.0
+
+    # Only subtract recurrent-only blocks when the tensor directory accounts
+    # for every layer. Ambiguous blocks keep the full cache estimate.
+    recurrent = set(metadata.get("_recurrent_layers", ()))
+    attention = set(metadata.get("_attention_layers", ()))
+    complete = bool(recurrent) and (recurrent | attention) == set(range(layers))
+    skip = recurrent - attention if complete else set()
+    blocks = 0
+    for index in range(layers):
+        heads, kv, key, value = (field[index] if isinstance(field, tuple) else field for field in fields)
+        if index in skip or kv == 0:
+            continue
+        if kv is None:
+            kv = heads
+        if key is None and type(embedding) is int and type(heads) is int and heads > 0:
+            key = (embedding + heads - 1) // heads
+        if value is None:
+            value = key
+        if any(type(n) is not int or n <= 0 for n in (kv, key, value)):
+            return 0.0
+        blocks += (kv * key + 31) // 32 + (kv * value + 31) // 32
+    # K and V are separate rows. Each Q4_0 block holds 32 values in 18 bytes.
+    return blocks * 18 * 1.25
