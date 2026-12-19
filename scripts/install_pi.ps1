@@ -66,7 +66,9 @@ if ($LASTEXITCODE -ne 0 -or -not $nodeCheck) {
     throw "Portable node.exe is not available to npm lifecycle scripts: $NodeBin"
 }
 
-$current = Join-Path $PiRoot 'node_modules\.bin\pi.cmd'
+$stage = $PiRoot + '.stage-' + [guid]::NewGuid().ToString('N')
+$null = New-Item -ItemType Directory -Path $stage
+$current = Join-Path $stage 'node_modules\.bin\pi.cmd'
 Write-Host "Node: $($Node.FullName)"
 Write-Host "Node available to child installers: $nodeCheck"
 Write-Host "Pi installation: $PiRoot"
@@ -76,11 +78,13 @@ $registries = @('https://registry.npmmirror.com', 'https://registry.npmjs.org')
 foreach ($registry in $registries) {
     Write-Host ''
     Write-Host "Trying registry: $registry" -ForegroundColor Cyan
-    & $Npm install --prefix $PiRoot --cache $CacheRoot --registry $registry `
+    & $Npm install --prefix $stage --cache $CacheRoot --registry $registry `
         --no-audit --no-fund --progress=true --loglevel=notice $Package
     if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $current)) {
         & $current --version
         if ($LASTEXITCODE -ne 0) { throw 'Pi executable self-check failed.' }
+        & py.exe -3.11 (Join-Path $PSScriptRoot 'runtime_swap.py') pi $stage
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to activate staged runtime.' }
         Write-Host 'PI_AGENT_READY' -ForegroundColor Green
         exit 0
     }

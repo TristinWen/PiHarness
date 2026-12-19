@@ -17,17 +17,16 @@ if (-not $Node) { throw 'Complete portable Node.js runtime is missing. Run insta
 $env:PATH = "$($Node.Directory.FullName);$env:PATH"
 $env:PI_CODING_AGENT_DIR = $PiData
 $Npm = Join-Path $Node.Directory.FullName 'npm.cmd'
-$WebCommand = Join-Path $WebRoot 'node_modules\.bin\pi-web.cmd'
+$stage = $WebRoot + '.stage-' + [guid]::NewGuid().ToString('N')
+$null = New-Item -ItemType Directory -Path $stage
+$WebCommand = Join-Path $stage 'node_modules\.bin\pi-web.cmd'
 $registries = @('https://registry.npmmirror.com', 'https://registry.npmjs.org')
 foreach ($registry in $registries) {
     Write-Host "Installing @agegr/pi-web@0.9.1 from $registry" -ForegroundColor Cyan
-    & $Npm install --prefix $WebRoot --cache $CacheRoot --registry $registry --no-audit --no-fund '@agegr/pi-web@0.9.1'
+    & $Npm install --prefix $stage --cache $CacheRoot --registry $registry --no-audit --no-fund '@agegr/pi-web@0.9.1'
     if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $WebCommand)) {
-        try {
-            & $Pi remove 'npm:@ygncode/pi-web@beta' | Out-Null
-        } catch {
-            Write-Host 'The legacy Pi Web package was not registered; continuing.' -ForegroundColor DarkGray
-        }
+        & py.exe -3.11 (Join-Path $PSScriptRoot 'runtime_swap.py') pi-web $stage
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to activate staged runtime.' }
         Write-Host 'PI_WEB_READY' -ForegroundColor Green
         exit 0
     }

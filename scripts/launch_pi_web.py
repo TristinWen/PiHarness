@@ -17,9 +17,9 @@ import restore
 URL = f"http://127.0.0.1:{restore.PI_WEB_PORT}/"
 
 
-def pin_pi_web_workspace() -> None:
+def pin_pi_web_workspace(folder: Path | None = None) -> None:
     """Keep stale browser state from recreating a previously renamed workspace."""
-    server = restore.PI_WEB_DIR / "node_modules" / "@agegr" / "pi-web" / ".next" / "server" / "app" / "api"
+    server = (folder or restore.PI_WEB_DIR) / "node_modules" / "@agegr" / "pi-web" / ".next" / "server" / "app" / "api"
     patches = {
         server / "agent" / "new" / "route.js": (
             "let{cwd:d,...k}=await a.json();",
