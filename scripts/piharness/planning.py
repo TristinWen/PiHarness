@@ -10,16 +10,26 @@ from . import api as platform, config, gguf, hardware
 
 def signature(model, projector, binary):
     parts = []
-    for path in (*gguf.weight_files(model, projector), binary):
-        if path:
-            info = path.stat()
-            parts.append((str(path.resolve()), info.st_size, info.st_mtime_ns))
+    files = list(gguf.weight_files(model, projector))
+    if binary:
+        files.append(binary)
+        for name in ("llama.dll", "ggml.dll", "ggml-base.dll", "ggml-cuda.dll"):
+            library = binary.with_name(name)
+            if library.is_file():
+                files.append(library)
+    for path in files:
+        info = path.stat()
+        parts.append((str(path.resolve()), info.st_size, info.st_mtime_ns, info.st_ino))
     return parts
 
 
-def profile_path(model: Path, projector: Path | None) -> Path:
-    parts = signature(model, projector, platform.PRISM_LLAMA_DIR / "llama-server.exe")
-    key = hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
+def runtime_identity(model, projector, binary):
+    files = signature(model, projector, binary)
+    return hashlib.sha256(json.dumps(files).encode()).hexdigest()
+
+
+def profile_path(model: Path, projector: Path | None, *, identity=None) -> Path:
+    key = (identity or runtime_identity(model, projector, platform.PRISM_LLAMA_DIR / "llama-server.exe"))[:20]
     return platform.LOCAL / "profiles" / (key + ".json")
 
 
@@ -53,9 +63,8 @@ def automatic_context(model, projector):
     return auto
 
 
-def fit_cache(model, projector, binary, context):
-    files = signature(model, projector, Path(binary))
-    key = hashlib.sha256(json.dumps([files, context]).encode()).hexdigest()[:24]
+def fit_cache(identity, context):
+    key = hashlib.sha256(json.dumps([identity, context]).encode()).hexdigest()[:24]
     return platform.LOGS.parent / "fits" / (key + ".json")
 
 
@@ -126,7 +135,7 @@ class InferencePolicy:
             return ["--ubatch-size", "256"]
         return []
 
-    def server_batch_args(self, model, projector, context, headroom, *, benchmark=False, trial=None):
+    def server_batch_args(self, model, projector, context, headroom, *, identity=None, benchmark=False, trial=None):
         """Apply only a measured reduction within the current memory policy."""
         fallback = self.microbatch_args(headroom)
         if self.ubatch or self.low or headroom is None:
@@ -136,7 +145,7 @@ class InferencePolicy:
             choice = trial
         else:
             try:
-                data = json.loads(profile_path(model, projector).read_text("utf8"))
+                data = json.loads(profile_path(model, projector, identity=identity).read_text("utf8"))
                 tuning = data["batch_tuning"]
                 previous = tuning["headroom_mb"]
                 if (tuning["context"] != context or tuning["baseline"] != baseline

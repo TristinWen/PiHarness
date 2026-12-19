@@ -185,6 +185,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     mode = policy.plan
     state = platform.LOGS / "listener.json"
     llama = _preflight(model, projector)
+    identity = planning.runtime_identity(model, projector, Path(llama)) if Path(llama).is_file() else None
     if healthy():
         if benchmark_context or resume:
             raise RuntimeError("Model port already in use")
@@ -198,7 +199,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
             owner = 0
         current, settings = active_state() if owner else (None, None)
         if (owner and current == model and settings == (bool(projector), actual)
-                and previous == policy
+                and previous == policy and saved.get("identity") == identity
                 and (ctx == actual or ((automatic or mode) and ctx <= previous_request))
                 and check_listener(owner, projector)):
             print(f"[OK] Reusing llama-server with {model.name}")
@@ -214,14 +215,14 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     platform.LOGS.mkdir(parents=True, exist_ok=True)
     headroom = planning.pressure(model, projector, ctx)
     batch_args = policy.server_batch_args(model, projector, ctx, headroom,
-                                          benchmark=bool(benchmark_context), trial=trial)
+                                          identity=identity, benchmark=bool(benchmark_context), trial=trial)
     environment = policy.environment()
     ubatch = batch_args[-1] if batch_args else policy.ubatch
     cache = preferred = None
     record = {}
-    if not benchmark_context and Path(llama).is_file():
+    if not benchmark_context and identity:
         try:
-            cache = planning.fit_cache(model, projector, llama, ctx)
+            cache = planning.fit_cache(identity, ctx)
             record = read_settings(cache)
             preferred = planning.preferred_fit(record, headroom, ubatch)
         except (OSError, ValueError):
@@ -286,7 +287,8 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
                                                    "ubatch": ubatch, "headroom_mb": round(headroom)})
                         except OSError:
                             print("[WARN] Could not save load profile")
-                    write_json(state, {"pid": server_process.pid, **asdict(policy), "requested": requested,
+                    write_json(state, {"pid": server_process.pid, "identity": identity,
+                                       **asdict(policy), "requested": requested,
                                        "actual": ctx, "model": str(model),
                                        "projector": str(projector) if projector else None})
                 server_log.close()
