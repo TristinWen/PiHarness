@@ -192,7 +192,9 @@ def inspect_model(model, projector=None):
     ctx = memory.recommended_context_size(model, projector)
     size = gguf.weight_bytes(model, projector) / 1024**2
     free, total = hardware.gpu_memory()
-    estimate = round(size + 768 + limit[1] * ctx / 1024**2) if limit and limit[1] else None
+    precision = memory.select_kv(model, projector, ctx, memory.kv_mode(), gpu=(free, total))
+    kv = memory.kv_bytes(limit[1], precision) if limit else 0
+    estimate = round(size + 768 + kv * ctx / 1024**2) if kv else None
     quant = re.search(r"(?i)(?:^|[-.])((?:I|PT)?Q\d[\w]*|BF16|F16|F32)(?:[-.]|$)", model.stem)
     return {"GGUF": model.name, "Architecture": meta.get("general.architecture"),
             "Parameters": meta.get("parameters") or meta.get("general.size_label"),

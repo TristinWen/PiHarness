@@ -6,6 +6,36 @@ import os
 from . import config, gguf, hardware, models
 
 
+# GGUF estimates include Q4_0 alignment and overhead. Scale the same padded
+# 32-value blocks for the active K and V precision.
+_KV_BLOCK_BYTES = {"q4_0": 18, "q8_0": 34, "f16": 64}
+
+
+def kv_mode(value=None):
+    mode = os.getenv("PIHARNESS_KV_CACHE", "q4_0") if value is None else value
+    if not isinstance(mode, str) or mode.lower() not in (*_KV_BLOCK_BYTES, "auto"):
+        raise ValueError("PIHARNESS_KV_CACHE must be q4_0, q8_0, f16 or auto")
+    return mode.lower()
+
+
+def kv_bytes(q4_bytes, precision):
+    # Plan the requested window first. Auto may upgrade to Q8 if it fits
+    # without reducing that window or spending the compute reserve.
+    return q4_bytes * _KV_BLOCK_BYTES["q4_0" if precision == "auto" else precision] / 18
+
+
+def select_kv(model, projector, context, mode, *, gpu=None):
+    if mode != "auto":
+        return mode
+    free, total = gpu if gpu is not None else hardware.gpu_memory()
+    limit = gguf._model_context_limit(model)
+    if total and limit and limit[1] > 0:
+        budget = (free - 768) * 1024**2 - gguf.weight_bytes(model, projector)
+        if context * kv_bytes(limit[1], "q8_0") <= budget:
+            return "q8_0"
+    return "q4_0"
+
+
 def _context_cache_budget_mb(model: Path | None = None, projector: Path | None = None) -> int:
     vram, total = hardware.gpu_memory()
     weights = sum(p.stat().st_size for p in gguf.weight_files(model, projector) if p.is_file()) // 1024**2
@@ -26,7 +56,7 @@ def recommended_context_size(model: Path | None = None, projector: Path | None =
             return context_limit
         if bytes_per_token > 0:
             cache_budget_bytes = _context_cache_budget_mb(model, projector) * 1024**2
-            estimated_limit = int(cache_budget_bytes / bytes_per_token)
+            estimated_limit = int(cache_budget_bytes / kv_bytes(bytes_per_token, kv_mode()))
             selected = min(context_limit, estimated_limit)
             if selected < 4096:
                 print("[WARN] Estimated KV budget is below 4096 tokens. CPU offload may be required.")
@@ -50,18 +80,21 @@ def llama_model_args(model: Path) -> list[str]:
     return args
 
 
-def _gpu_args(layers, fit, *options):
+def _gpu_args(layers, fit, *options, precision=None):
+    kind = kv_mode(precision)
+    if kind == "auto":
+        kind = "q4_0"
     return ["--n-gpu-layers", layers, "--fit", fit, *options,
-            "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on"]
+            "--cache-type-k", kind, "--cache-type-v", kind, "--flash-attn", "on"]
 
 
-def llama_memory_args(fit_target_mb: int | None = None) -> list[str]:
+def llama_memory_args(fit_target_mb: int | None = None, *, precision=None) -> list[str]:
     target = fit_target_mb if fit_target_mb is not None else config.GPU_FIT_TARGET_MB
-    return _gpu_args("auto", "on", "--fit-target", str(target))
+    return _gpu_args("auto", "on", "--fit-target", str(target), precision=precision)
 
 
-def llama_full_gpu_args() -> list[str]:
-    return _gpu_args("all", "off")
+def llama_full_gpu_args(*, precision=None) -> list[str]:
+    return _gpu_args("all", "off", precision=precision)
 
 
 def context_size(model: Path | None = None, projector: Path | None = None) -> int:

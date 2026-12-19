@@ -64,6 +64,7 @@ def runtime_options(args):
         return args[args.index(flag) + 1] if flag in args else default
 
     return {"gpu_layers": option("--n-gpu-layers"), "fit_target_mb": option("--fit-target"),
+            "kv": option("--cache-type-k", "q4_0"),
             "ubatch": option("--ubatch-size", os.getenv("LLAMA_ARG_UBATCH", "runtime default"))}
 
 
@@ -166,7 +167,7 @@ def tune_batch(model, projector, baseline):
     improved = not has_headroom(baseline) or response_cost(best) <= response_cost(baseline) * 0.97
     choice = best["runtime"]["ubatch"] if improved else size
     print(f"Recommended prompt batch: {choice}")
-    return {"context": context, "headroom_mb": headroom, "baseline": size,
+    return {"context": context, "headroom_mb": headroom, "baseline": size, "kv": current["kv"],
             "ubatch": choice, "trials": trials}
 
 

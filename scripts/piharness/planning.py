@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from . import api as platform, config, gguf, hardware
+from . import api as platform, config, gguf, hardware, memory
 
 
 def signature(model, projector, binary):
@@ -23,9 +23,10 @@ def signature(model, projector, binary):
     return parts
 
 
-def runtime_identity(model, projector, binary):
+def runtime_identity(model, projector, binary, *, policy=None):
     files = signature(model, projector, binary)
-    return hashlib.sha256(json.dumps(files).encode()).hexdigest()
+    policy = policy or InferencePolicy.current()
+    return hashlib.sha256(json.dumps([files, policy.kv]).encode()).hexdigest()
 
 
 def profile_path(model: Path, projector: Path | None, *, identity=None) -> Path:
@@ -63,19 +64,21 @@ def automatic_context(model, projector):
     return auto
 
 
-def fit_cache(identity, context):
-    key = hashlib.sha256(json.dumps([identity, context]).encode()).hexdigest()[:24]
+def fit_cache(identity, context, precision):
+    key = hashlib.sha256(json.dumps([identity, context, precision]).encode()).hexdigest()[:24]
     return platform.LOGS.parent / "fits" / (key + ".json")
 
 
-def pressure(model, projector, context, *, gpu=None):
+def pressure(model, projector, context, *, gpu=None, precision=None):
     """Estimate headroom after weights and KV, before runtime compute buffers."""
     free, total = gpu if gpu is not None else hardware.gpu_memory()
     if not total:
         return None
     weights = gguf.weight_bytes(model, projector)
     metadata = platform._model_context_limit(model)
-    kv = context * metadata[1] if metadata else 0
+    if precision is None:
+        precision = memory.select_kv(model, projector, context, memory.kv_mode(), gpu=(free, total))
+    kv = context * memory.kv_bytes(metadata[1], precision) if metadata else 0
     return free - (weights + kv) / 1024**2
 
 
@@ -86,6 +89,7 @@ class InferencePolicy:
     low: bool
     ubatch: str | None
     cache_ram: str | None
+    kv: str = "q4_0"
 
     def __post_init__(self):
         if self.ubatch is not None and (not isinstance(self.ubatch, str)
@@ -99,12 +103,14 @@ class InferencePolicy:
     def current(cls):
         plan = os.getenv("PIHARNESS_PLANNED_PROFILE") or None
         low = (plan or os.getenv("PIHARNESS_PROFILE", "")).lower() == "low"
-        return cls(plan, low, os.getenv("LLAMA_ARG_UBATCH") or None, os.getenv("LLAMA_ARG_CACHE_RAM") or None)
+        return cls(plan, low, os.getenv("LLAMA_ARG_UBATCH") or None, os.getenv("LLAMA_ARG_CACHE_RAM") or None,
+                   memory.kv_mode())
 
     @classmethod
     def saved(cls, state):
         plan = state.get("plan")
-        return cls(plan, state.get("low", plan == "low"), state.get("ubatch"), state.get("cache_ram"))
+        return cls(plan, state.get("low", plan == "low"), state.get("ubatch"), state.get("cache_ram"),
+                   memory.kv_mode(state.get("kv", "q4_0")))
 
     def prompt_cache_mb(self):
         if self.cache_ram is not None:
@@ -135,7 +141,8 @@ class InferencePolicy:
             return ["--ubatch-size", "256"]
         return []
 
-    def server_batch_args(self, model, projector, context, headroom, *, identity=None, benchmark=False, trial=None):
+    def server_batch_args(self, model, projector, context, headroom, *, identity=None, precision=None,
+                          benchmark=False, trial=None):
         """Apply only a measured reduction within the current memory policy."""
         fallback = self.microbatch_args(headroom)
         if self.ubatch or self.low or headroom is None:
@@ -149,6 +156,7 @@ class InferencePolicy:
                 tuning = data["batch_tuning"]
                 previous = tuning["headroom_mb"]
                 if (tuning["context"] != context or tuning["baseline"] != baseline
+                        or tuning.get("kv", "q4_0") != precision
                         or not isinstance(previous, (int, float)) or abs(previous - headroom) >= 512):
                     return fallback
                 choice = tuning["ubatch"]

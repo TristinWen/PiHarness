@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from . import api as platform, lifecycle, listener, models, planning
+from . import api as platform, hardware, lifecycle, listener, memory, models, planning
 from .config import ROOT, read_settings, write_settings, write_json
 
 SERVER_URL = f"http://127.0.0.1:{platform.LLAMA_PORT}"
@@ -185,7 +185,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     mode = policy.plan
     state = platform.LOGS / "listener.json"
     llama = _preflight(model, projector)
-    identity = planning.runtime_identity(model, projector, Path(llama)) if Path(llama).is_file() else None
+    identity = planning.runtime_identity(model, projector, Path(llama), policy=policy) if Path(llama).is_file() else None
     if healthy():
         if benchmark_context or resume:
             raise RuntimeError("Model port already in use")
@@ -213,10 +213,13 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
         raise RuntimeError("Model port is busy or still loading. Wait for readiness before retrying.")
 
     platform.LOGS.mkdir(parents=True, exist_ok=True)
-    headroom = planning.pressure(model, projector, ctx)
+    gpu = hardware.gpu_memory() if policy.kv == "auto" else None
+    precision = memory.select_kv(model, projector, ctx, policy.kv, gpu=gpu)
+    headroom = planning.pressure(model, projector, ctx, gpu=gpu, precision=precision)
+
     def batch_for_window(window, remaining):
         return policy.server_batch_args(model, projector, window, remaining, identity=identity,
-                                        benchmark=bool(benchmark_context), trial=trial)
+                                        precision=precision, benchmark=bool(benchmark_context), trial=trial)
 
     batch_window = ctx
     batch_args = batch_for_window(ctx, headroom)
@@ -226,7 +229,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     record = {}
     if not benchmark_context and identity:
         try:
-            cache = planning.fit_cache(identity, ctx)
+            cache = planning.fit_cache(identity, ctx, precision)
             record = read_settings(cache)
             preferred = planning.preferred_fit(record, headroom, ubatch)
         except (OSError, ValueError):
@@ -234,6 +237,11 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     if not resume:
         requested = ctx
     profiles = planning.load_attempts(ctx, automatic, headroom, preferred)
+    if policy.kv == "auto" and precision == "q8_0" and profiles[0][1] is None:
+        # Try a smaller cache before moving any model layers to the CPU.
+        profiles.insert(1, ("compact KV", None, ctx))
+        if preferred == "compact KV":
+            profiles = profiles[1:]
     if automatic and preferred == "smaller context":
         # Only reuse a window in the current fallback sequence. Never treat a
         # cached value as a new command-line argument or shrink an explicit size.
@@ -243,12 +251,16 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
                 break
     log_path = platform.LOGS / ("benchmark.log" if benchmark_context else "llama-server.log")
     for attempt, (label, fit_target, ctx) in enumerate(profiles, 1):
-        if ctx != batch_window:
+        compact = policy.kv == "auto" and precision == "q8_0" and label != "full GPU"
+        if compact or ctx != batch_window:
             # Keep the original headroom and batch as the lookup key for a
             # repeat launch, but do not apply their tuning to a smaller window.
             batch_window = ctx
-            batch_args = batch_for_window(ctx, planning.pressure(model, projector, ctx))
-        memory_args = platform.llama_full_gpu_args() if fit_target is None else platform.llama_memory_args(fit_target)
+            if compact:
+                precision = "q4_0"
+            batch_args = batch_for_window(ctx, planning.pressure(model, projector, ctx, precision=precision))
+        memory_args = (platform.llama_full_gpu_args(precision=precision) if fit_target is None else
+                       platform.llama_memory_args(fit_target, precision=precision))
         lifecycle.event(platform.LOGS, "loading", f"{attempt}/{len(profiles)} · {label} · {ctx}")
         command = [
             str(llama), "--model", str(model), "--alias", platform.model_id(model),
@@ -315,7 +327,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
         if not any(msg in error for msg in ("out of memory", "failed to allocate", "cudamalloc", "cannot allocate memory", "not enough memory")):
             raise RuntimeError(f"Model load failed (exit {server_process.returncode}). Check GGUF, projector and runtime in {log_path}")
         if attempt < len(profiles):
-            print("GPU allocation failed; retrying with automatic offload.")
+            print(f"GPU allocation failed; retrying with {profiles[attempt][0]}.")
             time.sleep(1)
     raise RuntimeError(f"Memory allocation failed after {len(profiles)} attempts. Reduce CTX_SIZE. See {log_path}")
 
