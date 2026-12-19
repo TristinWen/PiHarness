@@ -54,14 +54,14 @@ def _write_context_test_model(path: Path, *, context: int = 131072) -> None:
 
 class HardwareTests(unittest.TestCase):
     def test_gpu_memory_uses_one_sample_from_first_device(self):
-        with patch.object(hardware.subprocess, "run") as run:
+        with patch.object(hardware, "_nvml", return_value=None), patch.object(hardware.subprocess, "run") as run:
             run.return_value.stdout = "3072, 8192\n128, 4096\n"
             self.assertEqual(hardware.gpu_memory(), (3072, 8192))
             run.assert_called_once()
             self.assertIn("--query-gpu=memory.free,memory.total,utilization.gpu,temperature.gpu,power.draw", run.call_args.args[0])
 
     def test_gpu_memory_without_readings(self):
-        with patch.object(hardware.subprocess, "run") as run:
+        with patch.object(hardware, "_nvml", return_value=None), patch.object(hardware.subprocess, "run") as run:
             for output in ("", "0", "N/A, N/A"):
                 run.return_value.stdout = output
                 self.assertEqual(hardware.gpu_memory(), (0, 0))

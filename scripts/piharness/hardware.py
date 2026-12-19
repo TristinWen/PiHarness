@@ -1,13 +1,58 @@
 from __future__ import annotations
 
 import ctypes
+from functools import lru_cache
+import atexit
 import os
 import subprocess
 
 from .config import CREATE_NO_WINDOW
 
 
+class _Memory(ctypes.Structure):
+    _fields_ = [(key, ctypes.c_ulonglong) for key in ("total", "free", "used")]
+
+
+class _Utilization(ctypes.Structure):
+    _fields_ = [("gpu", ctypes.c_uint), ("memory", ctypes.c_uint)]
+
+
+@lru_cache(maxsize=1)
+def _nvml():
+    if os.name != "nt":
+        return None
+    try:
+        # Restrict DLL lookup to System32.
+        dll = ctypes.WinDLL("nvml.dll", winmode=0x800)
+        handle = ctypes.c_void_p()
+        if dll.nvmlInit_v2():
+            return None
+        atexit.register(dll.nvmlShutdown)
+        if not dll.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)):
+            return dll, handle
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
 def gpu_sample():
+    device = _nvml()
+    if device:
+        dll, handle = device
+        memory, load = _Memory(), _Utilization()
+        temp, power = ctypes.c_uint(), ctypes.c_uint()
+        try:
+            if not dll.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(memory)):
+                usage = "—" if dll.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(load)) else str(load.gpu)
+                heat = "—" if dll.nvmlDeviceGetTemperature(handle, 0, ctypes.byref(temp)) else str(temp.value)
+                watts = "—" if dll.nvmlDeviceGetPowerUsage(handle, ctypes.byref(power)) else f"{power.value / 1000:.1f}"
+                return (memory.free // 1024**2, memory.total // 1024**2), [usage, heat, watts]
+        except (OSError, AttributeError):
+            pass
+    return _smi_sample()
+
+
+def _smi_sample():
     """Return free and total MiB for the first GPU in a single sample."""
     try:
         result = subprocess.run(
