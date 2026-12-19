@@ -89,6 +89,9 @@ def model_family(path: Path) -> str:
     return ""
 
 
+_GENERIC_PROJECTOR = re.compile(r"^mmproj[-_. ]*model(?:[-_. ]|$)", re.IGNORECASE)
+
+
 def projector_matches(model: Path, projector: Path) -> bool:
     family = model_family(model)
     projector_name = re.sub(r"[^a-z0-9]", "", projector.name.lower())
@@ -99,13 +102,8 @@ def projector_matches(model: Path, projector: Path) -> bool:
     # `mmproj-model-f16.gguf`, which does not contain the model family name.
     # Associate that naming convention specifically with MiniCPM-V 4.7 rather
     # than treating every generic projector as compatible with every model.
-    model_stem = model.stem.lower()
-    is_minicpm_v47 = bool(re.search(r"minicpm[-_. ]?v[-_. ]?4[-_. ]?7", model_stem))
-    is_generic_model_projector = bool(
-        re.match(r"^mmproj[-_. ]*model(?:[-_. ]|$)", projector.stem, re.IGNORECASE)
-    )
-    if is_generic_model_projector:
-        return is_minicpm_v47
+    if _GENERIC_PROJECTOR.match(projector.stem):
+        return bool(re.search(r"minicpm[-_. ]?v[-_. ]?4[-_. ]?7", model.stem.lower()))
 
     # Conventional projector names are `mmproj-<model identity>-<precision>`.
     # Match that identity against the main filename without assuming a fixed
@@ -127,29 +125,35 @@ def matching_projectors(model: Path) -> list[Path]:
         (path for path in projectors if projector_matches(model, path)),
         key=lambda path: path.name.lower(),
     )
-    if direct_matches:
+    if direct_matches or not any(_GENERIC_PROJECTOR.match(path.stem) for path in projectors):
         return direct_matches
 
     # Some GGUF publishers use generic names such as `mmproj-model-f16.gguf`.
     # Pair by elimination only when exactly one main model and one projector
     # remain unmatched; otherwise guessing could attach an incompatible vision
     # encoder to a model.
-    models = available_models()
-    unmatched_models = [
-        candidate for candidate in models
-        if not any(projector_matches(candidate, projector) for projector in projectors)
-    ]
-    unmatched_projectors = [
-        projector for projector in projectors
-        if not any(projector_matches(candidate, projector) for candidate in models)
-    ]
-    if (
-        len(unmatched_models) == 1
-        and unmatched_models[0] == model.resolve()
-        and len(unmatched_projectors) == 1
-        and re.match(r"^mmproj[-_. ]*model(?:[-_. ]|$)", unmatched_projectors[0].stem, re.I)
-    ):
-        return unmatched_projectors
+    candidates = available_models()
+    selected = model.resolve()
+    if candidates.count(selected) != 1:
+        return []
+    matched = set()
+    for candidate in candidates:
+        if candidate == model:
+            continue  # Already checked every projector for this model above.
+        paired = False
+        for projector in projectors:
+            if paired and projector in matched:
+                continue
+            if projector_matches(candidate, projector):
+                matched.add(projector)
+                paired = True
+        if not paired and candidate != selected:
+            return []
+        if paired and candidate == selected:
+            return []
+    remaining = [path for path in projectors if path not in matched]
+    if len(remaining) == 1 and _GENERIC_PROJECTOR.match(remaining[0].stem):
+        return remaining
     return []
 
 
