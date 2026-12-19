@@ -130,6 +130,9 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
             print(f"[OK] Reusing llama-server with {model.name}")
             return actual
         stop_owned_server()
+        if automatic:
+            # The first estimate included VRAM occupied by the previous model.
+            ctx = restore.recommended_context_size(model, projector)
     elif restore.port_open(restore.LLAMA_PORT):
         raise RuntimeError("Model port is busy or still loading. Wait for readiness before retrying.")
 
@@ -147,7 +150,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
     requested = ctx
     if automatic and ctx > 4096:
         profiles.append(("smaller context", restore.llama_memory_args(2560), 2560))
-    log_path = restore.LOGS / "llama-server.log"
+    log_path = restore.LOGS / ("benchmark.log" if benchmark_context else "llama-server.log")
     for attempt, (label, memory_args, fit_target) in enumerate(profiles, 1):
         if label == "smaller context":
             ctx = max(4096, ctx // 2048 * 1024)
@@ -180,13 +183,14 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
                         "llama-server started with unexpected model capabilities: "
                         f"expected vision={expected[0]}, context={expected[1]}; "
                         f"reported {configuration}. Check the selected GGUF/mmproj pair "
-                        "and see .local/logs/llama-server.log."
+                        f"and see {log_path}."
                     )
                 detail = "all model layers on GPU" if fit_target is None else f"{fit_target} MiB safety margin"
                 print(f"\n[OK] llama-server: {SERVER_URL} ({detail})")
                 if not check_listener(server_process.pid, projector):
                     raise RuntimeError("Unexpected llama-server process or vision projector.")
-                state.write_text(json.dumps({"pid": server_process.pid, "requested": requested, "actual": ctx}), "utf8")
+                if not benchmark_context:
+                    state.write_text(json.dumps({"pid": server_process.pid, "requested": requested, "actual": ctx}), "utf8")
                 server_log.close()
                 return ctx
             if server_process.poll() is not None:
@@ -204,7 +208,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
         if attempt < len(profiles):
             print("GPU allocation failed; retrying with automatic offload.")
             time.sleep(1)
-    raise RuntimeError(f"llama-server exited; see {restore.LOGS / 'llama-server.log'}")
+    raise RuntimeError(f"Memory allocation failed after {len(profiles)} attempts. Reduce CTX_SIZE. See {log_path}")
 
 
 def cleanup() -> None:

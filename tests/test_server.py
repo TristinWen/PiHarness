@@ -56,3 +56,36 @@ class ServerTests(unittest.TestCase):
                 patch.object(benchmark, "measure", side_effect=[{"context": 4096, "tokens_s": 10},
                                                                {"context": 8192, "tokens_s": 9.5}]):
             self.assertEqual(benchmark.run(self.model, None)["recommended"], 8192)
+
+    def test_timeout_cleans_up(self):
+        with patch.object(server.time, "monotonic", side_effect=[0, 301]):
+            with self.assertRaises(TimeoutError):
+                server.start_selected_server(self.model, None)
+        self.process.terminate.assert_called_once()
+
+    def test_recompute_context_after_releasing_previous_model(self):
+        with patch.object(server, "healthy", return_value=True), \
+                patch.object(server, "active_configuration", return_value=(False, 16384)), \
+                patch.object(server, "check_listener", return_value=True), \
+                patch.object(server.restore, "recommended_context_size", return_value=16384), \
+                patch.dict(server.os.environ, PIHARNESS_AUTO_CTX="1"):
+            self.assertEqual(server.start_selected_server(self.model, None), 16384)
+            server.stop_owned_server.assert_called_once()
+
+    def test_retry_smaller_context_on_allocation_failure(self):
+        attempts = []
+
+        def spawn(command, **kwargs):
+            attempts.append(command[command.index("--ctx-size") + 1])
+            if len(attempts) <= 3:
+                kwargs["stdout"].write("CUDA out of memory")
+                kwargs["stdout"].flush()
+                return Mock(poll=Mock(return_value=1))
+            return self.process
+
+        server.subprocess.Popen.side_effect = spawn
+        with patch.object(server, "active_configuration", return_value=(False, 4096)), \
+                patch.object(server, "check_listener", return_value=True), \
+                patch.object(server.time, "sleep"), patch.dict(server.os.environ, PIHARNESS_AUTO_CTX="1"):
+            self.assertEqual(server.start_selected_server(self.model, None), 4096)
+        self.assertEqual(attempts, ["8192", "8192", "8192", "4096"])
