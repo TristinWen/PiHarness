@@ -253,6 +253,24 @@ class BonsaiConfigurationTests(unittest.TestCase):
             str(restore.GPU_FIT_FALLBACK_TARGET_MB),
         )
 
+    def test_preserve_pi_customizations_and_reject_invalid_json(self):
+        data = restore.MODELS
+        settings, models, rules = (data / name for name in ("settings.json", "models.json", "AGENTS.md"))
+        settings.write_text('{"theme":"mine","skills":["extra"]}')
+        models.write_text('{"providers":{"custom":{}}}')
+        rules.write_text("keep me")
+        with patch.object(restore, "PI_DATA", data), patch.object(launch_pi, "git_bash", return_value="bash"):
+            launch_pi.configure(Path("demo.gguf"), None, 8192)
+            self.assertEqual(json.loads(settings.read_text())["theme"], "mine")
+            self.assertIn("extra", json.loads(settings.read_text())["skills"])
+            self.assertIn("custom", json.loads(models.read_text())["providers"])
+            self.assertEqual(rules.read_text(), "keep me")
+            self.assertTrue(settings.with_suffix(".json.bak").exists())
+            settings.write_text("{")
+            with self.assertRaises(ValueError):
+                launch_pi.configure(Path("demo.gguf"), None, 4096)
+            self.assertEqual(settings.read_text(), "{")
+
     def test_compaction_has_output_and_recovery_headroom(self) -> None:
         model = restore.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         with tempfile.TemporaryDirectory() as temporary:

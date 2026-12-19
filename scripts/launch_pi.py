@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from llama_chat_common import ROOT, selected_models, start_selected_server
@@ -24,16 +25,50 @@ def git_bash() -> Path:
     raise RuntimeError("Pi requires Git Bash on Windows. Install Git for Windows, then run start.bat again.")
 
 
+def read_object(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError as exc:
+        raise ValueError(f"Invalid JSON in {path}. Original left intact.") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return value
+
+
+def atomic_write(path: Path, content: bytes) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(content)
+        except Exception:
+            stream.close()
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def save_config(path: Path, value: dict) -> None:
+    content = json.dumps(value, indent=2).encode()
+    if path.exists():
+        original = path.read_bytes()
+        if original == content:
+            return
+        atomic_write(path.with_suffix(".json.bak"), original)
+    atomic_write(path, content)
+
+
 def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     data = restore.PI_DATA
     data.mkdir(parents=True, exist_ok=True)
-    previous_settings: dict = {}
     settings_path = data / "settings.json"
-    if settings_path.is_file():
-        try:
-            previous_settings = json.loads(settings_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
+    models_path = data / "models.json"
+    previous_settings = read_object(settings_path)
+    previous_models = read_object(models_path)
     selected_model_id = restore.model_id(model)
     sampling_params = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
     models = {
@@ -111,41 +146,22 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         "skills": [str((ROOT / "pi-skills").resolve())],
         "packages": installed_packages,
     }
-    (data / "models.json").write_text(json.dumps(models, indent=2), encoding="utf-8")
-    settings_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
-    (data / "AGENTS.md").write_text(
-        """# PiHarness agent rules
-
-- Complete the user's task autonomously. Do not create or require a goal/todo subsystem and do not ask for confirmation merely to continue.
-- Treat every absolute target path from the user as authoritative. Never replace it with the current PiHarness directory after compaction.
-- PiHarness creates a deterministic durable checkpoint during context compaction. Treat that checkpoint as authoritative: resume its exact next action, inspect only the current target and its end when needed, and never restart completed work. Long tasks may use many focused tool calls without requiring a manual "continue" message.
-- Recovery is state-based for every task, not only MCP: after compaction or interruption, first identify (a) the current user objective, (b) verified completed work, (c) the exact remaining work, and (d) the single next action. If the remaining work is empty or cannot be stated precisely, stop and report status instead of exploring, reinstalling, reinitializing, or recreating files.
-- Treat successful tool results, tests, committed files, and durable checkpoints as completion evidence. Historical assistant plans and stale "next steps" are not proof that work is still pending. Never repeat an operation merely because its earlier explanation was compacted.
-- Keep tool output small: search narrowly, read files in bounded chunks, and persist large intermediate results to disk. Never reread a large PDF or media file from the beginning after compaction.
-- When a needed capability is missing, first look for an installed tool, then use a free/open-source package or a small project-local dependency, verify it, and retry the original task. Ask the user only for credentials, paid access, administrator action, or a choice that changes the intended result.
-- Free `websearch`, bounded `webfetch`, and cached `document_read` tools are installed. Search only when current external information is needed, fetch only the most relevant pages, and never substitute web content for a local document.
-- If a tool returns a result that cannot be interpreted or verified, do not repeat the identical call. Use a materially different validation method when available, or report the concrete limitation and stop.
-- If the same shell/PowerShell command fails twice consecutively, the runtime blocks its third identical execution. Inspect the evidence and switch command, tool, parameters, or hypothesis instead of retrying.
-- This agent always runs on a native Windows PC. The host OS, processes, filesystem, permissions, path rules, and installed applications are Windows, never Linux.
-- The `bash` tool is Git for Windows Bash, which is only a compatibility shell. Its presence does not mean the host is Linux. Do not use Linux-only facilities such as `apt`, `sudo`, `systemctl`, `/home`, or Linux process and permission assumptions.
-- For Windows files, processes, services, registry, ports, and permissions, prefer PowerShell-native commands and Windows paths such as `D:\\folder\\file`. Resolve project paths dynamically; never hard-code the drive or installation directory unless the user supplied that exact target.
-- If PowerShell must be launched from the Bash tool, wrap the PowerShell program in single quotes so Bash cannot expand PowerShell variables such as `$env:PATH`, `$_`, or `$PID`. Never place PowerShell code containing `$` inside Bash double quotes.
-- Do not translate a user-provided Windows path into `/mnt`, `/home`, or another Linux path. Git Bash paths such as `/d/folder` are allowed only for commands intentionally executed by Git Bash itself.
-- Before claiming that a file was created, changed, moved, or deleted, verify the exact Windows target path. Preserve unrelated user files and changes.
-- Durable files are the source of truth for development work; chat history is not a cache. Write useful work to the target file early instead of composing a complete large artifact only in the response or inside a shell command.
-- Never call `write` on a path until you have read that exact path in the current task. If a write is blocked because the path already contains data, immediately read that exact path next; do not retry write and do not inspect an unrelated file. Use focused `edit` operations afterward.
-- Do not create scratch inspection scripts, backups, or probes under `.local/pi-data`; it is runtime state, not a development target. Use read/grep on the installed files directly or place intentional temporary code under the workspace.
-- For a new large HTML page, program, document, configuration, or other artifact, first use the `write` tool to save the smallest valid scaffold. Then use `edit` for small, logically complete sections and verify each saved section with `read`, `grep`, or a relevant test before continuing.
-- Keep every `write` or `edit` content payload below 12,000 characters (preferably below 6,000). The runtime rejects larger mutations. Never generate an entire large file in one tool call when it can be built section by section, and never embed a large source file in a PowerShell or Bash command.
-- For tasks with several milestones, save a concise `.piharness-progress.md` checkpoint containing the objective, completed files/sections, verification results, and exact next action. Update it after each milestone and remove it after the task is fully verified unless the user wants to keep it.
-- After compaction, interruption, or retry, inspect the existing target files and checkpoint first, then continue from the first incomplete section. Never restart from zero or overwrite verified work merely because earlier chat content is no longer visible.
-- `write` is for a new or empty file only. An existing non-empty artifact must never be rewritten from scratch; read it and use focused `edit` operations, even when it appears incomplete after compaction.
-""",
-        encoding="utf-8",
-    )
-    # Keep the per-session system prompt compact: the detailed safeguards above
-    # are installation documentation, while the runtime only needs their core.
-    (data / "AGENTS.md").write_text(
+    previous_models.setdefault("providers", {}).update(models["providers"])
+    for key in ("extensions", "skills"):
+        items = previous_settings.get(key, [])
+        if settings[key][0] not in items:
+            items = [*items, *settings[key]]
+        settings[key] = items
+    merged = settings | previous_settings
+    for key in ("defaultProvider", "defaultModel", "extensions", "skills", "packages"):
+        merged[key] = settings[key]
+    merged["compaction"] = previous_settings.get("compaction", {}) | settings["compaction"]
+    save_config(models_path, previous_models)
+    save_config(settings_path, merged)
+    rules = data / "AGENTS.md"
+    if rules.exists():
+        return data
+    rules.write_text(
         """# PiHarness agent rules
 
 - Complete tasks autonomously, preserve unrelated files, and verify changes before reporting success.
