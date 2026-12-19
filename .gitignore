@@ -2,16 +2,10 @@
 !.local/downloads/
 .local/downloads/*
 !.local/downloads/README.md
-!.local/downloads/llama.cpp/
 !.local/downloads/models/
 !.local/downloads/node/
-!.local/downloads/pi/
-.local/downloads/llama.cpp/*
 .local/downloads/models/*
 .local/downloads/node/*
-.local/downloads/pi/*
-!.local/downloads/pi/.gitkeep
-!.local/downloads/llama.cpp/.gitkeep
 !.local/downloads/models/.gitkeep
 !.local/downloads/node/.gitkeep
 models/*

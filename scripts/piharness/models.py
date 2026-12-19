@@ -20,7 +20,7 @@ def model_id(model: Path) -> str:
     return stem or "local-gguf"
 
 
-def ensure_default_models(*, download_missing: bool = False) -> None:
+def ensure_default_models() -> None:
     config.MODELS.mkdir(parents=True, exist_ok=True)
     for staged in config.MANUAL_MODELS.glob("*.gguf"):
         target = config.MODELS / staged.name

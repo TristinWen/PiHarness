@@ -7,7 +7,6 @@ from .config import (
     WORKSPACE,
     PRISM_LLAMA_DIR,
     DOWNLOADS,
-    MANUAL_LLAMA,
     MANUAL_MODELS,
     MANUAL_NODE,
     PI_DIR,

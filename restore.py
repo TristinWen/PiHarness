@@ -21,7 +21,6 @@ def main() -> None:
     node, _ = ensure_node_runtime()
     print(f"Node.js runtime: {node}")
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])
-    ensure_default_models()
     model, mmproj = resolve_models()
     from piharness import services as runtime
     if port_open(LLAMA_PORT):

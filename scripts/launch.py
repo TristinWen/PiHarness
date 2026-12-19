@@ -8,8 +8,7 @@ from piharness import api
 from piharness.launcher import LaunchPlan, MODES
 
 
-def available_models() -> list[Path]:
-    return api.available_models()
+available_models = api.available_models
 
 
 def choose_model() -> Path:
