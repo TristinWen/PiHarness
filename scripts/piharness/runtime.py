@@ -11,7 +11,7 @@ import time
 import urllib.request
 import zipfile
 
-from . import config
+from . import config, listener
 
 
 def native_command(args: list[str | Path]) -> list[str]:
@@ -42,6 +42,8 @@ def ensure_python_dependencies() -> None:
 
 def port_open(port: int) -> bool:
     import socket
+    if listener.port_unused(port):
+        return False
     with socket.socket() as sock:
         sock.settimeout(0.4)
         return sock.connect_ex(("127.0.0.1", port)) == 0

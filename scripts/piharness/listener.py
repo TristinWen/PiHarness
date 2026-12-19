@@ -1,4 +1,4 @@
-"""Fast read-only verification of the local IPv4 model listener on Windows."""
+"""Fast read-only verification of the local TCP listeners on Windows."""
 import ctypes
 from ctypes import wintypes as win
 import os
@@ -9,21 +9,44 @@ import struct
 from . import config
 
 
-def _owner(port):
-    # TCP_TABLE_OWNER_PID_LISTENER returns a count and MIB_TCPROW_OWNER_PID rows.
+_IPV4_ROW = struct.Struct("<I4s4I")
+_IPV6_ROW = struct.Struct("<16sII16sIIII")
+
+
+def _listeners(family):
+    # TCP_TABLE_OWNER_PID_LISTENER returns a count followed by native IPv4 or IPv6 rows.
+    row = _IPV4_ROW if family == socket.AF_INET else _IPV6_ROW
     query = ctypes.WinDLL("iphlpapi.dll", winmode=0x800).GetExtendedTcpTable
     size = win.DWORD()
-    if query(None, ctypes.byref(size), False, socket.AF_INET, 3, 0) != 122:
+    if query(None, ctypes.byref(size), False, family, 3, 0) != 122:
         raise OSError("TCP table size unavailable")
     table = ctypes.create_string_buffer(size.value)
-    if query(table, ctypes.byref(size), False, socket.AF_INET, 3, 0):
+    if query(table, ctypes.byref(size), False, family, 3, 0):
         raise OSError("TCP table changed")
     count, = struct.unpack_from("<I", table)
-    owners = []
     for index in range(count):
-        _, address, local_port, _, _, pid = struct.unpack_from("<I4s4I", table, 4 + 24 * index)
-        if socket.ntohs(local_port & 0xffff) == port and address in (socket.inet_aton("127.0.0.1"), bytes(4)):
-            owners.append(pid)
+        entry = row.unpack_from(table, 4 + row.size * index)
+        address = entry[1] if family == socket.AF_INET else entry[0]
+        yield address, socket.ntohs(entry[2] & 0xffff), entry[-1]
+
+
+def port_unused(port):
+    """Skip a slow Windows connection refusal only when both tables exclude this port."""
+    if os.name != "nt":
+        return False
+    try:
+        for family in (socket.AF_INET, socket.AF_INET6):
+            if any(local_port == port for _, local_port, _ in _listeners(family)):
+                return False
+        return True
+    except (OSError, AttributeError, struct.error):
+        return False
+
+
+def _owner(port):
+    local = (socket.inet_aton("127.0.0.1"), bytes(4))
+    owners = [pid for address, local_port, pid in _listeners(socket.AF_INET)
+              if local_port == port and address in local]
     return owners[0] if len(owners) == 1 else None
 
 
