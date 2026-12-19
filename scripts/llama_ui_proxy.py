@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from functools import lru_cache
 import json
 import sqlite3
 import urllib.error
@@ -16,9 +17,20 @@ SUMMARY_MAX = 1600
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
 
 
+@lru_cache(maxsize=128)
+def tokens(text: str) -> int:
+    request = urllib.request.Request(UPSTREAM + "/tokenize", json.dumps({"content": text}).encode(),
+                                     {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:
+            return len(json.load(response)["tokens"])
+    except (OSError, KeyError, ValueError, TypeError):
+        return len(text.encode("utf-8"))
+
+
 def estimate(content) -> int:
     if isinstance(content, str):
-        return max(1, (len(content.encode("utf-8")) + 2) // 3)
+        return max(1, tokens(content))
     if isinstance(content, list):
         return sum(estimate(part.get("text", "")) if part.get("type") == "text" else 1200 for part in content)
     return estimate(json.dumps(content, ensure_ascii=False))
@@ -39,14 +51,14 @@ def active_settings() -> tuple[str, int]:
             context = int(json.load(response)["default_generation_settings"]["n_ctx"])
         return model, max(4096, context)
     except Exception:
-        return "local-gguf", 49152
+        return "local-gguf", 4096
 
 
-def request_json(messages: list[dict]) -> str:
+def request_json(messages: list[dict], limit: int) -> str:
     model, _ = active_settings()
     body = json.dumps({
         "model": model, "messages": messages, "stream": False,
-        "max_tokens": SUMMARY_MAX, "temperature": 0.2,
+        "max_tokens": limit, "temperature": 0.2,
         "chat_template_kwargs": {"enable_thinking": False},
     }).encode("utf-8")
     request = urllib.request.Request(UPSTREAM + "/v1/chat/completions", body, {"Content-Type": "application/json"}, method="POST")
@@ -54,38 +66,70 @@ def request_json(messages: list[dict]) -> str:
         return json.load(response)["choices"][0]["message"]["content"].strip()
 
 
-def compact(messages: list[dict]) -> list[dict]:
-    total = sum(estimate(message.get("content", "")) for message in messages)
-    _, context = active_settings()
-    if total < max(4096, context - 4096):
+def transcript_text(message: dict) -> str:
+    content = message.get("content", "")
+    if isinstance(content, list):
+        content = " ".join(str(p.get("text", "")) if p.get("type") == "text" else "[attachment]" for p in content)
+    return f"{message.get('role')}: {content}"
+
+
+def summarize(transcript: str, context: int, limit: int) -> str:
+    summary = ""
+    # At most four UTF-8 bytes per character, with room for previous memory.
+    batch = max(128, (context - 2 * limit - 256) // 4)
+    while transcript:
+        end = min(len(transcript), batch)
+        while end < len(transcript) and tokens(transcript[:end * 2]) < context - 2 * limit - 256:
+            end = min(len(transcript), end * 2)
+        summary = request_json([
+            {"role": "system", "content": "Update the concise task memory. Preserve goals, constraints, facts, progress and unresolved tasks."},
+            {"role": "user", "content": summary + "\n" + transcript[:end]},
+        ], limit)
+        transcript = transcript[end:]
+    return summary
+
+
+def compact(messages: list[dict], output: int = 0) -> list[dict]:
+    model, context = active_settings()
+    reserve = min(context // 2, max(output, min(4096, context // 4)))
+    budget = context - reserve - 128
+    total = sum(estimate(message.get("content", "")) + 12 for message in messages)
+    if total <= budget:
         return messages
     system = [message for message in messages if message.get("role") == "system"]
     conversation = [message for message in messages if message.get("role") != "system"]
+    available = budget - sum(estimate(m.get("content", "")) + 12 for m in system)
+    limit = max(64, min(SUMMARY_MAX, available // 4))
+    keep = min(KEEP_RECENT, available - limit - 64)
     recent, used = [], 0
     for message in reversed(conversation):
-        size = estimate(message.get("content", ""))
-        if recent and used + size > KEEP_RECENT:
+        size = estimate(message.get("content", "")) + 12
+        if recent and used + size > keep:
             break
         recent.append(message); used += size
     recent.reverse()
     old_count = len(conversation) - len(recent)
-    if old_count <= 0:
-        return messages
+    if old_count <= 0 or used + limit + 64 > available:
+        raise OverflowError("System instructions or the latest message exceed the available context. Shorten the input or increase CTX_SIZE.")
     older = conversation[:old_count]
     serialized = json.dumps(older, ensure_ascii=False, separators=(",", ":"))
-    key = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+    key = hashlib.sha256(f"v2:{model}:{context}:{limit}:{serialized}".encode("utf-8")).hexdigest()
     connection = database()
     try:
         row = connection.execute("SELECT value FROM summaries WHERE key=?", (key,)).fetchone()
         if row:
             summary = row[0]
         else:
-            transcript = "\n".join(f"{item.get('role')}: {item.get('content')}" for item in older)
-            summary = request_json([
-                {"role": "system", "content": "Compress chat history faithfully. Output only concise durable memory."},
-                {"role": "user", "content": "Keep facts, preferences, decisions, constraints and unresolved tasks. Remove repetition.\n\n" + transcript},
-            ])
-            connection.execute("INSERT OR REPLACE INTO summaries(key,value) VALUES(?,?)", (key, summary)); connection.commit()
+            transcript = "\n".join(map(transcript_text, older))
+            try:
+                summary = summarize(transcript, context, limit)
+                if not summary or tokens(summary) > limit:
+                    raise ValueError("Invalid summary")
+            except (OSError, ValueError, TypeError, KeyError, IndexError):
+                # Keep a bounded excerpt and retry summarization on the next request.
+                summary = "[Excerpt] " + transcript[-max(1, (limit - 16) // 4):]
+            else:
+                connection.execute("INSERT OR REPLACE INTO summaries(key,value) VALUES(?,?)", (key, summary)); connection.commit()
     finally:
         connection.close()
     memory = {"role": "system", "content": "Compressed earlier conversation memory:\n" + summary}
@@ -105,11 +149,15 @@ class Proxy(BaseHTTPRequestHandler):
         if self.command == "POST" and self.path.startswith("/v1/chat/completions") and body:
             try:
                 payload = json.loads(body)
-                payload["messages"] = compact(payload.get("messages", []))
+                payload["messages"] = compact(payload.get("messages", []), int(payload.get("max_tokens") or 0))
                 payload.setdefault("chat_template_kwargs", {})["enable_thinking"] = False
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            except OverflowError as error:
+                self.send_error(413, str(error))
+                return
             except (ValueError, TypeError, KeyError):
-                pass
+                self.send_error(400, "Invalid chat request")
+                return
         headers = {key: value for key, value in self.headers.items() if key.lower() not in HOP_HEADERS and key.lower() != "host"}
         if self.command == "GET" and self.path in ("", "/"):
             headers["Accept-Encoding"] = "gzip"
