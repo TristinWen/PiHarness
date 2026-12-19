@@ -193,7 +193,7 @@ class Center(tk.Tk):
 
     def short_path(self):
         path = str(self.workspace)
-        return self.tr("工作区    ") + (path if len(path) <= 36 else "…" + path[-35:])
+        return self.tr("工作区    ") + (path if len(path) <= 26 else "…" + path[-25:])
 
     def switch(self):
         if "library" in self.busy:
@@ -313,7 +313,7 @@ class Center(tk.Tk):
         projector = self.selected_path(self.vision, self.projector_paths)
         if model:
             def show(data):
-                text = "\n".join(f"{self.tr(k)}    {self.tr(str(v)) if v else '—'}" for k, v in data.items())
+                text = "\n".join(f"{self.tr(k)}    {self.tr(str(v)) if v is not None and v != '' else '—'}" for k, v in data.items())
                 messagebox.showinfo(self.tr("模型详情"), text, parent=self)
             self.submit("model", lambda: models.inspect_model(model, projector), show, self.tr("检测中…"))
 
@@ -375,6 +375,7 @@ class Center(tk.Tk):
             if path not in self.models:
                 self.models.append(path)
             self.fill_models(str(path))
+            self.projectors(True)
 
     def profile_id(self):
         return list(backend.PROFILES.values())[self.profile.current()]
@@ -400,6 +401,7 @@ class Center(tk.Tk):
         try:
             plan = LaunchPlan(model, projection, mode)
             env = backend.launch_environment(plan, self.workspace, self.profile_id(), self.ctx.get().strip())
+            env["PIHARNESS_LIBRARY"] = self.library.name
             if benchmark and backend.runtime.port_open(config.LLAMA_PORT):
                 return messagebox.showinfo(self.tr("性能测试"), self.tr("请先到服务与诊断页停止当前模型，避免影响已有会话。"))
             self.remember()
@@ -474,10 +476,12 @@ class Center(tk.Tk):
         self.submit("library", self.library.documents, render)
 
     def changed(self, rows):
+        cancelled = self.cancel.is_set()
         self.load_docs()
         self.clear_results()
         failures = [str(item["path"]) + "   " + self.tr(item["error"]) for item in rows if "error" in item]
-        self.status.set(self.tr("文档处理完成   /   成功 {}   ·   失败 {}", len(rows) - len(failures), len(failures)))
+        summary = self.tr("文档处理完成   /   成功 {}   ·   失败 {}", len(rows) - len(failures), len(failures))
+        self.status.set((self.tr("任务已取消") + "  ·  " if cancelled else "") + summary)
         if failures:
             self.display(self.results, self.tr("以下文件未更新，已有索引仍保留。\n\n") + "\n".join(failures))
 

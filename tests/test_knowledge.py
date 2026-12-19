@@ -57,6 +57,9 @@ class KnowledgeTests(unittest.TestCase):
         cli = shutil.copy(SCRIPTS / "knowledge.py", self.root / "scripts")
         command = [sys.executable, "-B", cli]
         subprocess.check_output([*command, "add", str(self.file)])
+        import os
+        with patch.dict(os.environ, PIHARNESS_LIBRARY="alternate"):
+            self.assertEqual(json.loads(subprocess.check_output([*command, "list"])), [])
         hits = json.loads(subprocess.check_output([*command, "search", "--limit", "1", "--", "模型参数"]))
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["path"], str(self.file))

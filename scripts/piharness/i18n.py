@@ -150,5 +150,14 @@ ENGLISH = {
 
 
 def translate(language: str, message: str, *args) -> str:
-    text = ENGLISH.get(message, message) if language == "en" else message
+    text = ENGLISH.get(message, message) if language == "en" else MODEL_LABELS.get(message, message)
     return text.format(*args) if args else text
+
+
+MODEL_LABELS = {
+    "Architecture": "模型架构", "Parameters": "参数量", "Quantization (filename)": "量化格式（文件名）",
+    "GGUF file_type": "GGUF 类型编号", "Context limit": "上下文上限", "Recommended context": "建议上下文",
+    "Free / total VRAM (MiB)": "空闲 / 总显存 (MiB)", "Estimated GPU budget (MiB)": "预估显存需求 (MiB)",
+    "GPU fit": "显存适配", "Likely": "预计可容纳", "Offload advised": "建议部分卸载",
+    "Matching projectors": "匹配的视觉投影",
+}

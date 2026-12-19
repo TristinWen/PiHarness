@@ -1,6 +1,7 @@
 """PiHarness local library command line and Pi JSON transport."""
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -9,7 +10,7 @@ from piharness.knowledge import Library, folder_files
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--library", default="default")
+    parser.add_argument("--library", default=os.getenv("PIHARNESS_LIBRARY", "default"))
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("add").add_argument("paths", nargs="+", type=Path)
     commands.add_parser("folder").add_argument("path", type=Path)
