@@ -33,12 +33,30 @@ def sample(model, prompt, limit=64):
     if not first or not timings.get("predicted_per_second"):
         raise RuntimeError("No generation timings returned by llama-server.")
     return {"first_token_s": round(first - loaded, 3), "tokens_s": timings["predicted_per_second"],
+            "prompt_tokens": timings.get("prompt_n"),
             "prompt_tokens_s": timings.get("prompt_per_second")}
 
 
 def summarize(samples):
     return {key: median(valid) if (valid := [s[key] for s in samples if s.get(key) is not None]) else None
-            for key in ("first_token_s", "tokens_s", "prompt_tokens_s")}
+            for key in ("first_token_s", "tokens_s", "prompt_tokens_s", "prompt_tokens")}
+
+
+def context_prompt(target):
+    """Calibrate a synthetic prompt against the running model's own tokenizer."""
+    text = "".join(f"Record {n}: review the local file, then list the outstanding tasks.\n"
+                   for n in range(target // 4 + 1))
+    request = urllib.request.Request(server.SERVER_URL + "/tokenize",
+                                     json.dumps({"content": text}).encode(),
+                                     {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            count = len(json.load(response)["tokens"])
+        if count:
+            return text[:len(text) * target // count]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return text[:target]  # ASCII byte bound when the tokenizer endpoint is unavailable.
 
 
 def runtime_options(args):
@@ -73,12 +91,18 @@ def measure(model: Path, projector: Path | None, ctx: int) -> dict:
             prompt = "List integers from 1 through 100, in order."
             sample(model, prompt, 8)
             samples = [sample(model, f"Run {n}. {prompt}") for n in range(3)]
-            long = sample(model, "Local context benchmark. " * min(220, actual // 12) + prompt)
+            # Change the first tokens so repeated runs cannot reuse the long prefix.
+            common = context_prompt(min(1024, actual // 3))
+            long_samples = [sample(model, f"Document {n}.\n{common}\n{prompt}") for n in range(3)]
+            long = summarize(long_samples)
+            target = min(8192, actual * 3 // 5)
+            stress = sample(model, f"Extended.\n{context_prompt(target)}\n{prompt}")
             free = platform.gpu_free_memory_mb()
             return {"runtime": runtime_options(process.args),
                     "initial_free_vram_mb": before, "minimum_free_vram_mb": min(free, minimum) if minimum is not None else free,
                     "context": actual, "startup_s": round(loaded - start, 3), **summarize(samples),
-                    "samples": samples, "long": long, "peak_vram_mb": peak,
+                    "samples": samples, "long": long, "long_samples": long_samples,
+                    "stress": stress, "stress_target": target, "peak_vram_mb": peak,
                     "free_vram_mb": free, "free_ram_mb": platform.available_system_memory_mb()}
     finally:
         stop.set()
@@ -107,12 +131,33 @@ def run(model: Path, projector: Path | None) -> dict:
     return data
 
 
+def has_headroom(row):
+    return (row.get("minimum_free_vram_mb", row.get("free_vram_mb", 512)) >= 256
+            and row.get("free_ram_mb", 1024) >= 768)
+
+
+def response_cost(row):
+    """Estimate time for a 64-token answer under each workload, in seconds."""
+    def elapsed(sample, normalize=False):
+        # First-token time includes prefill. Count it only once, and normalize
+        # the variable-length stress input to 1K tokens for fair comparisons.
+        prefill = sample.get("prompt_tokens_s") or 0
+        first = sample.get("first_token_s") or 0
+        if normalize:
+            size = sample.get("prompt_tokens") or row.get("stress_target") or 1024
+            first = 1024 / prefill if prefill > 0 else first * 1024 / size
+        elif prefill > 0:
+            first = max(first, (sample.get("prompt_tokens") or 0) / prefill)
+        return first + 63 / sample["tokens_s"]
+
+    common = (elapsed(row) + elapsed(row.get("long") or row)) / 2
+    if row.get("stress"):
+        return (2 * common + elapsed(row["stress"], normalize=True)) / 3
+    return common
+
+
 def recommend(results):
-    """Prefer windows with headroom, including sustained long-prompt throughput."""
-    def speed(row):
-        return min(row["tokens_s"], row.get("long", {}).get("tokens_s", row["tokens_s"]))
-    safe = [row for row in results if row.get("minimum_free_vram_mb", row.get("free_vram_mb", 512)) >= 256
-            and row.get("free_ram_mb", 1024) >= 768]
-    candidates = safe or results
-    threshold = max(map(speed, candidates)) * .9
-    return max(row["context"] for row in candidates if speed(row) >= threshold)
+    """Prefer the largest safe window within 10% of the best response time."""
+    candidates = [row for row in results if has_headroom(row)] or results
+    threshold = min(map(response_cost, candidates)) * 1.1
+    return max(row["context"] for row in candidates if response_cost(row) <= threshold)
