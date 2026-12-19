@@ -69,7 +69,7 @@ class HardwareTests(unittest.TestCase):
 
 class BonsaiConfigurationTests(unittest.TestCase):
     def setUp(self):
-        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(config, "MODELS", folder))
         self.enterContext(patch.object(config, "MANUAL_MODELS", folder / "staged"))
         for name in (
@@ -140,7 +140,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
     def test_context_uses_model_metadata_and_available_memory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            model = Path(temporary) / "context-test.gguf"
+            model = Path(temporary).resolve() / "context-test.gguf"
             _write_context_test_model(model)
             with (
                 patch.object(hardware, "available_system_memory_mb", return_value=8192),
@@ -153,21 +153,21 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
     def test_context_is_capped_at_model_limit_even_with_override(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            model = Path(temporary) / "context-test.gguf"
+            model = Path(temporary).resolve() / "context-test.gguf"
             _write_context_test_model(model, context=32768)
             with patch.dict("os.environ", {"CTX_SIZE": "262144"}):
                 self.assertEqual(restore.context_size(model), 32768)
 
     def test_context_override_can_lower_automatic_value(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            model = Path(temporary) / "context-test.gguf"
+            model = Path(temporary).resolve() / "context-test.gguf"
             _write_context_test_model(model)
             with patch.dict("os.environ", {"CTX_SIZE": "8192"}):
                 self.assertEqual(restore.context_size(model), 8192)
 
     def test_context_falls_back_safely_when_metadata_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            model = Path(temporary) / "not-a-model.gguf"
+            model = Path(temporary).resolve() / "not-a-model.gguf"
             model.write_bytes(b"GGUF")
             self.assertIsNone(restore.gguf_context_metadata(model))
             self.assertEqual(restore.recommended_context_size(model), restore.DEFAULT_CONTEXT_SIZE)
@@ -190,7 +190,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
     def test_model_discovery_does_not_require_bonsai(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            models = Path(temporary)
+            models = Path(temporary).resolve()
             other = models / "Another-Model-Q4.gguf"
             projector = models / "mmproj-Another-Model-F16.gguf"
             suffix_projector = models / "Another-Model-mmproj-Q8.gguf"
@@ -239,7 +239,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
     def test_launcher_pairs_one_unambiguous_generic_projector_by_elimination(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            models_dir = Path(temporary)
+            models_dir = Path(temporary).resolve()
             main_model = models_dir / "NewModel-Q4.gguf"
             generic_projector = models_dir / "mmproj-model-f16.gguf"
             main_model.write_bytes(b"GGUF")
@@ -272,7 +272,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
     def test_launcher_does_not_guess_when_generic_projector_pairing_is_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            models_dir = Path(temporary)
+            models_dir = Path(temporary).resolve()
             first_model = models_dir / "FirstModel-Q4.gguf"
             second_model = models_dir / "SecondModel-Q4.gguf"
             generic_projector = models_dir / "mmproj-model-f16.gguf"
@@ -344,7 +344,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
     def test_compaction_has_output_and_recovery_headroom(self) -> None:
         model = config.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         with tempfile.TemporaryDirectory() as temporary:
-            data = Path(temporary)
+            data = Path(temporary).resolve()
             with (
                 patch.object(config, "PI_DATA", data),
                 patch.object(launch_pi, "git_bash", return_value=Path("C:/Program Files/Git/bin/bash.exe")),

@@ -14,7 +14,7 @@ from piharness.knowledge import Library
 
 class KnowledgeTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.lib = Library(self.root)
         self.file = self.root / "使用说明.md"
         self.file.write_text("显存预算\nGPU Memory Allocation\n" + "模型参数\n" * 200 + "checkpoint", "utf8")
