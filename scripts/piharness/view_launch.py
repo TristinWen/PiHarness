@@ -1,0 +1,161 @@
+"""Desktop launch page."""
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox
+from . import config, desktop_runtime as backend, models
+from .launcher import LaunchPlan, MODES
+from .widgets import MUTED, WHITE, TEAL, label, button, row, card, field
+
+
+class LaunchPage:
+    def build_launch(self):
+        page = self.pages[0]
+        running = tk.Frame(page, bg="#d8f3eb", padx=18, pady=12)
+        running.pack(fill="x", pady=(0, 14))
+        self.live = label(running, self.tr("●   检查本地服务…"), 10, TEAL, True)
+        self.live.pack(side="left")
+        btn = label(running, self.tr("管理服务   →"), 10, TEAL, True, cursor="hand2")
+        btn.pack(side="right")
+        btn.bind("<Button-1>", lambda _: self.show(2))
+        main = card(page, fill="x")
+        title = row(main, pady=(0, 5))
+        label(title, self.tr("模型与视觉"), 13, bold=True).pack(side="left")
+        button(title, self.tr("浏览 GGUF"), self.browse).pack(side="right")
+        button(title, self.tr("刷新"), self.scan).pack(side="right", padx=7)
+        button(title, self.tr("模型详情"), self.model_info).pack(side="right")
+        self.model = field(main, self.tr("主模型"), [])
+        self.model.bind("<<ComboboxSelected>>", self.projectors)
+        line = row(main, pady=(12, 0))
+        a = tk.Frame(line, bg=WHITE)
+        a.pack(side="left", fill="x", expand=True)
+        self.vision = field(a, self.tr("视觉投影"), [])
+        button(line, self.tr("指定投影"), lambda: self.browse(True)).pack(side="right", anchor="s", padx=(10, 0))
+        opts = card(page, fill="x", pady=(14, 0))
+        label(opts, self.tr("运行设置"), 13, bold=True).pack(fill="x")
+        options = row(opts, pady=(10, 12))
+        columns = []
+        for i in range(3):
+            col = tk.Frame(options, bg=WHITE)
+            col.pack(side="left", fill="x", expand=True, padx=(0, 14 if i < 2 else 0))
+            columns.append(col)
+        self.mode = field(columns[0], self.tr("运行方式"), [pair[0] for pair in MODES.values()][:4])
+        self.profile = field(columns[1], self.tr("性能模式"), [self.tr(name) for name in backend.PROFILES])
+        self.ctx = field(columns[2], self.tr("上下文 · 留空自动"))
+        self.mode.current(0)
+        if self.prefs.get("mode") in self.mode["values"]:
+            self.mode.set(self.prefs["mode"])
+        previous = self.prefs.get("profile", "balanced")
+        # v0.1.0 stored the Chinese label. Persist the stable profile ID going forward.
+        selected = backend.PROFILES.get(previous, previous)
+        self.profile.current(next((i for i, key in enumerate(backend.PROFILES.values()) if key == selected), 0))
+        self.ctx.insert(0, self.prefs.get("context", ""))
+        label(opts, self.tr("手动上下文优先于性能模式。切换共享模型会影响正在使用它的会话。"), 9, MUTED).pack(fill="x")
+        actions = row(page, pady=17)
+        button(actions, self.tr("  启动会话  →  "), lambda: self.launch(False), True).pack(side="right")
+        button(actions, self.tr("运行测速"), lambda: self.launch(True)).pack(side="right", padx=10)
+        self.weight = label(actions, size=10, color=MUTED)
+        self.weight.pack(side="left")
+        self.scan()
+
+    def model_info(self):
+        model = self.selected_path(self.model, self.models)
+        projector = self.selected_path(self.vision, self.projector_paths)
+        if model:
+            def show(data):
+                text = "\n".join(f"{self.tr(k)}    {self.tr(str(v)) if v is not None and v != '' else '—'}" for k, v in data.items())
+                messagebox.showinfo(self.tr("模型详情"), text, parent=self)
+            self.submit("model", lambda: models.inspect_model(model, projector), show, self.tr("检测中…"))
+
+    def scan(self):
+        previous = self.selected_path(self.model, getattr(self, "models", []))
+        wanted = str(previous or self.prefs.get("model", ""))
+        self.models = models.available_models()
+        if wanted and models.valid_gguf(Path(wanted), projector=False) and Path(wanted) not in self.models:
+            self.models.append(Path(wanted))
+        self.fill_models(wanted)
+        if self.prefs.get("vision") and wanted and wanted == self.prefs.get("model"):
+            path = Path(self.prefs["vision"])
+            if path not in self.projector_paths and models.valid_gguf(path, projector=True):
+                self.projector_paths.append(path)
+                self.vision.configure(values=[*self.vision["values"], str(path)])
+            if path in self.projector_paths:
+                self.vision.current(self.projector_paths.index(path))
+
+    @staticmethod
+    def selected_path(widget, paths):
+        index = widget.current()
+        return paths[index] if 0 <= index < len(paths) else None
+
+    def fill_models(self, wanted):
+        self.model.configure(values=[str(path) if path.parent != config.MODELS else path.name for path in self.models])
+        if self.models:
+            self.model.current(next((i for i, path in enumerate(self.models) if str(path) == wanted), 0))
+        else:
+            self.model.set("")
+        self.projectors()
+
+    def projectors(self, event=None):
+        model = self.selected_path(self.model, self.models)
+        self.projector_paths = [None] + (models.matching_projectors(model) if model else [])
+        self.vision.configure(values=[self.tr("关闭 · 纯文本")] + [p.name for p in self.projector_paths[1:]])
+        self.vision.current(0)
+        if event and model:
+            key = str(model)
+            self.ctx.delete(0, "end")
+            self.ctx.insert(0, self.prefs.get("ctx:" + key, ""))
+            profile = self.prefs.get("profile:" + key, "balanced")
+            if profile in backend.PROFILES.values():
+                self.profile.current(list(backend.PROFILES.values()).index(profile))
+        self.weight.configure(text=f"GGUF   /   {model.stat().st_size / 1024**3:.2f} GiB" if model and model.is_file() else self.tr("请先选择一个 GGUF 文件"))
+
+    def browse(self, vision=False):
+        value = filedialog.askopenfilename(initialdir=config.MODELS, title=self.tr("指定投影" if vision else "浏览 GGUF"), filetypes=[("GGUF", "*.gguf")])
+        if not value:
+            return
+        path = Path(value).resolve()
+        if not models.valid_gguf(path, projector=vision):
+            return messagebox.showwarning(self.tr("文件类型不符"), self.tr("投影文件名需要独立的 mmproj 标记，主模型不能包含这个标记。"))
+        if vision:
+            if path not in self.projector_paths:
+                self.projector_paths.append(path)
+                self.vision.configure(values=[*self.vision["values"], str(path)])
+            self.vision.current(self.projector_paths.index(path))
+        else:
+            if path not in self.models:
+                self.models.append(path)
+            self.fill_models(str(path))
+            self.projectors(True)
+
+    def profile_id(self):
+        return list(backend.PROFILES.values())[self.profile.current()]
+
+    def remember(self):
+        history = {k: v for k, v in self.prefs.items() if k.startswith(("ctx:", "profile:"))}
+        self.prefs = dict(workspace=str(self.workspace), model=str(self.selected_path(self.model, self.models) or ""),
+                          vision=str(self.selected_path(self.vision, self.projector_paths) or ""), mode=self.mode.get(),
+                          language=self.language, profile=self.profile_id(), context=self.ctx.get().strip())
+        self.prefs.update(auto_refresh=str(int(self.auto_refresh.get())), auto_update=str(int(self.auto_update.get())))
+        self.prefs.update(history)
+        if self.prefs["model"]:
+            self.prefs["ctx:" + self.prefs["model"]] = self.prefs["context"]
+            self.prefs["profile:" + self.prefs["model"]] = self.prefs["profile"]
+        backend.save(self.prefs)
+
+    def launch(self, benchmark):
+        model = self.selected_path(self.model, self.models)
+        if not model:
+            return messagebox.showwarning(self.tr("模型启动"), self.tr("请先选择主模型"))
+        projection = self.selected_path(self.vision, self.projector_paths)
+        mode = "5" if benchmark else list(MODES)[self.mode.current()]
+        try:
+            plan = LaunchPlan(model, projection, mode)
+            env = backend.launch_environment(plan, self.workspace, self.profile_id(), self.ctx.get().strip())
+            env["PIHARNESS_LIBRARY"] = self.library.name
+            if benchmark and backend.runtime.port_open(config.LLAMA_PORT):
+                return messagebox.showinfo(self.tr("性能测试"), self.tr("请先到服务与诊断页停止当前模型，避免影响已有会话。"))
+            self.remember()
+            child = backend.start_console(env)
+            self.children_running.append((child, mode))
+            self.status.set(self.tr("已打开独立终端，加载进度和错误信息会在终端中显示。"))
+        except (ValueError, OSError) as exc:
+            messagebox.showerror(self.tr("启动失败"), self.tr(str(exc)))
