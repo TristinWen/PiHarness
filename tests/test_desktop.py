@@ -1,18 +1,31 @@
+import gc
 import os
 from pathlib import Path
 import sys
 import tempfile
+from threading import Thread
 import time
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from piharness import desktop_runtime as backend, config
+from piharness import desktop_runtime as backend, config, tasks
 from piharness.launcher import LaunchPlan
 
 
 class DesktopTests(unittest.TestCase):
     def setUp(self):
+        # Cleanups are LIFO. Collect Tk reference cycles on this thread *after*
+        # destroy() and the patches holding widget callbacks have been released.
+        self.addCleanup(gc.collect)
+        self.workers = []
+
+        def track_worker(*args, **kwargs):
+            worker = Thread(*args, **kwargs)
+            self.workers.append(worker)
+            return worker
+
+        self.enterContext(patch.object(tasks, "Thread", track_worker))
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.model = self.folder / "example.gguf"
         self.model.touch()
@@ -20,6 +33,12 @@ class DesktopTests(unittest.TestCase):
         self.enterContext(patch.object(config, "LOCAL", self.folder / "local"))
         self.enterContext(patch.object(backend, "PREFERENCES", self.folder / "desktop.json"))
         self.enterContext(patch.dict(os.environ, PIHARNESS_WORKSPACE=str(self.folder), CTX_SIZE="8192"))
+
+    def tearDown(self):
+        # A result can reach Tk's queue just before its worker returns.
+        for worker in self.workers:
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive(), f"Desktop worker still running: {worker.name}")
 
     def test_streaming_and_cancellation(self):
         from piharness.engines import decode_stream
@@ -166,7 +185,6 @@ class DesktopTests(unittest.TestCase):
                          {"workspace": "current", "language": "en"})
 
     def test_transient_read_retries(self):
-        from piharness import tasks
         from queue import Queue
         from unittest.mock import Mock
         queue = Queue()
