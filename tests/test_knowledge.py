@@ -108,3 +108,11 @@ class KnowledgeTests(unittest.TestCase):
         self.lib.add(self.file)
         with patch.dict(os.environ, PIHARNESS_VECTORS="test.vec"), patch.object(vectors, "nearest", return_value={"gpu": .8}):
             self.assertIn("GPU", self.lib.search("graphics")[0]["text"])
+
+    def test_ranked_limit(self):
+        for n in range(12):
+            path = self.root / f"topic{n}.txt"
+            path.write_text("budget details " * (n + 1), "utf8")
+            self.lib.add(path)
+        self.assertEqual(len(self.lib.search("budget", 3)), 3)
+        self.assertEqual(len(self.lib.search("budget missingterm", 2)), 2)

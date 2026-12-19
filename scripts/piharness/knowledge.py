@@ -142,7 +142,10 @@ class Library:
                 );
             """)
             with db:
-                if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                if version > 1:
+                    raise ValueError("Unsupported knowledge library version")
+                if version == 0:
                     db.execute("BEGIN IMMEDIATE")
                     if not db.execute("PRAGMA user_version").fetchone()[0]:
                         db.execute("ALTER TABLE documents ADD COLUMN mtime INTEGER")
@@ -239,9 +242,14 @@ class Library:
         quoted = ['"' + word + '"' for word in words]
         sql = """
             SELECT d.id,d.path,p.page,p.line,p.body AS text
-            FROM passages p JOIN documents d ON d.id=p.doc
-            WHERE passages MATCH ?
-            ORDER BY bm25(passages, 1.8, 1), p.rowid LIMIT ?
+            FROM (
+                SELECT rowid,rank FROM passages
+                WHERE passages MATCH ? AND rank MATCH 'bm25(1.8, 1)'
+                ORDER BY rank LIMIT ?
+            ) AS hits
+            JOIN passages p ON p.rowid=hits.rowid
+            JOIN documents d ON d.id=p.doc
+            ORDER BY hits.rank, hits.rowid
         """
         with self.connect() as db:
             size = max(1, min(20, limit))
@@ -250,7 +258,7 @@ class Library:
                 rows = db.execute(sql, (" OR ".join(quoted), size)).fetchall()
             result = [dict(row) for row in rows]
             vectors = os.getenv("PIHARNESS_VECTORS")
-            if vectors:
+            if vectors and len(result) < size:
                 from .vectors import nearest
                 neighbors = nearest(Path(vectors), words)
                 if neighbors:
