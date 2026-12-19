@@ -279,9 +279,13 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
             server_log.write(f"\n--- Retrying with {label} ---\n")
         elif "LLAMA_ARG_CACHE_RAM" in environment:
             server_log.write(f"LLAMA_ARG_CACHE_RAM={environment['LLAMA_ARG_CACHE_RAM']}\n")
+        launch_env = (planning.full_gpu_environment(environment, model, projector)
+                      if fit_target is None else environment)
+        if launch_env.get("LLAMA_ARG_LOAD_MODE") == "none":
+            server_log.write("LLAMA_ARG_LOAD_MODE=none\n")
         server_log.flush()
         offset = log_path.stat().st_size
-        server_process = subprocess.Popen(command, cwd=ROOT, env=environment,
+        server_process = subprocess.Popen(command, cwd=ROOT, env=launch_env,
                                           stdout=server_log, stderr=subprocess.STDOUT)
         print(f"Loading the selected model on GPU ({label})", end="", flush=True)
         deadline = time.monotonic() + 300

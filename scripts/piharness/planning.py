@@ -70,6 +70,18 @@ def fit_cache(identity, context, precision):
     return platform.LOGS.parent / "fits" / (key + ".json")
 
 
+def full_gpu_environment(env, model, projector):
+    """Avoid keeping a second mapped copy of GPU weights resident under RAM pressure."""
+    if any("LLAMA_ARG_" + key in env for key in ("LOAD_MODE", "MMAP", "MLOCK", "DIO")):
+        return env
+    available, total = hardware.system_memory()
+    # Allow for the host prompt cache, inference buffers and the Pi session.
+    # Older servers without LOAD_MODE ignore the hint. Leave CPU offload alone.
+    if total and (available - 3072) * 1024**2 < gguf.weight_bytes(model, projector):
+        return {**env, "LLAMA_ARG_LOAD_MODE": "none"}
+    return env
+
+
 def pressure(model, projector, context, *, gpu=None, precision=None):
     """Estimate headroom after weights and KV, before runtime compute buffers."""
     free, total = gpu if gpu is not None else hardware.gpu_memory()

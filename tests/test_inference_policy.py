@@ -102,6 +102,42 @@ class InferencePolicyTests(unittest.TestCase):
         self.assertEqual([(r["gpu_layers"], r["kv"]) for r in launches],
                          [("all", "q8_0"), ("all", "q4_0"), ("all", "q4_0")])
 
+    def test_low_ram_streams_only_full_gpu_loads_and_respects_user_options(self):
+        key = "LLAMA_ARG_LOAD_MODE"
+        for available, total, expected in ((3200, 16384, "none"), (8192, 16384, None), (0, 0, None)):
+            with self.subTest(available=available), patch.object(hardware, "system_memory", return_value=(available, total)):
+                env = {"LLAMA_ARG_CACHE_RAM": "512"}
+                chosen = planning.full_gpu_environment(env, self.model, None)
+                self.assertEqual(chosen.get(key), expected)
+                self.assertNotIn(key, env)
+                self.assertEqual(chosen["LLAMA_ARG_CACHE_RAM"], "512")
+                for override in ({key: "mmap"}, {"LLAMA_ARG_MMAP": "1"}, {"LLAMA_ARG_DIO": "1"},
+                                 {"LLAMA_ARG_MLOCK": "1"}):
+                    self.assertEqual(planning.full_gpu_environment(dict(override), self.model, None), override)
+
+    def test_low_ram_loading_option_is_not_inherited_by_cpu_offload_retry(self):
+        modes = []
+
+        def spawn(args, **kwargs):
+            modes.append(kwargs["env"].get("LLAMA_ARG_LOAD_MODE"))
+            if len(modes) == 1:
+                kwargs["stdout"].write("CUDA out of memory")
+                kwargs["stdout"].flush()
+                return Mock(poll=Mock(return_value=1))
+            return Mock(pid=77, poll=Mock(return_value=None))
+
+        with patch.dict(os.environ, PIHARNESS_KV_CACHE="q4_0"), \
+                patch.object(hardware, "system_memory", return_value=(2048, 16384)), \
+                patch.object(services, "_preflight", return_value=(self.binary, [])), \
+                patch.object(services, "healthy", side_effect=[False, True]), \
+                patch.object(services, "check_listener", return_value=True), \
+                patch.object(services, "active_state", return_value=(self.model, (False, 4096))), \
+                patch.object(services, "server_process", None), patch.object(services.time, "sleep"), \
+                patch.object(services.subprocess, "Popen", side_effect=spawn):
+            with services.benchmark_server(self.model, None, 4096):
+                self.assertEqual(modes, ["none", None])
+        self.assertNotIn("LLAMA_ARG_LOAD_MODE", os.environ)
+
     def test_stream_requires_visible_tokens_finite_speed_and_explicit_end(self):
         self.http.side_effect = None
         for text, speed, done in (("", 12, True), ("ok", 0, True), ("ok", float("nan"), True),
