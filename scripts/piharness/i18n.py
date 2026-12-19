@@ -1,5 +1,6 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
+    "模型详情": "Model details",
     "管理 ▾": "Manage ▾", "导入目录": "Import folder", "切换或新建库": "Switch or create library",
     "重复文档": "Duplicates", "取消任务": "Cancel task", "已处理 {} 个文件": "Processed {} files",
     "递归索引此目录的支持文件？": "Index supported files in this folder and its subfolders?",

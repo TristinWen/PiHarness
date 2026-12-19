@@ -83,7 +83,7 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict
                     return None
                 value_type = struct.unpack("<I", raw_type)[0]
                 relevant = (
-                    key == "general.architecture"
+                    key in {"general.architecture", "general.file_type", "general.size_label", "general.name"}
                     or key.endswith(".context_length")
                     or key.endswith(".embedding_length")
                     or key.endswith(".block_count")
@@ -101,6 +101,17 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> dict
                     values[key] = struct.unpack("<" + _GGUF_SCALAR_FORMATS[value_type], raw)[0]
                 else:
                     _skip_gguf_value(stream, value_type)
+            if 0 < _tensor_count <= 250000:
+                from math import prod
+                parameters = 0
+                for _ in range(_tensor_count):
+                    _read_gguf_string(stream)
+                    rank, = struct.unpack("<I", stream.read(4))
+                    if not 1 <= rank <= 4:
+                        return None
+                    parameters += prod(struct.unpack("<" + "Q" * rank, stream.read(8 * rank)))
+                    stream.seek(12, os.SEEK_CUR)
+                values["parameters"] = parameters
             return values
     except (OSError, UnicodeDecodeError, ValueError, struct.error, OverflowError):
         return None

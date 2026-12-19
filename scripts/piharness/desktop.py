@@ -268,6 +268,7 @@ class Center(tk.Tk):
         label(title, self.tr("模型与视觉"), 13, bold=True).pack(side="left")
         button(title, self.tr("浏览 GGUF"), self.browse).pack(side="right")
         button(title, self.tr("刷新"), self.scan).pack(side="right", padx=7)
+        button(title, self.tr("模型详情"), self.model_info).pack(side="right")
         self.model = field(main, self.tr("主模型"), [])
         self.model.bind("<<ComboboxSelected>>", self.projectors)
         line = row(main, pady=(12, 0))
@@ -302,6 +303,15 @@ class Center(tk.Tk):
         self.weight.pack(side="left")
         self.scan()
 
+    def model_info(self):
+        model = self.selected_path(self.model, self.models)
+        projector = self.selected_path(self.vision, self.projector_paths)
+        if model:
+            def show(data):
+                text = "\n".join(f"{self.tr(k)}    {self.tr(str(v)) if v else '—'}" for k, v in data.items())
+                messagebox.showinfo(self.tr("模型详情"), text, parent=self)
+            self.submit("model", lambda: models.inspect_model(model, projector), show, self.tr("检测中…"))
+
     def scan(self):
         previous = self.selected_path(self.model, getattr(self, "models", []))
         wanted = str(previous or self.prefs.get("model", ""))
@@ -335,6 +345,13 @@ class Center(tk.Tk):
         self.projector_paths = [None] + (models.matching_projectors(model) if model else [])
         self.vision.configure(values=[self.tr("关闭 · 纯文本")] + [p.name for p in self.projector_paths[1:]])
         self.vision.current(0)
+        if event and model:
+            key = str(model)
+            self.ctx.delete(0, "end")
+            self.ctx.insert(0, self.prefs.get("ctx:" + key, ""))
+            profile = self.prefs.get("profile:" + key, "balanced")
+            if profile in backend.PROFILES.values():
+                self.profile.current(list(backend.PROFILES.values()).index(profile))
         self.weight.configure(text=f"GGUF   /   {model.stat().st_size / 1024**3:.2f} GiB" if model and model.is_file() else self.tr("请先选择一个 GGUF 文件"))
 
     def browse(self, vision=False):
@@ -358,9 +375,14 @@ class Center(tk.Tk):
         return list(backend.PROFILES.values())[self.profile.current()]
 
     def remember(self):
+        history = {k: v for k, v in self.prefs.items() if k.startswith(("ctx:", "profile:"))}
         self.prefs = dict(workspace=str(self.workspace), model=str(self.selected_path(self.model, self.models) or ""),
                           vision=str(self.selected_path(self.vision, self.projector_paths) or ""), mode=self.mode.get(),
                           language=self.language, profile=self.profile_id(), context=self.ctx.get().strip())
+        self.prefs.update(history)
+        if self.prefs["model"]:
+            self.prefs["ctx:" + self.prefs["model"]] = self.prefs["context"]
+            self.prefs["profile:" + self.prefs["model"]] = self.prefs["profile"]
         backend.save(self.prefs)
 
     def launch(self, benchmark):

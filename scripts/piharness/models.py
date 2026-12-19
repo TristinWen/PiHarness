@@ -159,3 +159,21 @@ def resolve_models() -> tuple[Path, Path | None]:
             and projector not in matching_projectors(model)):
         raise RuntimeError(f"Vision projector does not match selected model: {projector}")
     return model, projector
+
+
+def inspect_model(model, projector=None):
+    from . import gguf, memory, hardware
+    meta = gguf.gguf_context_metadata(model) or {}
+    limit = gguf._model_context_limit(model)
+    ctx = memory.recommended_context_size(model, projector)
+    size = sum(p.stat().st_size for p in (model, projector) if p) / 1024**2
+    free, total = hardware.gpu_memory()
+    estimate = round(size + 768 + limit[1] * ctx / 1024**2) if limit and limit[1] else None
+    quant = re.search(r"(?i)(?:^|[-.])((?:I|PT)?Q\d[\w]*|BF16|F16|F32)(?:[-.]|$)", model.stem)
+    return {"GGUF": model.name, "Architecture": meta.get("general.architecture"),
+            "Parameters": meta.get("parameters") or meta.get("general.size_label"),
+            "Quantization (filename)": quant[1] if quant else None, "GGUF file_type": meta.get("general.file_type"),
+            "Context limit": limit[0] if limit else None, "Recommended context": ctx,
+            "Free / total VRAM (MiB)": f"{free} / {total}", "Estimated GPU budget (MiB)": estimate,
+            "GPU fit": ("Likely" if estimate <= free else "Offload advised") if estimate and free else None,
+            "Matching projectors": ", ".join(p.name for p in matching_projectors(model))}
