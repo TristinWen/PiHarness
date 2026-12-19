@@ -1,6 +1,5 @@
 """Repeated short and long prompt benchmark. Never switch a live model for measurement."""
 import json
-import os
 from pathlib import Path
 import tempfile
 import time
@@ -12,38 +11,7 @@ from . import services as server
 from . import api as platform
 
 
-def profile_path(model: Path, projector: Path | None) -> Path:
-    import hashlib
-    parts = []
-    for path in (model, projector, platform.PRISM_LLAMA_DIR / "llama-server.exe"):
-        if path:
-            info = path.stat()
-            parts.append((str(path.resolve()), info.st_size, info.st_mtime_ns))
-    key = hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
-    return platform.LOCAL / "profiles" / (key + ".json")
-
-
-def planned_context(model: Path, projector: Path | None) -> int:
-    if os.getenv("CTX_SIZE"):
-        return platform.context_size(model, projector)
-    auto = platform.recommended_context_size(model, projector)
-    mode = os.getenv("PIHARNESS_PROFILE", "balanced").lower()
-    if mode == "measured":
-        try:
-            result = json.loads(profile_path(model, projector).read_text("utf8"))
-            return min(auto, max(4096, int(result["recommended"])))
-        except (OSError, ValueError, KeyError, TypeError):
-            print("[WARN] No valid benchmark. Using balanced settings.")
-    elif mode == "fast":
-        return min(auto, 8192)
-    elif mode == "low":
-        return min(auto, 4096)
-    elif mode == "long":
-        limit = platform._model_context_limit(model)
-        return min(limit[0] if limit else auto, auto * 2, 65536)
-    elif mode != "balanced":
-        raise ValueError("PIHARNESS_PROFILE must be balanced, fast, low, long or measured")
-    return auto
+from .planning import planned_context, profile_path
 
 
 def sample(model, prompt, limit=64):

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from . import lifecycle, listener
+from . import lifecycle, listener, planning
 import os
 import subprocess
 import sys
@@ -115,17 +115,6 @@ def _wait_for_stop():
     raise RuntimeError("The previous llama-server did not stop.")
 
 
-def fit_cache(model, projector, binary, context):
-    import hashlib
-    files = []
-    for path in (model, projector, Path(binary)):
-        if path:
-            stat = path.stat()
-            files.append((str(path.resolve()), stat.st_size, stat.st_mtime_ns))
-    key = hashlib.sha256(json.dumps([files, context]).encode()).hexdigest()[:24]
-    return platform.LOGS.parent / "fits" / (key + ".json")
-
-
 def _load(model, projector, benchmark_context=None):
     global server_process
     server_process = None
@@ -165,6 +154,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
     automatic = os.getenv("PIHARNESS_AUTO_CTX") == "1" or not os.getenv("CTX_SIZE")
     if benchmark_context:
         automatic = False
+    mode = os.environ.get("PIHARNESS_PLANNED_PROFILE")
     state = platform.LOGS / "listener.json"
     if healthy():
         if benchmark_context:
@@ -177,14 +167,16 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
         except (OSError, ValueError, TypeError, KeyError):
             owner = requested = actual = 0
         current, settings = active_state() if owner else (None, None)
+        same_plan = bool(owner and mode and saved.get("plan") == mode and ctx <= requested)
         if (owner and current == model and settings == (bool(projector), actual)
-                and (ctx == actual or (automatic and ctx <= requested))
+                and (ctx == actual or (automatic and ctx <= requested) or same_plan)
                 and check_listener(owner, projector)):
             print(f"[OK] Reusing llama-server with {model.name}")
             return actual
         stop_owned_server()
-        if automatic:
-            # The first estimate included VRAM occupied by the previous model.
+        if mode:
+            ctx = planning.automatic_context(model, projector)
+        elif automatic:
             ctx = platform.recommended_context_size(model, projector)
     elif platform.port_open(platform.LLAMA_PORT):
         raise RuntimeError("Model port is busy or still loading. Wait for readiness before retrying.")
@@ -203,7 +195,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
     cache = None
     if not benchmark_context and Path(llama).is_file():
         try:
-            cache = fit_cache(model, projector, llama, ctx)
+            cache = planning.fit_cache(model, projector, llama, ctx)
             preferred = read_settings(cache).get("profile")
             profiles.sort(key=lambda row: row[0] != preferred)
         except (OSError, ValueError):
@@ -257,7 +249,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
                             write_settings(cache, {"profile": label, "context": ctx})
                         except OSError:
                             print("[WARN] Could not save load profile")
-                    state.write_text(json.dumps({"pid": server_process.pid, "requested": requested, "actual": ctx,
+                    state.write_text(json.dumps({"pid": server_process.pid, "plan": mode, "requested": requested, "actual": ctx,
                                                  "model": str(model), "projector": str(projector) if projector else None}), "utf8")
                 server_log.close()
                 return ctx

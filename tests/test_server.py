@@ -126,3 +126,15 @@ class ServerTests(unittest.TestCase):
             self.assertLess(factory.call_args.kwargs["timeout"], .5)
             connection.sock.settimeout.assert_called_once_with(2)
             connection.close.assert_called_once()
+
+    def test_fast_profile_reuses_warm_window_despite_lower_free_vram(self):
+        state = self.folder / "listener.json"
+        state.write_text('{"pid":41, "requested":8192, "actual":8192, "plan":"fast"}')
+        with patch.object(server, "healthy", return_value=True), \
+                patch.object(server, "active_state", return_value=(self.model, (False, 8192))), \
+                patch.object(server, "check_listener", return_value=True), \
+                patch.object(server.platform, "context_size", return_value=4096), \
+                patch.dict(server.os.environ, PIHARNESS_PLANNED_PROFILE="fast", CTX_SIZE="4096"):
+            self.assertEqual(server.start_selected_server(self.model, None), 8192)
+            server.stop_owned_server.assert_not_called()
+            server.subprocess.Popen.assert_not_called()

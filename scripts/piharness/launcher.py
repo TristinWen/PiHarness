@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import api, benchmark
+from . import api, benchmark, planning
 from .config import ROOT
 
 MODES = {
@@ -65,9 +65,12 @@ class LaunchPlan:
             benchmark.run(self.model, self.projector)
             return 0
         ensure_runtime(self.mode)
-        context = benchmark.planned_context(self.model, self.projector)
+        context = planning.planned_context(self.model, self.projector)
         api.print_hardware_profile(self.model, context)
         print(f"Starting {label} with {self.model.name}", flush=True)
-        automatic = not env.get("CTX_SIZE") and env.get("PIHARNESS_PROFILE", "balanced") == "balanced"
+        env.pop("PIHARNESS_PLANNED_PROFILE", None)
+        if not env.get("CTX_SIZE"):
+            env["PIHARNESS_PLANNED_PROFILE"] = env.get("PIHARNESS_PROFILE", "balanced").lower()
+        automatic = env.get("PIHARNESS_PLANNED_PROFILE") == "balanced"
         env.update(PIHARNESS_AUTO_CTX="1" if automatic else "0", CTX_SIZE=str(context))
         return subprocess.call([sys.executable, str(ROOT / "scripts" / entry)], cwd=ROOT, env=env)
