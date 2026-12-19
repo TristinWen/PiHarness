@@ -124,6 +124,15 @@ class InferencePolicy:
         return []
 
 
+def preferred_fit(record, headroom, ubatch):
+    """Retry full offload after VRAM has recovered or the compute batch changed."""
+    previous = record.get("headroom_mb")
+    if (headroom is None or not isinstance(previous, (int, float))
+            or headroom >= previous + platform.GPU_FIT_TARGET_MB or record.get("ubatch") != ubatch):
+        return None
+    return record.get("profile")
+
+
 def load_attempts(context, automatic, headroom, preferred=None):
     """Avoid forcing all layers into VRAM when even the weights cannot fit."""
     targets = [("balanced fallback", platform.GPU_FIT_TARGET_MB),
@@ -132,7 +141,7 @@ def load_attempts(context, automatic, headroom, preferred=None):
         targets.insert(0, ("full GPU", None))
     targets.sort(key=lambda pair: pair[0] != preferred)
     plans = [(label, target, context) for label, target in targets]
-    if automatic and context > 4096:
-        plans.append(("smaller context", platform.GPU_FIT_FALLBACK_TARGET_MB,
-                      max(4096, context // 2048 * 1024)))
+    while automatic and context > 4096:
+        context = max(4096, context // 2048 * 1024)
+        plans.append(("smaller context", platform.GPU_FIT_FALLBACK_TARGET_MB, context))
     return plans

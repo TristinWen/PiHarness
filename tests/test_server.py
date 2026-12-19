@@ -254,3 +254,20 @@ class ServerTests(unittest.TestCase):
             memory.assert_not_called()
             with patch.dict(server.os.environ, LLAMA_ARG_CACHE_RAM="-2"), self.assertRaises(ValueError):
                 server.planning.InferencePolicy.current()
+
+    def test_full_offload_retried_after_memory_recovers_or_batch_changes(self):
+        preferred = server.planning.preferred_fit
+        cached = {"profile": "safe fallback", "headroom_mb": 150, "ubatch": "128"}
+        self.assertEqual(preferred(cached, 300, "128"), "safe fallback")
+        self.assertIsNone(preferred(cached, 662, "128"))
+        self.assertIsNone(preferred(cached, 200, "256"))
+        self.assertIsNone(preferred(cached, None, "128"))
+        self.assertIsNone(preferred({"profile": "safe fallback"}, 2048, None))
+
+    def test_large_auto_windows_can_recover_down_to_4k(self):
+        attempts = server.planning.load_attempts(65536, True, 800)
+        self.assertEqual([ctx for _, _, ctx in attempts], [65536] * 3 + [32768, 16384, 8192, 4096])
+        self.assertTrue(all(target == server.platform.GPU_FIT_FALLBACK_TARGET_MB
+                            for _, target, _ in attempts[3:]))
+        self.assertEqual([ctx for _, _, ctx in server.planning.load_attempts(5120, True, -20)], [5120, 5120, 4096])
+        self.assertEqual([ctx for _, _, ctx in server.planning.load_attempts(65536, False, -20)], [65536, 65536])

@@ -208,11 +208,12 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     headroom = planning.pressure(model, projector, ctx)
     batch_args = policy.microbatch_args(headroom)
     environment = policy.environment()
+    ubatch = batch_args[-1] if batch_args else policy.ubatch
     cache = preferred = None
     if not benchmark_context and Path(llama).is_file():
         try:
             cache = planning.fit_cache(model, projector, llama, ctx)
-            preferred = read_settings(cache).get("profile")
+            preferred = planning.preferred_fit(read_settings(cache), headroom, ubatch)
         except (OSError, ValueError):
             cache = None
     if not resume:
@@ -260,9 +261,10 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
                 if not check_listener(server_process.pid, projector):
                     raise RuntimeError("Unexpected llama-server process or vision projector.")
                 if not benchmark_context:
-                    if cache and ctx == requested and (headroom is None or headroom >= 0):
+                    if cache and ctx == requested and headroom is not None and headroom >= 0 and label != preferred:
                         try:
-                            write_settings(cache, {"profile": label, "context": ctx})
+                            write_settings(cache, {"profile": label, "context": ctx, "ubatch": ubatch,
+                                                   "headroom_mb": round(headroom)})
                         except OSError:
                             print("[WARN] Could not save load profile")
                     write_json(state, {"pid": server_process.pid, **asdict(policy), "requested": requested,
