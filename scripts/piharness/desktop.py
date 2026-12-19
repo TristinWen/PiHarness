@@ -549,7 +549,7 @@ class Center(tk.Tk):
                     self.records()
                 if code:
                     self.status.set(self.tr("{} 已退出，退出码 {}。请检查运行日志。", MODES[mode][0], code))
-        self.monitor_timer = self.after(4500, self.poll_status)
+        self.monitor_timer = self.after(4500 if self.winfo_viewable() else 20000, self.poll_status)
 
     def update_status(self, data):
         self.snapshot = data

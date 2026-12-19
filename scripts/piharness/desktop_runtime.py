@@ -1,4 +1,5 @@
 """Non-UI operations for the desktop controller."""
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import json
 import os
@@ -33,12 +34,12 @@ def save(data):
 
 
 def snapshot():
-    ports = {port: runtime.port_open(port) for port in PORTS}
-    model = services.active_model() if ports[18080] else None
-    active = services.active_configuration() if model else None
-    return {"ports": ports, "model": model, "active": active,
-            "gpu": hardware.gpu_memory(),
-            "ram": hardware.system_memory()}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        gpu = pool.submit(hardware.gpu_memory)
+        ports = dict(zip(PORTS, pool.map(runtime.port_open, PORTS)))
+        model, active = services.active_state() if ports[config.LLAMA_PORT] else (None, None)
+        return {"ports": ports, "model": model, "active": active,
+                "gpu": gpu.result(), "ram": hardware.system_memory()}
 
 
 def launch_environment(plan: LaunchPlan, workspace: Path, profile: str, context: str):

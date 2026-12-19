@@ -30,24 +30,24 @@ def healthy() -> bool:
         return False
 
 
-def active_model() -> Path | None:
-    try:
-        with urllib.request.urlopen(SERVER_URL + "/props", timeout=2) as response:
-            value = json.load(response).get("model_path")
-            return Path(value).resolve() if value else None
-    except Exception:
-        return None
-
-
-def active_configuration() -> tuple[bool, int] | None:
+def active_state():
     try:
         with urllib.request.urlopen(SERVER_URL + "/props", timeout=2) as response:
             props = json.load(response)
+        value = props.get("model_path")
         vision = bool(props.get("modalities", {}).get("vision"))
         context = int(props.get("default_generation_settings", {}).get("n_ctx", 0))
-        return vision, context
-    except Exception:
-        return None
+        return Path(value).resolve() if value else None, (vision, context)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None, None
+
+
+def active_model():
+    return active_state()[0]
+
+
+def active_configuration():
+    return active_state()[1]
 
 
 def service_command(port: int = platform.LLAMA_PORT) -> list[str]:

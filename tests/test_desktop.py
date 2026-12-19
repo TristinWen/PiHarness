@@ -21,6 +21,13 @@ class DesktopTests(unittest.TestCase):
         self.enterContext(patch.object(backend, "PREFERENCES", self.folder / "desktop.json"))
         self.enterContext(patch.dict(os.environ, PIHARNESS_WORKSPACE=str(self.folder), CTX_SIZE="8192"))
 
+    def test_monitor_reads_properties_once(self):
+        with patch.object(backend.runtime, "port_open", return_value=True), \
+                patch.object(backend.hardware, "gpu_memory", return_value=(1, 2)), \
+                patch.object(backend.services, "active_state", return_value=("demo", (True, 8192))) as state:
+            self.assertEqual(backend.snapshot()["active"], (True, 8192))
+            state.assert_called_once()
+
     def test_launch_profile_is_child_local(self):
         plan = LaunchPlan(self.model, None, "2")
         profile = next(iter(backend.PROFILES))
