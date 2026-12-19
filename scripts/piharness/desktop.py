@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 import webbrowser
 
-from . import sessions, config, desktop_runtime as backend, models
+from . import maintenance, sessions, config, desktop_runtime as backend, models
 from .i18n import translate
 from .knowledge import folder_files, excerpts, Library, EXTENSIONS
 from .launcher import LaunchPlan, MODES
@@ -612,8 +612,57 @@ class Center(tk.Tk):
         label(tools, self.tr("环境诊断"), 12, bold=True).pack(side="left")
         button(tools, self.tr("开始诊断"), self.diagnose, True).pack(side="right")
         button(tools, self.tr("日志目录"), self.logs).pack(side="right", padx=8)
+        options = ttk.Menubutton(tools, text=self.tr("维护 ▾"))
+        menu = tk.Menu(options, tearoff=False)
+        options.configure(menu=menu)
+        options.pack(side="right")
+        for title, action in [("导出诊断", self.export_report), ("备份偏好", self.backup),
+                              ("恢复偏好", self.restore), ("检查更新", self.check_updates)]:
+            menu.add_command(label=self.tr(title), command=action)
         self.output = self.text_box(panel)
         self.display(self.output, self.tr("诊断将检查运行时、显存、模型文件和服务归属。\n打开或停止服务前会校验进程路径。"))
+
+    def export_report(self):
+        path = filedialog.asksaveasfilename(defaultextension=".txt")
+        if path:
+            try:
+                with open(path, "x", encoding="utf8") as stream:
+                    stream.write(self.output.get("1.0", "end"))
+            except OSError as error:
+                messagebox.showerror(self.tr("操作失败"), str(error))
+
+    def backup(self):
+        path = filedialog.asksaveasfilename(defaultextension=".json")
+        if path:
+            try:
+                self.remember()
+                maintenance.backup(Path(path), self.prefs)
+            except (OSError, ValueError) as error:
+                messagebox.showerror(self.tr("操作失败"), str(error))
+
+    def restore(self):
+        if self.busy - {"monitor"}:
+            return self.status.set(self.tr("正在处理中，请稍候…"))
+        path = filedialog.askopenfilename(filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        try:
+            prefs = maintenance.restore(Path(path), self.prefs)
+            backend.save(prefs)
+        except (ValueError, OSError) as error:
+            return messagebox.showerror(self.tr("操作失败"), str(error))
+        self.prefs = prefs
+        self.language = prefs.get("language", self.language)
+        self.sidebar.destroy()
+        self.content.destroy()
+        self.build_views(2)
+
+    def check_updates(self):
+        def show(versions):
+            current, latest = versions
+            if messagebox.askyesno(self.tr("检查更新"), self.tr("当前 {} · 最新 {}。打开发布页面？", current, latest)):
+                webbrowser.open("https://github.com/TristinWen/PiHarness/releases/latest")
+        self.submit("update", maintenance.check_updates, show, self.tr("检测中…"))
 
     def restart_model(self):
         if messagebox.askyesno(self.tr("重启"), self.tr("重启当前模型会中断正在生成的回答。继续？")):

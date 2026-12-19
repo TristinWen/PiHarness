@@ -155,3 +155,11 @@ class DesktopTests(unittest.TestCase):
         with patch.object(backend, "start_console") as start:
             app.launch(False)
             self.assertEqual(start.call_args.args[0]["PIHARNESS_MODEL"], str(self.model))
+
+    def test_portable_backup_excludes_local_paths(self):
+        from piharness import maintenance
+        backup = self.folder / "portable.json"
+        maintenance.backup(backup, {"workspace": "private", "language": "en"})
+        self.assertNotIn("private", backup.read_text())
+        self.assertEqual(maintenance.restore(backup, {"workspace": "current"}),
+                         {"workspace": "current", "language": "en"})
