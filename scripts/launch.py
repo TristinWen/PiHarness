@@ -108,6 +108,7 @@ def main() -> None:
         "PIHARNESS_MODEL": str(model),
         "PIHARNESS_MMPROJ": str(projector) if projector else "",
         "PIHARNESS_VISION": "1" if projector else "0",
+        "PIHARNESS_AUTO_CTX": "0" if os.getenv("CTX_SIZE") else "1",
         "CTX_SIZE": ctx,
     })
     os.environ["CTX_SIZE"] = ctx

@@ -1,6 +1,8 @@
 param(
     [ValidateSet(18080,18081,30141)][int]$Port,
-    [switch]$Stop
+    [switch]$Stop,
+    [int]$ExpectedProcess,
+    [string]$Projector
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -11,6 +13,7 @@ foreach ($number in $ports) {
     $matchesPort = @($listeners | Where-Object {
         $_.LocalPort -eq $number -and $_.LocalAddress -in '127.0.0.1','0.0.0.0','::'
     })
+    if ($ExpectedProcess -and !$matchesPort) { exit 42 }
     foreach ($owner in @($matchesPort.OwningProcess | Select-Object -Unique)) {
         if (!$owner) { continue }
         $p = Get-CimInstance Win32_Process -Filter "ProcessId=$owner"
@@ -28,6 +31,8 @@ foreach ($number in $ports) {
                     $cmd -match ('^(?:"[^"]+"|\S+)\s+"?' + $entry + '"?(?:\s|$)')
             }
         }
+        if ($ExpectedProcess -and $ExpectedProcess -ne $owner) { exit 42 }
+        if ($Projector -and $cmd -notmatch ('\s--mmproj\s+"?' + [regex]::Escape($Projector) + '"?(?:\s|$)')) { exit 43 }
         if (!$owned) {
             Write-Warning "Port $number is not owned by this PiHarness installation."
             $failed = $true

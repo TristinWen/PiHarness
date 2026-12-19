@@ -52,14 +52,20 @@ def active_configuration() -> tuple[bool, int] | None:
         return None
 
 
+def service_command() -> list[str]:
+    return ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+            str(ROOT / "scripts" / "service.ps1"), "-Port", str(restore.LLAMA_PORT)]
+
+
+def check_listener(pid: int, projector: Path | None) -> bool:
+    args = service_command() + ["-ExpectedProcess", str(pid)]
+    if projector:
+        args += ["-Projector", str(projector)]
+    return subprocess.run(args).returncode == 0
+
+
 def stop_owned_server() -> None:
-    script = (
-        f"$c=Get-NetTCPConnection -LocalPort {restore.LLAMA_PORT} -State Listen -ErrorAction SilentlyContinue; "
-        "$p=if($c){Get-CimInstance Win32_Process -Filter ('ProcessId='+$c.OwningProcess)}; "
-        f"if(-not $p -or $p.CommandLine -notlike '*{str(ROOT).replace(chr(39), chr(39)*2)}*llama-server*')"
-        "{exit 2}; Stop-Process -Id $p.ProcessId -Force"
-    )
-    result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script])
+    result = subprocess.run(service_command() + ["-Stop"])
     if result.returncode:
         raise RuntimeError(f"Port {restore.LLAMA_PORT} belongs to another program; refusing to stop it.")
     for _ in range(30):
@@ -69,17 +75,37 @@ def stop_owned_server() -> None:
     raise RuntimeError("The previous llama-server did not stop.")
 
 
-def start_selected_server(model: Path, projector: Path | None) -> bool:
+def start_selected_server(model: Path, projector: Path | None) -> int:
+    global server_process
+    server_process = None
+    try:
+        return _start(model, projector)
+    except BaseException:
+        cleanup()
+        raise
+
+
+def _start(model: Path, projector: Path | None) -> int:
     global server_process, server_log
+    ctx = restore.context_size(model, projector)
+    automatic = os.getenv("PIHARNESS_AUTO_CTX") == "1" or not os.getenv("CTX_SIZE")
+    state = restore.LOGS / "listener.json"
     if healthy():
-        current = active_model()
-        configuration = active_configuration()
-        expected = (projector is not None, restore.context_size(model))
-        if current and current == model and configuration == expected:
-            print(f"[OK] Reusing llama-server with {current.name}")
-            return False
-        print("Switching the shared llama-server to the selected model and settings...")
+        try:
+            saved = json.loads(state.read_text("utf8"))
+            owner = int(saved["pid"])
+            requested = int(saved["requested"])
+            actual = int(saved["actual"])
+        except (OSError, ValueError, TypeError, KeyError):
+            owner = requested = actual = 0
+        if (owner and active_model() == model and active_configuration() == (bool(projector), actual)
+                and (ctx == actual or (automatic and ctx <= requested))
+                and check_listener(owner, projector)):
+            print(f"[OK] Reusing llama-server with {model.name}")
+            return actual
         stop_owned_server()
+    elif restore.port_open(restore.LLAMA_PORT):
+        raise RuntimeError("Model port is busy or still loading. Wait for readiness before retrying.")
 
     llama = restore.cuda_llama(model)
     restore.LOGS.mkdir(parents=True, exist_ok=True)
@@ -92,11 +118,17 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
             restore.GPU_FIT_FALLBACK_TARGET_MB,
         ),
     ]
+    requested = ctx
+    if automatic and ctx > 4096:
+        profiles.append(("smaller context", restore.llama_memory_args(2560), 2560))
+    log_path = restore.LOGS / "llama-server.log"
     for attempt, (label, memory_args, fit_target) in enumerate(profiles, 1):
+        if label == "smaller context":
+            ctx = max(4096, ctx // 2048 * 1024)
         command = [
             str(llama), "--model", str(model), "--alias", restore.model_id(model),
             "--host", "127.0.0.1", "--port", str(restore.LLAMA_PORT),
-            "--ctx-size", str(restore.context_size(model)), "--parallel", "1",
+            "--ctx-size", str(ctx), "--parallel", "1",
             *memory_args, "--jinja", "--ui",
             *restore.llama_model_args(model),
         ]
@@ -105,18 +137,19 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
         if server_log:
             server_log.close()
         mode = "w" if attempt == 1 else "a"
-        server_log = (restore.LOGS / "llama-server.log").open(mode, encoding="utf-8", errors="replace")
+        server_log = log_path.open(mode, encoding="utf-8", errors="replace")
         if attempt > 1:
             server_log.write(f"\n--- Retrying with {label} ---\n")
             server_log.flush()
+        offset = log_path.stat().st_size
         server_process = subprocess.Popen(command, cwd=ROOT, stdout=server_log, stderr=subprocess.STDOUT)
         print(f"Loading the selected model on GPU ({label})", end="", flush=True)
-        for _ in range(300):
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline and server_process.poll() is None:
             if healthy():
                 configuration = active_configuration()
-                expected = (projector is not None, restore.context_size(model))
-                if configuration != expected:
-                    stop_owned_server()
+                expected = (projector is not None, ctx)
+                if configuration != expected or active_model() != model:
                     raise RuntimeError(
                         "llama-server started with unexpected model capabilities: "
                         f"expected vision={expected[0]}, context={expected[1]}; "
@@ -125,7 +158,11 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
                     )
                 detail = "all model layers on GPU" if fit_target is None else f"{fit_target} MiB safety margin"
                 print(f"\n[OK] llama-server: {SERVER_URL} ({detail})")
-                return True
+                if not check_listener(server_process.pid, projector):
+                    raise RuntimeError("Unexpected llama-server process or vision projector.")
+                state.write_text(json.dumps({"pid": server_process.pid, "requested": requested, "actual": ctx}), "utf8")
+                server_log.close()
+                return ctx
             if server_process.poll() is not None:
                 print()
                 break
@@ -133,6 +170,11 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
             time.sleep(1)
         if server_process.poll() is None:
             raise TimeoutError("Model loading exceeded five minutes.")
+        with log_path.open("rb") as stream:
+            stream.seek(offset)
+            error = stream.read().decode(errors="replace").lower()
+        if not any(msg in error for msg in ("out of memory", "failed to allocate", "cudamalloc", "cannot allocate memory", "not enough memory")):
+            raise RuntimeError(f"Model load failed (exit {server_process.returncode}). Check GGUF, projector and runtime in {log_path}")
         if attempt < len(profiles):
             print("GPU allocation failed; retrying with automatic offload.")
             time.sleep(1)
@@ -147,6 +189,7 @@ def cleanup() -> None:
             server_process.wait(10)
         except subprocess.TimeoutExpired:
             server_process.kill()
+            server_process.wait()
     if server_log:
         server_log.close()
         server_log = None

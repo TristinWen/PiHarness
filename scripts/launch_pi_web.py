@@ -116,8 +116,7 @@ def main() -> None:
         return
 
     model, projector = selected_models()
-    context_window = restore.context_size(model)
-    start_selected_server(model, projector)
+    context_window = start_selected_server(model, projector)
     data = launch_pi.configure(model, projector, context_window)
     start_web(data, open_browser=True)
     print(f"[OK] Local model: {model.name} ({context_window} token context)")

@@ -30,3 +30,16 @@ class ServerTests(unittest.TestCase):
         with patch.object(server, "active_configuration", return_value=(True, 8192)):
             with self.assertRaisesRegex(RuntimeError, "unexpected model"):
                 server.start_selected_server(self.model, None)
+
+        self.process.terminate.assert_called_once()
+
+    def test_accept_verified_listener(self):
+        with patch.object(server, "active_configuration", return_value=(False, 8192)), \
+                patch.object(server, "check_listener", return_value=True):
+            self.assertEqual(server.start_selected_server(self.model, None), 8192)
+
+    def test_no_retry_on_corrupt_model(self):
+        self.process.poll.return_value = 1
+        with self.assertRaisesRegex(RuntimeError, "Model load failed"):
+            server.start_selected_server(self.model, None)
+        server.subprocess.Popen.assert_called_once()
