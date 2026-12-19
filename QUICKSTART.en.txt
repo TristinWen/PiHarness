@@ -1,0 +1,21 @@
+PiHarness   |   Quick start for Windows x64
+
+1. Extract the entire ZIP into a writable folder such as D:\PiHarness.
+2. Install the NVIDIA driver and Python 3.11 with Python Launcher and Tcl/Tk.
+   For Pi Agent, install Git for Windows with Git Bash.
+3. Extract the full PrismML Windows x64 CUDA runtime into llama-prism.
+   Keep llama-server.exe, llama-cli.exe, ggml-cuda.dll and the other DLLs together.
+   Downloads: https://github.com/PrismML-Eng/llama.cpp/releases
+4. Put a GGUF model in models\source. Add a matching mmproj file for images.
+5. Double-click control_center.bat to open the desktop control center.
+   Click English in the sidebar. Use Language EN → ZH to return to Chinese.
+   Choose your model and interface, then click Start session.
+6. For a terminal menu, run start.bat. The first Pi launch may download dependencies.
+   Llama CLI runs without Pi. Run diagnose.bat to check the installation.
+7. Import this guide on the Knowledge page. Search works without a model.
+   For Ask library, first start Pi Agent or Llama Web. Verify the cited passages.
+8. Stop individual listeners on the Services page or run stop.bat to stop all.
+   Stop previous installations before switching folders. Back up .local first.
+
+The package excludes third-party runtimes, model weights, settings, sessions and indexes.
+VERSION.txt identifies the release and commit. Verify the ZIP with the release SHA-256 file.

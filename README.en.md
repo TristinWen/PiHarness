@@ -1,0 +1,221 @@
+<h1 align="center">PiHarness</h1>
+<p align="center"><strong>Run GGUF models on Windows, work with code, and ask questions about your files.</strong></p>
+<p align="center">
+  English · <a href="README.md">简体中文</a> &nbsp; | &nbsp;
+  <a href="https://github.com/TristinWen/PiHarness/archive/refs/heads/main.zip">Download bilingual ZIP</a> ·
+  <a href="https://github.com/TristinWen/PiHarness/releases">Releases</a> ·
+  <a href="QUICKSTART.en.txt">Quick start</a> · <a href="ARCHITECTURE.md">Architecture</a>
+</p>
+
+PiHarness brings model selection, vision projectors, Pi Agent and llama.cpp into one desktop control center. Use the same model in a terminal or browser, or search your documents without loading a model. **Local inference needs no cloud API key.**
+
+![PiHarness Launch page with Ornith running at 8,192 tokens and live GPU and system memory usage](docs/screenshots/en/launch.png)
+
+[First launch](#first-launch) · [Ask your library](#ask-your-library) · [Benchmarks](#benchmarks) · [Troubleshooting](#troubleshooting) · [Workspaces and data](#workspaces-and-data)
+
+## First launch
+
+[Download the main branch ZIP](https://github.com/TristinWen/PiHarness/archive/refs/heads/main.zip) or clone the repository. Extract the entire archive to a writable folder. **Use the main branch for English controls.** The v0.1.0 desktop shipped in Chinese only. Model weights and third-party runtimes are separate downloads.
+
+### 1. Prepare your environment
+
+| What you want to do | What you need |
+| --- | --- |
+| Open the desktop app and search text files | Windows x64 and [Python 3.11](https://www.python.org/downloads/windows/) with Python Launcher and Tcl/Tk |
+| Run a model | An NVIDIA GPU and driver, the [PrismML llama.cpp Windows CUDA x64 runtime](https://github.com/PrismML-Eng/llama.cpp/releases), and a compatible GGUF model |
+| Use Pi Agent | [Git for Windows](https://gitforwindows.org/) with Git Bash. The launcher downloads Node.js, Pi and other dependencies as needed |
+| Index PDFs with a text layer | Run `py -3.11 -m pip install pypdf` in PowerShell. Scanned pages need OCR first |
+
+Choose a `win-cuda-…-x64` build compatible with your driver. If PrismML ships the CUDA libraries separately, extract the matching `cudart` archive into the same folder. The executables should sit directly inside `llama-prism`.
+
+### 2. Add a model
+
+Already have a compatible GGUF? Use it directly. To try [Bonsai 2 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf), choose **one** of the first two files below. Download sizes exclude the memory needed for caches and computation.
+
+| File | Download | When to use it |
+| --- | ---: | --- |
+| [PTQ1_0 model][ptq] | 5.95 GB | Smaller of the two models. A good starting point for text |
+| [PQ2_0 model][pq] | 7.21 GB | Alternative quantization with a larger footprint |
+| [Q8_0 vision projector][vision] | 0.63 GB | Optional image input for this model family |
+
+```text
+PiHarness/
+├── control_center.bat
+├── start.bat
+├── llama-prism/
+│   ├── llama-server.exe
+│   ├── llama-cli.exe
+│   └── ggml-cuda.dll       …and the remaining runtime DLLs
+└── models/source/
+    ├── Ternary-Bonsai-2-27B-PTQ1_0.gguf
+    └── Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf
+```
+
+Bonsai 2 PTQ1_0 and PQ2_0 require the PrismML runtime. Files with a separate `mmproj` marker in their names appear in the vision projector list. If you browse for a projector manually, confirm it matches your model.
+
+### 3. Start a session
+
+1. Double-click `control_center.bat` and select **English** in the sidebar. **Language EN → ZH** switches back to Chinese. PiHarness remembers your language and recent launch settings.
+2. On **Launch**, pick the main model. Start with **Off · Text only** and **Balanced · Auto**. Leave the context field blank.
+3. For a first chat, choose **Llama Web** and click **Start session**. Watch the terminal for loading progress. When the browser opens, try “Introduce yourself in one sentence.”
+
+| Task | Interface | Where it runs |
+| --- | --- | --- |
+| Read code, edit files and run commands with an agent | Pi Agent CLI | Terminal |
+| Use Pi and project tools in a browser | Pi Agent Web | `http://127.0.0.1:30141` |
+| Run the model directly without Pi dependencies | Llama CLI | `llama-cli.exe` |
+| Chat in a browser with automatic history summaries | Llama Web | `http://127.0.0.1:18081` |
+
+Prefer a terminal menu? Run `start.bat`. Choices 1–4 follow the table above, and choice 5 runs a benchmark. Both Pi interfaces and Llama Web share the model server at `127.0.0.1:18080`. **Switching models affects other sessions using that server.**
+
+## Ask your library
+
+Try the included [QUICKSTART.en.txt](QUICKSTART.en.txt) first. Full-text search works even before you download a model.
+
+1. Open **Knowledge → Import files** and select `QUICKSTART.en.txt`.
+2. Enter “desktop control center” and click **Search** to see matching passages.
+3. With Pi Agent or Llama Web running, enter “Which file opens the desktop control center?” and click **Ask library**. Check the source below the answer for `control_center.bat`.
+
+![The English Knowledge page answers a question about startup and cites QUICKSTART.en.txt with the original passage](docs/screenshots/en/knowledge.png)
+
+**What gets indexed.** Only the files you import. Supported formats include Markdown, plain text, CSV, JSON, common source files and text PDFs, up to 32 MiB each. SQLite FTS5 ranks results with BM25 and indexes Chinese characters and adjacent pairs. No embedding model is required. Click **Refresh index** after editing a file. Failed updates preserve the last indexed copy. Removing an entry leaves the original file intact.
+
+**What the model sees.** The desktop sends your question and up to three excerpts of 650 characters each to the local model. Results show a source path and a starting line or PDF page. Check important claims against the passages, since the model generates its own citations.
+
+<details>
+<summary>Search from Pi or PowerShell</summary>
+
+In a new Pi session, try “Use `knowledge_search` to look up the VRAM budget. Cite each file and starting line.” The standalone Llama interfaces do not load Pi extensions.
+
+Run these commands from the project root. If you switched folders on the desktop, set `PIHARNESS_WORKSPACE` to the same folder first.
+
+```powershell
+py -3.11 scripts/knowledge.py add README.en.md ARCHITECTURE.md
+py -3.11 scripts/knowledge.py search "VRAM budget"
+py -3.11 scripts/knowledge.py list
+py -3.11 scripts/knowledge.py refresh
+```
+
+Before removing a document, check its ID with `list`. In `py -3.11 scripts/knowledge.py remove 1`, replace `1` with that ID.
+
+</details>
+
+## Benchmarks
+
+On a **GeForce RTX 4070 Laptop GPU with 8 GB VRAM and 16 GB system RAM**, Ornith 9B generated about 39 tokens/s at a 40,960-token window. Bonsai 2 27B generated about 30 tokens/s at 16,384. The table shows **throughput at the suggested context size** for each configuration.
+
+| Model tested | Projector | Suggested context (tokens) | Time to first token | Tokens/s |
+| --- | --- | ---: | ---: | ---: |
+| Ornith 1.5 9B Heretic Q4_K_M | Off | 40,960 | 0.20 s | 39.01 |
+| Ornith 1.5 9B Heretic Q4_K_M | BF16 | 20,480 | 0.42 s | 40.83 |
+| Ternary Bonsai 2 27B Abliterated PTQ1_0 | Off | 16,384 | 0.55 s | 30.30 |
+| Ternary Bonsai 2 27B Abliterated PTQ1_0 | Q8_0 | 10,240 | 0.53 s | 30.43 |
+
+Each configuration ran one short prompt at each of three window sizes, generating up to 64 tokens. Timing started after server startup. Vision runs loaded the projector but used text input. These measurements describe the listed variants under one machine’s load. They do not measure long-document throughput or image comprehension.
+
+**Benchmark your machine.** Stop the model server under **Services** to free port `18080`. On **Launch**, select a model and projector, clear the context field and click **Benchmark**. PiHarness selects the largest tested window that reached at least 90% of the fastest run. Choose **Measured** to reuse the result.
+
+<details>
+<summary>View recorded runs, performance profiles and memory fallback rules</summary>
+
+![Benchmarks by model and projector, including peak speed and per-run memory readings](docs/screenshots/en/benchmarks.png)
+
+| Profile | `PIHARNESS_PROFILE` | Context selection |
+| --- | --- | --- |
+| Balanced | `balanced` | Estimate from GGUF metadata, weights, projector and available VRAM |
+| Fast | `fast` | Cap the estimate at 8,192 |
+| Low VRAM | `low` | Use 4,096 |
+| Long | `long` | When model limits are known, try twice the estimate up to 65,536. May offload layers to the CPU |
+| Measured | `measured` | Use the matching model, projector and runtime record within the current budget. Fall back to automatic sizing if missing |
+
+A manual desktop context overrides the profile. In a terminal, `CTX_SIZE` overrides the profile within 4,096–262,144 tokens and the detected model limit. This example affects only the current PowerShell session and its child processes.
+
+```powershell
+$env:PIHARNESS_PROFILE = "measured"
+.\start.bat --terminal-host
+```
+
+The VRAM budget reserves 768 MiB for the desktop and compute buffers. Without usable model metadata, the fallback is 49,152 tokens for Bonsai 2 27B and 24,576 for other models. The server first tries all layers on the GPU with one slot, a Q4 KV cache and Flash Attention. After a memory allocation failure, it retries with 512 MiB and then 2,560 MiB of headroom. Automatic balanced mode can also halve the window. Native Llama CLI uses automatic layer fitting directly.
+
+</details>
+
+## Troubleshooting
+
+Run `diagnose.bat` or choose **Services → Run checks**. Logs live in `.local/logs/`. For live memory readings, run `py -3.11 scripts/doctor.py --watch`.
+
+| Symptom | First check |
+| --- | --- |
+| The desktop will not open | Run `py -3.11 -m tkinter`. If no test window appears, check Python Launcher and Tcl/Tk |
+| The model list is empty | Check `models/source/`, click **Refresh** or use **Browse GGUF** |
+| A CUDA DLL is missing or the model fails to load | Check for a nested runtime folder and mismatched CUDA libraries, then read `llama-server.log` |
+| Out of memory or unexpectedly slow output | Disable vision, clear the manual context and select Low VRAM. Check for other models on the GPU |
+| A port is busy | Verify the listener and its owner. Closing the desktop leaves independent sessions running. Use `stop.bat` to stop this installation’s services |
+| Pi fails to start | Check Git Bash, then run `install_pi.bat` or `install_pi_web.bat` as needed |
+| Search returns no documents | Check the workspace, refresh the index and try shorter terms. Scanned PDFs need OCR |
+
+<details>
+<summary>View services, verify downloads and roll back an installation</summary>
+
+![Services page showing local listeners, log access and diagnostic controls](docs/screenshots/en/services.png)
+
+For a release ZIP, download the matching `.sha256` file. In the download folder, substitute your version in the example and compare the two hashes.
+
+```powershell
+$zip = "PiHarness-v0.1.0-windows-x64.zip"
+(Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
+Get-Content -LiteralPath "$zip.sha256"
+```
+
+`deploy.cmd` initializes the environment and attempts to start the model and Web proxy. The installers verify the Node.js 24.20.0 x64 ZIP and pin Pi Agent 0.85.1 and Pi Web 0.9.1. The Pi Web workspace patch depends on that version. Successful upgrades retain the previous runtime under `.local/`.
+
+Stop related services first. Run `py -3.11 scripts/runtime_swap.py pi .local/pi.backup-ID` with the actual backup path printed by the installer. For Pi Web, use `pi-web` and `.local/pi-web.backup-ID`.
+
+</details>
+
+## Workspaces and data
+
+**Switch folder** changes the library and the working directory for future Pi sessions. In PowerShell, point `$env:PIHARNESS_WORKSPACE = "D:\Projects\Demo"` to an existing folder. Pi can edit files and run commands, so check the selected workspace first. Dependency downloads, `websearch` and `webfetch` use the network. Indexes are stored as plain text, and retrieved excerpts can become part of conversation history.
+
+| Location | Contents |
+| --- | --- |
+| `.local/pi-data-bonsai/` | Default workspace settings, Pi sessions and `knowledge.sqlite3` |
+| `.local/workspaces/<id>/` | Separate Pi data and index for each workspace path |
+| `.local/desktop.json` | Interface language and recent launch settings |
+| `.local/profiles/` | Benchmarks by model, projector and runtime |
+| `.local/logs/` | Runtime logs |
+
+Use Pi’s `document_read` tool for a file at a known path and `knowledge_search` to find passages across imported documents. The extension also checks for repeated tool failures and limits the size of individual edits.
+
+<details>
+<summary>Pi thinking budgets, history compression and session archives</summary>
+
+Pi CLI and Pi Web share settings in the selected workspace. The launcher manages the default model, the `piharness` provider and context budgets. It keeps the previous JSON as a `.bak` file and preserves existing `AGENTS.md` files. Repair malformed JSON before launching.
+
+Thinking starts off. Use `/thinking` or `Shift+Tab` to adjust it. The output limit is 1,024–2,048 tokens, with up to half reserved for thinking by default. Pi reserves up to 4,096 tokens for compaction and keeps checkpoints with goals, progress, changed files and failed steps. Llama Web summarizes history in batches. Split individual messages that exceed the available window.
+
+Regular startup leaves history intact. This command previews sessions older than 30 days in the default sessions folder.
+
+```powershell
+py -3.11 scripts/clean_sessions_auto.py
+```
+
+Add `--archive` to archive or `--restore` to restore. Existing destinations are skipped. Place `example.pin` beside `example.jsonl` to exclude it from archiving. The optional `scripts/launch_with_cleanup.py` entry archives old sessions before startup.
+
+</details>
+
+## Development and upstream projects
+
+Run these checks from a source checkout. Python tests use model fixtures. Extension tests use Node.js 24 and a mock Pi interface. See [Architecture](ARCHITECTURE.md) for the module layout and release process.
+
+```powershell
+py -3.11 -m unittest discover -s tests
+node --test tests/extension.mjs
+```
+
+[PrismML llama.cpp](https://github.com/PrismML-Eng/llama.cpp) · [Pi Agent](https://github.com/earendil-works/pi) · [Pi Web](https://github.com/agegr/pi-web)
+
+Each component and model retains its own license. PiHarness packages exclude model weights and third-party binaries.
+
+[ptq]: https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/main/Ternary-Bonsai-2-27B-PTQ1_0.gguf?download=true
+[pq]: https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/main/Ternary-Bonsai-2-27B-PQ2_0.gguf?download=true
+[vision]: https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/main/Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf?download=true

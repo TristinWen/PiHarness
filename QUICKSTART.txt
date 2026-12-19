@@ -9,6 +9,7 @@ PiHarness   |   Windows x64 快速开始
 4. 把主模型 GGUF 放入 models\source，可选的 mmproj 视觉投影也放在这里。
    README.md 包含模型下载链接与配置说明。
 5. 双击 control_center.bat 打开桌面控制中心，或双击 start.bat 使用终端。
+   点击侧栏 English 切换英文，点击 Language EN → ZH 切回中文。下次启动沿用当前语言。
    选择模型和运行方式。首次使用 Pi 可能需要联网下载 Node.js 和 Pi 依赖。
    仅使用 Llama CLI 时无需 Pi。运行 diagnose.bat 可检查环境。
 6. 在“本地知识库”中导入文档。全文搜索无需运行模型。

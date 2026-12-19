@@ -10,8 +10,14 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
-    "README.md", "ARCHITECTURE.md", "QUICKSTART.txt", "control_center.bat", "start.bat", "stop.bat",
+    "README.md", "README.en.md", "ARCHITECTURE.md", "QUICKSTART.txt", "QUICKSTART.en.txt",
+    "control_center.bat", "start.bat", "stop.bat",
     "install_pi.bat", "install_pi_web.bat", "diagnose.bat", "deploy.cmd", "restore.py",
+}
+SCREENSHOTS = {
+    f"docs/screenshots/{locale}/{page}.png"
+    for locale in ("zh", "en")
+    for page in ("launch", "knowledge", "services", "benchmarks")
 }
 SUFFIXES = {"scripts": {".py", ".ps1", ".bat"}, "pi-extensions": {".ts"}, "pi-skills": {".md"}}
 
@@ -22,7 +28,7 @@ def git(*args):
 
 def included(name):
     path = PurePosixPath(name)
-    return name in FILES or path.suffix in SUFFIXES.get(path.parts[0], set())
+    return name in FILES or name in SCREENSHOTS or path.suffix in SUFFIXES.get(path.parts[0], set())
 
 
 def build(version: str, ref: str, destination: Path) -> Path:
@@ -38,8 +44,15 @@ def build(version: str, ref: str, destination: Path) -> Path:
     output = io.BytesIO()
     with zipfile.ZipFile(source) as tree, zipfile.ZipFile(output, "w") as package:
         files = {name for name in tree.namelist() if not name.endswith("/") and included(name)}
-        required = FILES | {"scripts/launch.py", "scripts/control_center.py", "scripts/piharness/desktop.py",
-                            "scripts/piharness/knowledge.py", "pi-extensions/piharness-tools.ts"}
+        required = FILES | {
+            "scripts/launch.py", "scripts/control_center.py", "scripts/piharness/desktop.py",
+            "scripts/piharness/knowledge.py", "pi-extensions/piharness-tools.ts",
+        }
+        if "scripts/piharness/i18n.py" in files:
+            required.update(SCREENSHOTS)
+        else:
+            # Older release tags predate the bilingual desktop and guides.
+            required.difference_update({"README.en.md", "QUICKSTART.en.txt"})
         if missing := required - files:
             raise ValueError(f"Incomplete source tree: {sorted(missing)}")
 
