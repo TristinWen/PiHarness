@@ -113,6 +113,16 @@ def start_selected_server(model: Path, projector: Path | None) -> bool:
         print(f"Loading the selected model on GPU ({label})", end="", flush=True)
         for _ in range(300):
             if healthy():
+                configuration = active_configuration()
+                expected = (projector is not None, restore.context_size(model))
+                if configuration != expected:
+                    stop_owned_server()
+                    raise RuntimeError(
+                        "llama-server started with unexpected model capabilities: "
+                        f"expected vision={expected[0]}, context={expected[1]}; "
+                        f"reported {configuration}. Check the selected GGUF/mmproj pair "
+                        "and see .local/logs/llama-server.log."
+                    )
                 detail = "all model layers on GPU" if fit_target is None else f"{fit_target} MiB safety margin"
                 print(f"\n[OK] llama-server: {SERVER_URL} ({detail})")
                 return True
