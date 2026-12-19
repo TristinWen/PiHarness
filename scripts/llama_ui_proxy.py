@@ -145,7 +145,10 @@ def request_json(messages: list[dict], limit: int) -> str:
     }).encode("utf-8")
     request = urllib.request.Request(UPSTREAM + "/v1/chat/completions", body, {"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(request, timeout=1800) as response:
-        return json.load(response)["choices"][0]["message"]["content"].strip()
+        content = json.load(response)["choices"][0]["message"]["content"]
+        if not isinstance(content, str):
+            raise ValueError("Expected a text summary")
+        return content.strip()
 
 
 def transcript_text(message: dict) -> str:
@@ -232,7 +235,7 @@ def _read_or_generate(older, keys, key, context, limit):
     marker = _tokenizer.set("")
     try:
         summary = summarize(transcript, context, limit, summary)
-    except (OSError, ValueError, TypeError, KeyError, IndexError):
+    except (OSError, HTTPException, ValueError, TypeError, KeyError, IndexError):
         # Share the excerpt with current waiters only. A later request can retry.
         width = max(1, (limit - 16) // 4)
         return "[Excerpt] " + (summary + "\n" + transcript[-width:])[-width:]
