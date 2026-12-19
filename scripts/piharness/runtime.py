@@ -155,8 +155,10 @@ def valid_zip(path: Path, required_name: str | None = None) -> bool:
 
 
 def find_node_runtime() -> tuple[Path, Path] | None:
-    candidates = list(config.NODE_DIR.glob("**/node.exe")) if config.NODE_DIR.exists() else []
-    for node in candidates:
+    # The portable archive has a predictable layout. Search nested installs lazily.
+    preferred = config.NODE_DIR / f"node-v{config.NODE_VERSION}-win-x64" / "node.exe"
+    from itertools import chain
+    for node in chain((preferred,), config.NODE_DIR.rglob("node.exe")):
         npm = node.parent / "npm.cmd"
         npm_cli = node.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
         if node.is_file() and npm.is_file() and npm_cli.is_file():
@@ -209,8 +211,12 @@ def download_verified(url: str, target: Path, expected_sha256: str) -> None:
         raise RuntimeError(f"SHA-256 verification failed for {target.name}: {actual}")
 
 
-def cuda_llama(model: Path | None = None) -> Path:
-    exe = config.PRISM_LLAMA_DIR / "llama-server.exe"
-    if exe.is_file() and (config.PRISM_LLAMA_DIR / "ggml-cuda.dll").is_file():
+def llama_executable(name: str) -> Path:
+    exe = config.PRISM_LLAMA_DIR / name
+    if exe.is_file() and (exe.parent / "ggml-cuda.dll").is_file():
         return exe.resolve()
-    raise RuntimeError(f"Bonsai 2 requires the complete PrismML runtime in {config.PRISM_LLAMA_DIR}")
+    raise RuntimeError(f"Missing {name} or ggml-cuda.dll in {config.PRISM_LLAMA_DIR}")
+
+
+def cuda_llama(model: Path | None = None) -> Path:
+    return llama_executable("llama-server.exe")

@@ -394,3 +394,21 @@ class ConfigMigrationTests(unittest.TestCase):
             path.write_text('{"schema":99}')
             with self.assertRaises(ValueError):
                 config.read_settings(path)
+
+    def test_native_launch_never_scans_node_modules(self):
+        from piharness.launcher import ensure_runtime
+        with patch.object(api, "find_node_runtime") as scan:
+            ensure_runtime("3")
+            ensure_runtime("4")
+            scan.assert_not_called()
+
+    def test_portable_node_fast_path(self):
+        from piharness.runtime import find_node_runtime
+        with tempfile.TemporaryDirectory() as tmp, patch.object(config, "NODE_DIR", Path(tmp)):
+            folder = Path(tmp) / f"node-v{config.NODE_VERSION}-win-x64"
+            for name in ("node.exe", "npm.cmd", "node_modules/npm/bin/npm-cli.js"):
+                file = folder / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
+            with patch.object(Path, "rglob", return_value=iter(())):
+                self.assertEqual(find_node_runtime()[0], (folder / "node.exe").resolve())

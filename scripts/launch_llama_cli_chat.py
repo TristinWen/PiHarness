@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
+from piharness.runtime import llama_executable
 
 from piharness.services import selected_models
 
@@ -9,20 +9,13 @@ from piharness.config import ROOT
 from piharness import api as platform
 
 
-def native_cli(model: Path) -> Path:
-    executable = platform.PRISM_LLAMA_DIR / "llama-cli.exe"
-    if executable.is_file() and (executable.parent / "ggml-cuda.dll").is_file():
-        return executable.resolve()
-    raise RuntimeError(f"Bonsai 2 requires the complete PrismML runtime in {platform.PRISM_LLAMA_DIR}")
-
-
 def main() -> int:
     model, projector = selected_models()
-    executable = native_cli(model)
+    executable = llama_executable("llama-cli.exe")
     command = [
         str(executable),
         "--model", str(model),
-        "--ctx-size", str(platform.context_size(model)),
+        "--ctx-size", str(platform.context_size(model, projector)),
         *platform.llama_memory_args(),
         "--jinja",
         "--color", "on",

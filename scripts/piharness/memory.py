@@ -48,28 +48,18 @@ def llama_model_args(model: Path) -> list[str]:
     return args
 
 
+def _gpu_args(layers, fit, *options):
+    return ["--n-gpu-layers", layers, "--fit", fit, *options,
+            "--cache-type-k", "q4_0", "--cache-type-v", "q4_0", "--flash-attn", "on"]
+
+
 def llama_memory_args(fit_target_mb: int | None = None) -> list[str]:
-    """Let PrismML fit GPU offload to the memory available at launch time."""
     target = fit_target_mb if fit_target_mb is not None else config.GPU_FIT_TARGET_MB
-    return [
-        "--n-gpu-layers", "auto",
-        "--fit", "on",
-        "--fit-target", str(target),
-        "--cache-type-k", "q4_0",
-        "--cache-type-v", "q4_0",
-        "--flash-attn", "on",
-    ]
+    return _gpu_args("auto", "on", "--fit-target", str(target))
 
 
 def llama_full_gpu_args() -> list[str]:
-    """Keep every model layer on GPU when the allocation fits."""
-    return [
-        "--n-gpu-layers", "all",
-        "--fit", "off",
-        "--cache-type-k", "q4_0",
-        "--cache-type-v", "q4_0",
-        "--flash-attn", "on",
-    ]
+    return _gpu_args("all", "off")
 
 
 def context_size(model: Path | None = None, projector: Path | None = None) -> int:

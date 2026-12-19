@@ -29,9 +29,11 @@ def run_installer(script_name: str) -> None:
 
 
 def ensure_runtime(mode: str) -> None:
+    if mode not in {"1", "2"}:
+        return
     pi_command = api.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
     node_ready = api.find_node_runtime() is not None
-    if mode in {"1", "2"} and (not node_ready or not pi_command.is_file()):
+    if not node_ready or not pi_command.is_file():
         run_installer("install_pi.ps1")
     if mode == "2" and api.find_pi_web_command() is None:
         run_installer("install_pi_web.ps1")
