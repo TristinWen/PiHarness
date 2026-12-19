@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $Root = Split-Path -Parent $PSScriptRoot
 $Pi = Join-Path $Root '.local\pi\node_modules\.bin\pi.cmd'
-$PiData = Join-Path $Root '.local\pi-data'
+$PiData = Join-Path $Root '.local\pi-data-bonsai'
 $WebRoot = Join-Path $Root '.local\pi-web'
 $CacheRoot = Join-Path $Root '.local\downloads\pi-web\npm-cache'
 $Node = Get-ChildItem -LiteralPath (Join-Path $Root 'node-bin') -Filter node.exe -Recurse -File -ErrorAction SilentlyContinue |
@@ -20,8 +20,8 @@ $Npm = Join-Path $Node.Directory.FullName 'npm.cmd'
 $WebCommand = Join-Path $WebRoot 'node_modules\.bin\pi-web.cmd'
 $registries = @('https://registry.npmmirror.com', 'https://registry.npmjs.org')
 foreach ($registry in $registries) {
-    Write-Host "Installing @agegr/pi-web@latest from $registry" -ForegroundColor Cyan
-    & $Npm install --prefix $WebRoot --cache $CacheRoot --registry $registry --no-audit --no-fund '@agegr/pi-web@latest'
+    Write-Host "Installing @agegr/pi-web@0.9.1 from $registry" -ForegroundColor Cyan
+    & $Npm install --prefix $WebRoot --cache $CacheRoot --registry $registry --no-audit --no-fund '@agegr/pi-web@0.9.1'
     if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $WebCommand)) {
         try {
             & $Pi remove 'npm:@ygncode/pi-web@beta' | Out-Null

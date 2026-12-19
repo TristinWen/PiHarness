@@ -16,7 +16,7 @@ def ensure(module: str, requirement: str) -> None:
     try:
         __import__(module)
     except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", requirement], check=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", requirement], check=True, stdout=sys.stderr)
 
 
 def extract_pdf(source: Path, key: str) -> tuple[list[str], list[str]]:

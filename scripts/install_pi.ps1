@@ -10,7 +10,7 @@ $NodeRoot = Join-Path $Root 'node-bin'
 $PiRoot = Join-Path $Root '.local\pi'
 $CacheRoot = Join-Path $Root '.local\downloads\pi\npm-cache'
 $NodeDownloads = Join-Path $Root '.local\downloads\node'
-$Package = '@earendil-works/pi-coding-agent@latest'
+$Package = '@earendil-works/pi-coding-agent@0.85.1'
 $NodeVersion = '24.20.0'
 $null = New-Item -ItemType Directory -Force -Path $PiRoot, $CacheRoot, $NodeDownloads, $NodeRoot
 
@@ -44,6 +44,9 @@ if (-not $Node) {
         if (-not (Test-Path -LiteralPath $archive)) { throw 'Portable Node.js download failed.' }
     }
     Write-Host "Repairing portable Node.js from $archive" -ForegroundColor Cyan
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '6cac9ffbca8f6a47091e4b5c772e0606049c3871cb67d900c0cedde630e545ba') {
+        throw "Node.js SHA-256 mismatch. Replace $archive with the official Node $NodeVersion x64 ZIP."
+    }
     Expand-Archive -LiteralPath $archive -DestinationPath $NodeRoot -Force
     $Node = Find-CompleteNode
     if (-not $Node) { throw "The Node.js archive is incomplete or invalid: $archive" }

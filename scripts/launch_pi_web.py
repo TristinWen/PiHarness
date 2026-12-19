@@ -30,6 +30,7 @@ def pin_pi_web_workspace() -> None:
             "b=process.env.PIHARNESS_ROOT||(0,h.join)((0,g.homedir)(),`pi-cwd-${a}`);",
         ),
     }
+    changes = {}
     for path, (original, replacement) in patches.items():
         if not path.is_file():
             raise RuntimeError(f"Pi Web runtime file is missing: {path}")
@@ -38,7 +39,9 @@ def pin_pi_web_workspace() -> None:
             continue
         if original not in content:
             raise RuntimeError(f"Installed Pi Web version cannot be pinned safely: {path.name}")
-        path.write_text(content.replace(original, replacement, 1), encoding="utf-8")
+        changes[path] = content.replace(original, replacement, 1)
+    for path, content in changes.items():
+        launch_pi.atomic_write(path, content.encode("utf-8"))
 
 
 def ready() -> bool:
@@ -115,6 +118,7 @@ def main() -> None:
         start_web(restore.PI_DATA, open_browser=False)
         return
 
+    restore.ensure_python_dependencies()
     model, projector = selected_models()
     context_window = start_selected_server(model, projector)
     data = launch_pi.configure(model, projector, context_window)

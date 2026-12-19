@@ -30,6 +30,7 @@ PI_DATA = LOCAL / "pi-data-bonsai"
 PI_WEB_DIR = LOCAL / "pi-web"
 NODE_DIR = ROOT / "node-bin"
 NODE_VERSION = "24.20.0"
+NODE_SHA256 = "6cac9ffbca8f6a47091e4b5c772e0606049c3871cb67d900c0cedde630e545ba"
 MODEL_ID = "bonsai-2-27b"
 MAX_CONTEXT_SIZE = 262144
 DEFAULT_CONTEXT_SIZE = 24576
@@ -503,7 +504,9 @@ def ensure_node_runtime() -> tuple[Path, Path]:
     archive = next((item for item in archives if valid_zip(item, "node.exe")), None)
     if not archive:
         archive = DOWNLOADS / f"node-v{NODE_VERSION}-win-x64.zip"
-        download(f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-win-x64.zip", archive)
+        download_verified(f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-win-x64.zip", archive, NODE_SHA256)
+    elif sha256(archive) != NODE_SHA256:
+        raise RuntimeError(f"Expected the official Node {NODE_VERSION} x64 archive. SHA-256 mismatch: {archive}")
     print(f"Installing Node.js runtime from {archive}")
     safe_extract(archive, NODE_DIR)
     installed = find_node_runtime()
