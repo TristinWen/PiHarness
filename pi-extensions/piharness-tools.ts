@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { registerHandoff } from "./handoff.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -241,6 +242,7 @@ const knowledgeSearch = defineTool({
 });
 
 export default function (pi: ExtensionAPI) {
+  registerHandoff(pi, ROOT);
   pi.registerTool(websearch);
   pi.registerTool(webfetch);
   pi.registerTool(documentRead);

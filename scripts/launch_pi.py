@@ -211,6 +211,7 @@ def main() -> None:
     print(f"[OK] Node.js: {node}")
     print(f"[OK] Local model: {model.name} ({context_window} token context)")
     print("Pi runs in the current PiHarness workspace. Use /model to verify the local model.")
+    print("Project handoff · /handoff save [next step] | /handoff show | /handoff resume | /handoff clear")
     raise SystemExit(subprocess.call(platform.native_command([pi, "--provider", "piharness", "--model", platform.model_id(model)]), cwd=platform.pi_workspace(), env=env))
 
 
