@@ -112,7 +112,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     if "npm:pi-mcp-extension" not in installed_packages:
         installed_packages.append("npm:pi-mcp-extension")
     max_tokens = restore.recommended_max_tokens(model, context_window)
-    reserve_tokens = min(4096, context_window - 1024)
+    reserve_tokens = min(4096, context_window // 2)
     keep_recent_tokens = min(4096, max(1024, (context_window - reserve_tokens) // 2))
     settings = {
         "defaultProvider": "piharness",
@@ -155,7 +155,19 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     merged = settings | previous_settings
     for key in ("defaultProvider", "defaultModel", "extensions", "skills", "packages"):
         merged[key] = settings[key]
-    merged["compaction"] = previous_settings.get("compaction", {}) | settings["compaction"]
+    previous_compaction = previous_settings.get("compaction", {})
+    merged["compaction"] = previous_compaction | settings["compaction"]
+    if "enabled" in previous_compaction:
+        merged["compaction"]["enabled"] = previous_compaction["enabled"]
+    # Keep at least half the output for the final answer, including at 4K context.
+    defaults = settings["thinkingBudgets"]
+    scaled = {key: value * max_tokens // 2048 for key, value in defaults.items()}
+    prior = previous_settings.get("thinkingBudgets", {})
+    if prior in ({}, defaults, {key: value // 2 for key, value in defaults.items()}):
+        merged["thinkingBudgets"] = scaled
+    else:
+        merged["thinkingBudgets"] = {key: min(value, max_tokens // 2) if isinstance(value, int) else value
+                                     for key, value in prior.items()}
     save_config(models_path, previous_models)
     save_config(settings_path, merged)
     rules = data / "AGENTS.md"

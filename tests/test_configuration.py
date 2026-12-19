@@ -280,6 +280,14 @@ class BonsaiConfigurationTests(unittest.TestCase):
                 launch_pi.configure(Path("demo.gguf"), None, 4096)
             self.assertEqual(settings.read_text(), "{")
 
+    def test_small_context_keeps_room_for_answers(self):
+        with patch.object(restore, "PI_DATA", restore.MODELS), patch.object(launch_pi, "git_bash", return_value="bash"):
+            for ctx, budget in [(4096, 512), (49152, 1024)]:
+                data = launch_pi.configure(Path("demo.gguf"), None, ctx)
+                settings = json.loads((data / "settings.json").read_text())
+                self.assertEqual(settings["thinkingBudgets"]["high"], budget)
+                self.assertLessEqual(settings["compaction"]["reserveTokens"], ctx // 2)
+
     def test_compaction_has_output_and_recovery_headroom(self) -> None:
         model = restore.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         with tempfile.TemporaryDirectory() as temporary:
