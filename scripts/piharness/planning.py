@@ -178,7 +178,10 @@ def load_attempts(context, automatic, headroom, preferred=None):
                ("safe fallback", platform.GPU_FIT_FALLBACK_TARGET_MB)]
     if headroom is None or headroom >= 0:
         targets.insert(0, ("full GPU", None))
-    targets.sort(key=lambda pair: pair[0] != preferred)
+    # After an allocation failure, never retry the same window with a smaller
+    # safety margin. preferred_fit already resets the order when VRAM recovers.
+    start = next((index for index, (label, _) in enumerate(targets) if label == preferred), 0)
+    targets = targets[start:]
     plans = [(label, target, context) for label, target in targets]
     while automatic and context > 4096:
         context = max(4096, context // 2048 * 1024)
