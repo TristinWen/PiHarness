@@ -214,8 +214,12 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
 
     platform.LOGS.mkdir(parents=True, exist_ok=True)
     headroom = planning.pressure(model, projector, ctx)
-    batch_args = policy.server_batch_args(model, projector, ctx, headroom,
-                                          identity=identity, benchmark=bool(benchmark_context), trial=trial)
+    def batch_for_window(window, remaining):
+        return policy.server_batch_args(model, projector, window, remaining, identity=identity,
+                                        benchmark=bool(benchmark_context), trial=trial)
+
+    batch_window = ctx
+    batch_args = batch_for_window(ctx, headroom)
     environment = policy.environment()
     ubatch = batch_args[-1] if batch_args else policy.ubatch
     cache = preferred = None
@@ -239,6 +243,11 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
                 break
     log_path = platform.LOGS / ("benchmark.log" if benchmark_context else "llama-server.log")
     for attempt, (label, fit_target, ctx) in enumerate(profiles, 1):
+        if ctx != batch_window:
+            # Keep the original headroom and batch as the lookup key for a
+            # repeat launch, but do not apply their tuning to a smaller window.
+            batch_window = ctx
+            batch_args = batch_for_window(ctx, planning.pressure(model, projector, ctx))
         memory_args = platform.llama_full_gpu_args() if fit_target is None else platform.llama_memory_args(fit_target)
         lifecycle.event(platform.LOGS, "loading", f"{attempt}/{len(profiles)} · {label} · {ctx}")
         command = [
