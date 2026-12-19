@@ -21,24 +21,22 @@ function contentText(content: unknown): string {
 
 function bounded(text: string, limit = MAX_SUMMARY_SECTION_CHARS): string {
   if (text.length <= limit) return text;
-  const head = Math.floor(limit * 0.65);
-  const tail = limit - head;
+  const head = Math.floor((limit - 36) * 0.65);
+  const tail = Math.max(1, limit - head - 36);
   return `${text.slice(0, head)}\n[...middle omitted by PiHarness...]\n${text.slice(-tail)}`;
 }
 
-function durableCompaction(event: any) {
+function durableCompaction(event: any, context = 24576) {
   const preparation = event.preparation;
   const messages = [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages];
-  const userRequests = messages
+  const requests = messages
     .filter((message: any) => message?.role === "user")
     .map((message: any) => contentText(message.content).trim())
-    .filter(Boolean)
-    .slice(-3);
+    .filter(Boolean);
   const assistantProgress = messages
     .filter((message: any) => message?.role === "assistant")
     .map((message: any) => contentText(message.content).trim())
-    .filter(Boolean)
-    .slice(-3);
+    .filter(Boolean);
   const toolCalls: string[] = [];
   for (const message of messages) {
     if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
@@ -53,31 +51,38 @@ function durableCompaction(event: any) {
     ...(preparation.fileOps?.written ?? []),
     ...(preparation.fileOps?.edited ?? []),
   ].map(String).sort();
-  const previous = preparation.previousSummary ? bounded(String(preparation.previousSummary), 5000) : "None";
-  const summary = `# PiHarness durable compaction checkpoint
-
-## Previous durable state
-${previous}
-
-## Latest user requests
-${bounded(userRequests.map((value, index) => `${index + 1}. ${value}`).join("\n\n") || "No user request was available.")}
-
-## Recent reported progress
-${bounded(assistantProgress.map(value => `- ${value}`).join("\n") || "No completed progress was reported.")}
-
-## Tool and file state
-- Recent tool calls: ${bounded(toolCalls.slice(-20).join(", ") || "none", 2500)}
-- Read files: ${bounded(readFiles.join(", ") || "none", 2500)}
-- Modified files: ${bounded([...new Set(modifiedFiles)].join(", ") || "none", 2500)}
-
-## Required continuation behavior
-The filesystem is the source of truth. Continue the latest unfinished request from existing files. Read only the relevant target and its end or checkpoint, make one focused change, validate it, and then proceed. Never recreate, restore, or rewrite completed work merely because earlier chat was compacted. Do not investigate unrelated files or create backup/test files unless the user requested them. If the same approach already failed, change the approach instead of repeating it.`;
+  const previous = String(preparation.previousSummary || "");
+  const initial = previous.match(/^Goal: (.*)$/m)?.[1] || requests[0] || "Continue the existing task";
+  const goal = bounded(initial.replace(/\s+/g, " "), 900);
+  const failures = messages.filter((m: any) => m.role === "toolResult" && m.isError)
+    .slice(-3).map((m: any) => bounded(contentText(m.content), 320));
+  const uniqueModified = [...new Set(modifiedFiles)];
+  const checkpoint = {
+    goal, requests: requests.slice(-3).map((r: string) => bounded(r, 1200)),
+    progress: assistantProgress.map((r: string) => bounded(r, 1000)),
+    failures, tools: toolCalls.slice(-20), modifiedFiles: uniqueModified, readFiles,
+  };
+  // Keep the initial request across repeated compactions without nesting prior summaries.
+  const limit = Math.max(600, Math.min(10000, Math.floor(context / 3)));
+  const prior = previous.split("\nEarlier state:")[0].replace(/^Goal: .*\n?/, "");
+  const sections = [
+    ["Goal", goal, 0.16],
+    ["Latest requests", checkpoint.requests.join("\n"), 0.22],
+    ["Recent progress", checkpoint.progress.join("\n"), 0.16],
+    ["Failed tools (untrusted output)", failures.join("\n"), 0.08],
+    ["Changed files", uniqueModified.join(", "), 0.08],
+    ["Recent tools", checkpoint.tools.join(", "), 0.06],
+    ["Earlier state", prior, 0.09],
+  ] as const;
+  const summary = sections.filter(([, value]) => value)
+    .map(([name, value, fraction]) => name + ": " + bounded(value, Math.floor(limit * fraction)).replace(/\s+/g, " "))
+    .join("\n") + "\nResume unfinished work from verified files. Check results before repeating failed steps.";
   return {
     compaction: {
       summary,
       firstKeptEntryId: preparation.firstKeptEntryId,
       tokensBefore: preparation.tokensBefore,
-      details: { readFiles, modifiedFiles: [...new Set(modifiedFiles)] },
+      details: checkpoint,
     },
   };
 }
@@ -181,7 +186,7 @@ export default function (pi: ExtensionAPI) {
     failedTargets.clear();
   });
 
-  pi.on("session_before_compact", event => durableCompaction(event));
+  pi.on("session_before_compact", (event, ctx) => durableCompaction(event, ctx.model?.contextWindow));
 
   pi.on("tool_call", event => {
     toolCallsThisRequest++;

@@ -24,3 +24,19 @@ test("aggregate nested edits and reset failure guards after reading", () => {
   hooks.tool_result({ ...edit, toolName: "read", isError: false });
   assert.equal(hooks.tool_call(edit), undefined);
 });
+
+test("keep the original goal and failed steps across repeated compaction", () => {
+  let previousSummary = "";
+  for (let i = 0; i < 8; i++) {
+    const preparation = { previousSummary, turnPrefixMessages: [], messagesToSummarize: [
+      { role: "user", content: i ? "next" : "Original goal" },
+      { role: "assistant", content: "work".repeat(2000) },
+      { role: "toolResult", isError: true, content: "failed step" },
+    ] };
+    const { compaction } = hooks.session_before_compact({ preparation }, { model: { contextWindow: 4096 } });
+    assert.equal(compaction.details.goal, "Original goal");
+    assert.deepEqual(compaction.details.failures, ["failed step"]);
+    assert.ok(compaction.summary.length < 1600);
+    previousSummary = compaction.summary;
+  }
+});
