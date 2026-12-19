@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from . import api as platform
+from . import api as platform, hardware
 
 
 def signature(model, projector, binary):
@@ -57,8 +57,8 @@ def fit_cache(model, projector, binary, context):
 
 def pressure(model, projector, context):
     """Estimate headroom after weights and KV, before runtime compute buffers."""
-    free = platform.gpu_free_memory_mb()
-    if not free:
+    free, total = hardware.gpu_memory()
+    if not total:
         return None
     weights = sum(p.stat().st_size for p in (model, projector) if p)
     metadata = platform._model_context_limit(model)

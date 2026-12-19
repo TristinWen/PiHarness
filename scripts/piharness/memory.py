@@ -7,12 +7,12 @@ from . import config, gguf, hardware, models
 
 
 def _context_cache_budget_mb(model: Path | None = None, projector: Path | None = None) -> int:
-    ram = hardware.available_system_memory_mb()
-    vram = hardware.gpu_free_memory_mb()
+    vram, total = hardware.gpu_memory()
     weights = sum(p.stat().st_size for p in (model, projector) if p and p.is_file()) // 1024**2
-    if vram:
+    if total:
         # Leave space for compute buffers and the desktop before allocating KV.
         return max(0, min(8192, vram - weights - 768))
+    ram = hardware.available_system_memory_mb()
     if ram:
         return max(0, min(2048, (ram - weights - 1024) // 4))
     return 512

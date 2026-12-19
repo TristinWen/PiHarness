@@ -175,5 +175,5 @@ def inspect_model(model, projector=None):
             "Quantization (filename)": quant[1] if quant else None, "GGUF file_type": meta.get("general.file_type"),
             "Context limit": limit[0] if limit else None, "Recommended context": ctx,
             "Free / total VRAM (MiB)": f"{free} / {total}", "Estimated GPU budget (MiB)": estimate,
-            "GPU fit": ("Likely" if estimate <= free else "Offload advised") if estimate and free else None,
+            "GPU fit": ("Likely" if estimate <= free else "Offload advised") if estimate and total else None,
             "Matching projectors": ", ".join(p.name for p in matching_projectors(model))}

@@ -135,8 +135,24 @@ class BonsaiConfigurationTests(unittest.TestCase):
             self.assertEqual(restore.recommended_context_size(), 4096)
         projector = config.MODELS / "mmproj-test.gguf"
         projector.write_bytes(bytes(1024**2))
-        with patch.object(hardware, "gpu_free_memory_mb", return_value=4096):
+        with patch.object(hardware, "gpu_memory", return_value=(4096, 8192)):
             self.assertEqual(restore._context_cache_budget_mb(None, projector), 4096 - 768 - 1)
+
+    def test_exhausted_gpu_is_not_a_missing_gpu(self):
+        from piharness import planning
+        model = next(config.MODELS.glob("Ornith*.gguf"))
+        with patch.object(hardware, "gpu_memory", return_value=(0, 8192)), \
+                patch.object(hardware, "available_system_memory_mb") as ram, \
+                patch.object(gguf, "_model_context_limit", return_value=(131072, 16384)):
+            self.assertEqual(memory.recommended_context_size(model), 4096)
+            headroom = planning.pressure(model, None, 4096)
+            self.assertLess(headroom, 0)
+            self.assertNotEqual(planning.load_attempts(4096, True, headroom)[0][0], "full GPU")
+            ram.assert_not_called()
+        with patch.object(hardware, "gpu_memory", return_value=(0, 0)), \
+                patch.object(hardware, "available_system_memory_mb", return_value=8192):
+            self.assertIsNone(planning.pressure(model, None, 4096))
+            self.assertGreater(memory._context_cache_budget_mb(model), 0)
 
     def test_context_uses_model_metadata_and_available_memory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -144,7 +160,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
             _write_context_test_model(model)
             with (
                 patch.object(hardware, "available_system_memory_mb", return_value=8192),
-                patch.object(hardware, "gpu_free_memory_mb", return_value=4096),
+                patch.object(hardware, "gpu_memory", return_value=(4096, 8192)),
             ):
                 selected = restore.recommended_context_size(model)
         self.assertGreaterEqual(selected, 4096)
