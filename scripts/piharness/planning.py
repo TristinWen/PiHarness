@@ -26,7 +26,7 @@ def signature(model, projector, binary):
 def runtime_identity(model, projector, binary, *, policy=None):
     files = signature(model, projector, binary)
     policy = policy or InferencePolicy.current()
-    return hashlib.sha256(json.dumps([files, policy.kv]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([files, policy.kv, policy.speculative]).encode()).hexdigest()
 
 
 def profile_path(model: Path, projector: Path | None, *, identity=None) -> Path:
@@ -90,8 +90,11 @@ class InferencePolicy:
     ubatch: str | None
     cache_ram: str | None
     kv: str = "q4_0"
+    speculative: str = "off"
 
     def __post_init__(self):
+        if self.speculative not in ("off", "ngram"):
+            raise ValueError("PIHARNESS_SPECULATIVE must be off or ngram")
         if self.ubatch is not None and (not isinstance(self.ubatch, str)
                                         or not self.ubatch.isdecimal() or int(self.ubatch) <= 0):
             raise ValueError("LLAMA_ARG_UBATCH must be a positive integer")
@@ -104,13 +107,13 @@ class InferencePolicy:
         plan = os.getenv("PIHARNESS_PLANNED_PROFILE") or None
         low = (plan or os.getenv("PIHARNESS_PROFILE", "")).lower() == "low"
         return cls(plan, low, os.getenv("LLAMA_ARG_UBATCH") or None, os.getenv("LLAMA_ARG_CACHE_RAM") or None,
-                   memory.kv_mode())
+                   memory.kv_mode(), os.getenv("PIHARNESS_SPECULATIVE", "off").lower())
 
     @classmethod
     def saved(cls, state):
         plan = state.get("plan")
         return cls(plan, state.get("low", plan == "low"), state.get("ubatch"), state.get("cache_ram"),
-                   memory.kv_mode(state.get("kv", "q4_0")))
+                   memory.kv_mode(state.get("kv", "q4_0")), state.get("speculative", "off"))
 
     def prompt_cache_mb(self):
         if self.cache_ram is not None:

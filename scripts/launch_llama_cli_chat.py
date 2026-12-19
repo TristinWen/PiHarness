@@ -4,7 +4,7 @@ import subprocess
 
 from piharness import api as platform, hardware, memory, planning
 from piharness.config import ROOT
-from piharness.runtime import llama_executable
+from piharness.runtime import llama_executable, speculative_args
 from piharness.services import selected_models
 
 
@@ -22,6 +22,7 @@ def main() -> int:
         "--ctx-size", str(ctx),
         *platform.llama_memory_args(precision=precision),
         *policy.microbatch_args(headroom),
+        *speculative_args(executable, policy.speculative),
         "--jinja",
         "--color", "on",
         *platform.llama_model_args(model),

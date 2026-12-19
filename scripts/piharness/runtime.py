@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from functools import lru_cache
 import hashlib
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -223,3 +225,32 @@ def llama_executable(name: str) -> Path:
 
 def cuda_llama(model: Path | None = None) -> Path:
     return llama_executable("llama-server.exe")
+
+
+@lru_cache(maxsize=8)
+def _ngram_option(executable, size, modified):
+    """Probe only on explicit opt-in. A replaced binary gets a fresh capability check."""
+    result = subprocess.run([str(executable), "--help"], cwd=config.ROOT, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+                            errors="replace", timeout=15, check=True, creationflags=config.CREATE_NO_WINDOW)
+    option = None
+    for line in result.stdout.splitlines():
+        if line.lstrip().startswith("-"):
+            match = re.search(r"(?<!\S)--(spec-type|speculative-type)(?=[\s=]|$)", line)
+            option = match.group(0) if match else None
+        if option and re.search(r"\bngram-simple\b", line):
+            return option
+    return None
+
+
+def speculative_args(executable, mode):
+    if mode == "off":
+        return []
+    info = Path(executable).stat()
+    try:
+        option = _ngram_option(executable, info.st_size, info.st_mtime_ns)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Cannot check speculative decoding support. Set PIHARNESS_SPECULATIVE=off.") from error
+    if not option:
+        raise RuntimeError("This runtime does not advertise ngram-simple. Set PIHARNESS_SPECULATIVE=off.")
+    return [option, "ngram-simple"]

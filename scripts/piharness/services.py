@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from . import api as platform, hardware, lifecycle, listener, memory, models, planning
+from . import api as platform, hardware, lifecycle, listener, memory, models, planning, runtime
 from .config import ROOT, read_settings, write_settings, write_json
 
 SERVER_URL = f"http://127.0.0.1:{platform.LLAMA_PORT}"
@@ -151,10 +151,11 @@ def benchmark_server(model: Path, projector: Path | None, context: int, *, trial
             cleanup()
 
 
-def _preflight(model, projector):
+def _preflight(model, projector, policy):
     """Check every required file before stopping a verified running server."""
     models.validate_weights(model, projector)
-    return platform.cuda_llama(model)
+    llama = platform.cuda_llama(model)
+    return llama, runtime.speculative_args(llama, policy.speculative)
 
 
 def restart():
@@ -167,7 +168,7 @@ def restart():
                 or not check_listener(int(state["pid"]), projector)):
             raise RuntimeError("Could not verify the current model configuration")
         resume = (planning.InferencePolicy.saved(state), int(state["actual"]), int(state["requested"]))
-        _preflight(model, projector)
+        _preflight(model, projector, resume[0])
         subprocess.run(service_command() + ["-ExpectedProcess", str(state["pid"]), "-Stop"], check=True)
         _wait_for_stop()
         _load(model, projector, resume=resume)
@@ -184,7 +185,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
         automatic = not benchmark_context and (os.getenv("PIHARNESS_AUTO_CTX") == "1" or not os.getenv("CTX_SIZE"))
     mode = policy.plan
     state = platform.LOGS / "listener.json"
-    llama = _preflight(model, projector)
+    llama, decode_args = _preflight(model, projector, policy)
     identity = planning.runtime_identity(model, projector, Path(llama), policy=policy) if Path(llama).is_file() else None
     if healthy():
         if benchmark_context or resume:
@@ -266,7 +267,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
             str(llama), "--model", str(model), "--alias", platform.model_id(model),
             "--host", "127.0.0.1", "--port", str(platform.LLAMA_PORT),
             "--ctx-size", str(ctx), "--parallel", "1",
-            *memory_args, *batch_args, "--jinja", "--ui",
+            *memory_args, *batch_args, *decode_args, "--jinja", "--ui",
             *platform.llama_model_args(model),
         ]
         if projector:

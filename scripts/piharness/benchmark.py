@@ -65,6 +65,7 @@ def runtime_options(args):
 
     return {"gpu_layers": option("--n-gpu-layers"), "fit_target_mb": option("--fit-target"),
             "kv": option("--cache-type-k", "q4_0"),
+            "speculative": option("--spec-type", option("--speculative-type", "off")),
             "ubatch": option("--ubatch-size", os.getenv("LLAMA_ARG_UBATCH", "runtime default"))}
 
 
