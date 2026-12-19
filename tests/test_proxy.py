@@ -77,6 +77,27 @@ class ProxyTests(unittest.TestCase):
             self.assertIs(proxy.compact(messages), messages)
             call.assert_not_called()
 
+    def test_sparse_prefix_reuse_after_bulk_import(self):
+        # The mock counts 64 tokens per turn including overhead. The retained
+        # tail has 33 turns, leaving a checkpoint at message 5504.
+        messages = [{"role": "assistant" if i % 2 else "user", "content": f"{i:05d} " + "话" * 46}
+                    for i in range(5504 + 33 + 320)]
+        with patch.object(proxy, "request_json", return_value="第一批摘要") as generate:
+            initial = proxy.compact(messages[:-320])
+            self.assertEqual(initial[1:], messages[5504:5504 + 33])
+            generate.reset_mock()
+            generate.return_value = "增量摘要"
+            updated = proxy.compact(messages)
+            prompts = [call.args[0][-1]["content"] for call in generate.call_args_list]
+            self.assertIn("第一批摘要", prompts[0])
+            self.assertIn(messages[5504]["content"], prompts[0])
+            self.assertNotIn(messages[0]["content"], "".join(prompts))
+            self.assertEqual(updated[1:], messages[-33:])
+            self.assertIn("增量摘要", updated[0]["content"])
+            generate.reset_mock()
+            self.assertEqual(proxy.compact(messages), updated)
+            generate.assert_not_called()
+
     def test_shrink_summary_to_keep_large_latest_turn(self):
         messages = [{"role": "user", "content": "x" * size} for size in (800, 2400)]
         with patch.object(proxy, "request_json", return_value="memory"):

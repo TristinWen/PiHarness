@@ -227,3 +227,44 @@ class ProxyRuntimeTests(unittest.TestCase):
                 self.model.tokenized.clear()
                 self.assertEqual(self.read_chat(self.submit(history))["messages"], history)
                 self.assertFalse(self.model.tokenized)
+
+    def test_multimodal_upload_keeps_recent_image_out_of_summary_and_tokenizer(self):
+        def image_message(label, pixels):
+            url = "data:image/png;base64," + pixels * 300_000
+            return {"role": "user", "content": [{"type": "text", "text": label},
+                                                {"type": "image_url", "image_url": {"url": url}}]}
+
+        messages = [
+            {"role": "system", "content": "仅供主对话使用的指令"},
+            image_message("第一张图", "A"),
+            {"role": "assistant", "content": "旧答" * 400},
+            image_message("第二张图", "B"),
+        ]
+        chat = self.read_chat(self.submit(messages))
+        self.assertEqual(chat["messages"][0], messages[0])
+        self.assertEqual(chat["messages"][2:], messages[2:])
+        self.assertEqual(len(self.model.summaries), 1)
+        prompt = self.model.summaries[0]["messages"][-1]["content"]
+        self.assertIn("第一张图 [attachment]", prompt)
+        self.assertNotIn(messages[0]["content"], prompt)
+        self.assertNotIn("base64,", prompt)
+        self.assertFalse(any("base64," in text for text in self.model.tokenized))
+
+    def test_same_alias_cannot_reuse_counts_or_memory_after_model_replacement(self):
+        proxy.compact(self.history)
+        self.model.tokenized.clear()
+        proxy.compact(self.history)
+        self.assertFalse(self.model.tokenized)
+        self.assertEqual(len(self.model.summaries), 1)
+        self.model.model.write_bytes(b"replacement")
+        self.model.summary = "另一个模型"
+        self.assertIn(self.model.summary, proxy.compact(self.history)[0]["content"])
+        self.assertIn(self.history[-1]["content"], self.model.tokenized)
+        self.assertEqual(len(self.model.summaries), 2)
+        self.model.model.unlink()
+        for _ in range(2):
+            self.model.tokenized.clear()
+            proxy.compact(self.history)
+            self.assertIn(self.history[-1]["content"], self.model.tokenized)
+        self.assertEqual(len(self.model.summaries), 4)
+        self.assertTrue(all(payload["model"] == "test-model" for payload in self.model.summaries))
