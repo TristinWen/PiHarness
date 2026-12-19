@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import tempfile
 import time
+from statistics import median
+from threading import Event, Thread
 import urllib.request
 
 from . import services as server
@@ -44,34 +46,62 @@ def planned_context(model: Path, projector: Path | None) -> int:
     return auto
 
 
+def sample(model, prompt, limit=64):
+    loaded = time.monotonic()
+    payload = {"model": platform.model_id(model), "max_tokens": limit, "temperature": 0, "stream": True,
+               "messages": [{"role": "user", "content": prompt}]}
+    request = urllib.request.Request(server.API_URL, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    first = None
+    timings = {}
+    with urllib.request.urlopen(request, timeout=120) as response:
+        for line in response:
+            if not line.startswith(b"data: ") or line.strip() == b"data: [DONE]":
+                continue
+            event = json.loads(line[6:])
+            if event.get("error"):
+                raise RuntimeError(str(event["error"]))
+            if not first and any(choice.get("delta", {}).get("content") for choice in event.get("choices", [])):
+                first = time.monotonic()
+            timings.update(event.get("timings") or {})
+    if not first or not timings.get("predicted_per_second"):
+        raise RuntimeError("No generation timings returned by llama-server.")
+    return {"first_token_s": round(first - loaded, 3), "tokens_s": timings["predicted_per_second"],
+            "prompt_tokens_s": timings.get("prompt_per_second")}
+
+
+def summarize(samples):
+    return {key: median(valid) if (valid := [s[key] for s in samples if s.get(key) is not None]) else None
+            for key in ("first_token_s", "tokens_s", "prompt_tokens_s")}
+
+
 def measure(model: Path, projector: Path | None, ctx: int) -> dict:
     if platform.port_open(platform.LLAMA_PORT):
         raise RuntimeError("Stop the existing model before benchmarking.")
+    stop = Event()
+    peak = 0
+    def monitor():
+        from .hardware import gpu_memory
+        nonlocal peak
+        while not stop.is_set():
+            free, total = gpu_memory()
+            peak = max(peak, total - free)
+            stop.wait(.8)
+    worker = Thread(target=monitor, daemon=True)
+    worker.start()
     start = time.monotonic()
     try:
         actual = server.start_selected_server(model, projector, benchmark_context=ctx)
         loaded = time.monotonic()
-        payload = {"model": platform.model_id(model), "max_tokens": 64, "temperature": 0, "stream": True,
-                   "messages": [{"role": "user", "content": "List integers from 1 through 100, in order."}]}
-        request = urllib.request.Request(server.API_URL, json.dumps(payload).encode(), {"Content-Type": "application/json"})
-        first = None
-        timings = {}
-        with urllib.request.urlopen(request, timeout=120) as response:
-            for line in response:
-                if not line.startswith(b"data: ") or line.strip() == b"data: [DONE]":
-                    continue
-                event = json.loads(line[6:])
-                if event.get("error"):
-                    raise RuntimeError(str(event["error"]))
-                if not first and any(choice.get("delta", {}).get("content") for choice in event.get("choices", [])):
-                    first = time.monotonic()
-                timings.update(event.get("timings") or {})
-        if not first or not timings.get("predicted_per_second"):
-            raise RuntimeError("No generation timings returned by llama-server.")
-        return {"context": actual, "startup_s": round(loaded - start, 3), "first_token_s": round(first - loaded, 3),
-                "tokens_s": timings["predicted_per_second"], "prompt_tokens_s": timings.get("prompt_per_second"),
+        prompt = "List integers from 1 through 100, in order."
+        sample(model, prompt, 8)
+        samples = [sample(model, f"Run {n}. {prompt}") for n in range(3)]
+        long = sample(model, "Local context benchmark. " * min(220, actual // 12) + prompt)
+        return {"context": actual, "startup_s": round(loaded - start, 3), **summarize(samples),
+                "samples": samples, "long": long, "peak_vram_mb": peak,
                 "free_vram_mb": platform.gpu_free_memory_mb(), "free_ram_mb": platform.available_system_memory_mb()}
     finally:
+        stop.set()
+        worker.join(timeout=2)
         server.cleanup()
 
 

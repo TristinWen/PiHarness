@@ -89,3 +89,9 @@ class ServerTests(unittest.TestCase):
                 patch.object(server.time, "sleep"), patch.dict(server.os.environ, PIHARNESS_AUTO_CTX="1"):
             self.assertEqual(server.start_selected_server(self.model, None), 4096)
         self.assertEqual(attempts, ["8192", "8192", "8192", "4096"])
+
+    def test_benchmark_median_resists_outlier(self):
+        from piharness.benchmark import summarize
+        samples = [dict(tokens_s=n, first_token_s=1) for n in (5, 6, 300)]
+        self.assertEqual(summarize(samples)["tokens_s"], 6)
+        self.assertIsNone(summarize(samples)["prompt_tokens_s"])
