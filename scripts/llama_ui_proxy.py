@@ -84,11 +84,14 @@ def active_settings() -> tuple[str, int]:
     try:
         with urllib.request.urlopen(UPSTREAM + "/v1/models", timeout=3) as response:
             model = json.load(response)["data"][0]["id"]
+    except (OSError, HTTPException, KeyError, IndexError, TypeError, ValueError):
+        model = "local-gguf"
+    try:
         with urllib.request.urlopen(UPSTREAM + "/props", timeout=3) as response:
             context = int(json.load(response)["default_generation_settings"]["n_ctx"])
-        return model, max(4096, context)
-    except Exception:
-        return "local-gguf", 4096
+    except (OSError, HTTPException, KeyError, TypeError, ValueError):
+        context = 4096
+    return model, context
 
 
 def request_json(messages: list[dict], limit: int) -> str:
@@ -113,13 +116,17 @@ def transcript_text(message: dict) -> str:
 
 def summarize(transcript: str, context: int, limit: int, summary: str = "") -> str:
     # At most four UTF-8 bytes per character, with room for previous memory.
-    batch = max(128, (context - 2 * limit - 256) // 4)
+    room = context - 2 * limit - 256
+    if room < 128:
+        # Let the caller use a bounded excerpt instead of tiny or oversized batches.
+        raise ValueError("Not enough context for a summary batch")
+    batch = room // 4
     start = 0
     while start < len(transcript):
         end = min(len(transcript), start + batch)
         while end < len(transcript):
             candidate = min(len(transcript), end + (end - start))
-            if tokens(transcript[start:candidate]) >= context - 2 * limit - 256:
+            if tokens(transcript[start:candidate]) >= room:
                 break
             end = candidate
         summary = request_json([
@@ -219,18 +226,43 @@ def _shared_summary(older, model, context, limit):
                 del _pending_summaries[key]
 
 
-def compact(messages: list[dict], output: int = 0) -> list[dict]:
+def _output_limit(context: int, *requests) -> int:
+    # The UI uses -1 for automatic generation. Give it the same bounded default
+    # as an omitted limit, unless another alias supplies an explicit cap.
+    explicit = None
+    for value in requests:
+        if value is None:
+            continue
+        if type(value) is not int or value < -1:
+            raise ValueError("Invalid output limit")
+        if value <= 0:
+            continue
+        if explicit is not None and explicit != value:
+            raise ValueError("Conflicting output limits")
+        explicit = value
+    return explicit or max(1, min(4096, context // 4))
+
+
+def _prepare(messages, *requests):
+    if not isinstance(messages, list) or any(not isinstance(m, dict) for m in messages):
+        raise ValueError("Expected a list of messages")
     model, context = active_settings()
+    output = _output_limit(context, *requests)
     marker = _tokenizer.set(model)
     try:
-        return _compact(messages, output, model, context)
+        return _compact(messages, output, model, context), output
     finally:
         _tokenizer.reset(marker)
 
 
+def compact(messages: list[dict], output: int = 0) -> list[dict]:
+    return _prepare(messages, output)[0]
+
+
 def _compact(messages, output, model, context):
-    reserve = min(context // 2, max(output, min(4096, context // 4)))
-    budget = context - reserve - 128
+    budget = context - output - 128
+    if budget <= 0:
+        raise OverflowError("Output limit leaves no input context. Reduce the output limit or increase CTX_SIZE.")
     # Byte fallback bounds ordinary text without a separate HTTP request per turn.
     if sum(estimate(m.get("content", ""), upper=True) + 12 for m in messages) <= budget:
         return messages
@@ -259,7 +291,7 @@ def _compact(messages, output, model, context):
     if used <= available:
         return messages
     if limit < 64 or recent_count == len(conversation):
-        raise OverflowError("System instructions or the latest message exceed the available context. Shorten the input or increase CTX_SIZE.")
+        raise OverflowError("System instructions or the latest message exceed the available context. Shorten the input, reduce the output limit or increase CTX_SIZE.")
     older, recent = conversation[:-recent_count], conversation[-recent_count:]
     summary = _shared_summary(older, model, context, limit)
     memory = {"role": "system", "content": "Compressed earlier conversation memory:\n" + summary}
@@ -296,7 +328,14 @@ class Proxy(BaseHTTPRequestHandler):
         if self.command == "POST" and self.path.startswith("/v1/chat/completions") and body:
             try:
                 payload = json.loads(body)
-                payload["messages"] = compact(payload.get("messages", []), int(payload.get("max_tokens") or 0))
+                if not isinstance(payload, dict):
+                    raise ValueError("Expected a chat request")
+                # Forward a single limit so the server cannot pick a different
+                # alias or default than the one used to fit the input.
+                payload["messages"], payload["max_tokens"] = _prepare(
+                    payload.get("messages", []), payload.get("max_tokens"),
+                    payload.pop("max_completion_tokens", None), payload.pop("n_predict", None),
+                )
                 payload.setdefault("chat_template_kwargs", {})["enable_thinking"] = False
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             except OverflowError as error:
