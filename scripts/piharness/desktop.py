@@ -93,9 +93,14 @@ class Center(tk.Tk):
         self.snapshot = None
         self.status = tk.StringVar()
         self.build_views(0)
-        self.after(80, self.drain)
-        if monitor:
-            self.after(50, self.poll_status)
+        self.drain_timer = self.after(80, self.drain)
+        self.monitor_timer = self.after(50, self.poll_status) if monitor else None
+
+    def destroy(self):
+        for timer in (self.drain_timer, self.monitor_timer):
+            if timer:
+                self.after_cancel(timer)
+        super().destroy()
 
     def tr(self, message, *args):
         return translate(self.language, message, *args)
@@ -241,7 +246,7 @@ class Center(tk.Tk):
         except Empty:
             pass
         finally:
-            self.after(80, self.drain)
+            self.drain_timer = self.after(80, self.drain)
 
     def build_launch(self):
         page = self.pages[0]
@@ -544,7 +549,7 @@ class Center(tk.Tk):
                     self.records()
                 if code:
                     self.status.set(self.tr("{} 已退出，退出码 {}。请检查运行日志。", MODES[mode][0], code))
-        self.after(4500, self.poll_status)
+        self.monitor_timer = self.after(4500, self.poll_status)
 
     def update_status(self, data):
         self.snapshot = data
