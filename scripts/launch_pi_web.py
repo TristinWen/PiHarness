@@ -55,23 +55,16 @@ def ready() -> bool:
 
 def stop_existing_pi_web() -> None:
     """Stop only a Pi Web/Next.js listener on the configured local port."""
-    if os.name != "nt" or not ready():
+    if os.name != "nt" or not restore.port_open(restore.PI_WEB_PORT):
         return
-    script = (
-        f"$c=Get-NetTCPConnection -LocalPort {restore.PI_WEB_PORT} -State Listen -ErrorAction SilentlyContinue | "
-        "Select-Object -First 1; if(-not $c){exit 0}; "
-        "$p=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $c.OwningProcess); "
-        "$cmd=[string]$p.CommandLine; "
-        "if($p.Name -ne 'node.exe' -or ($cmd -notmatch 'pi-web|next-server')){exit 42}; "
-        "Stop-Process -Id $c.OwningProcess -Force"
-    )
-    result = subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-Command", script])
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                             str(ROOT / "scripts" / "service.ps1"), "-Port", str(restore.PI_WEB_PORT), "-Stop"])
     if result.returncode == 42:
         raise RuntimeError(f"Port {restore.PI_WEB_PORT} belongs to another program; refusing to stop it.")
     if result.returncode != 0:
         raise RuntimeError("Unable to stop the existing Pi Web process safely.")
     for _ in range(30):
-        if not ready():
+        if not restore.port_open(restore.PI_WEB_PORT):
             return
         time.sleep(0.1)
     raise RuntimeError("The previous Pi Web process did not stop.")

@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
-$root = 'D:\Softwares\PiHarness'
+$root = Split-Path -Parent $PSScriptRoot
 $data = Join-Path $root '.local\pi-data-bonsai'
-$envFile = 'C:\Users\HP\.config\pi-web\env'
+$envFile = Join-Path $env:USERPROFILE '.config\pi-web\env'
 
 # Preserve Pi Web authentication, but never import the legacy PATH or data dir.
 if (Test-Path -LiteralPath $envFile) {
