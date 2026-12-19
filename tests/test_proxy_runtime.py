@@ -39,7 +39,12 @@ class LocalModel(BaseHTTPRequestHandler):
     def do_POST(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/tokenize":
-            self.send_json({"tokens": [1] * len(payload["content"])})
+            self.server.tokenized.append(payload["content"])
+            if self.server.token_error:
+                status, data = self.server.token_error
+                self.send_json(data, status)
+            else:
+                self.send_json({"tokens": [1] * len(payload["content"])})
         elif self.path != "/v1/chat/completions":
             self.send_error(404)
         elif payload.get("stream") is False:
@@ -83,6 +88,7 @@ class ProxyRuntimeTests(unittest.TestCase):
         model.context = 4096
         model.summary = "旧对话摘要"
         model.summaries, model.chats = [], []
+        model.tokenized, model.token_error = [], None
         model.started, model.release = Event(), Event()
         model.release.set()
         self.enterContext(patch.object(proxy, "UPSTREAM", f"http://127.0.0.1:{model.server_port}"))
@@ -183,3 +189,20 @@ class ProxyRuntimeTests(unittest.TestCase):
         self.assertEqual(payload["messages"][1:], messages[1:])
         self.assertIn(self.model.summary, payload["messages"][0]["content"])
         self.assertNotIn("工具定义", repr(self.model.summaries))
+
+    def test_tokenizer_failure_is_scoped_to_one_request_and_never_cached(self):
+        for run, error in enumerate(((503, {}), (200, {"tokens": []}), (200, {"tokens": [None]}))):
+            with self.subTest(error=error):
+                history = [{"role": "user", "content": f"{run}:{i}" + "字" * 477} for i in range(3)]
+                self.model.tokenized.clear()
+                self.model.token_error = error
+                degraded = self.read_chat(self.submit(history))
+                self.assertEqual(self.model.tokenized, [history[-1]["content"]])
+                self.assertIn(self.model.summary, degraded["messages"][0]["content"])
+                self.model.token_error = None
+                self.model.tokenized.clear()
+                self.assertEqual(self.read_chat(self.submit(history))["messages"], history)
+                self.assertEqual(self.model.tokenized, [m["content"] for m in reversed(history)])
+                self.model.tokenized.clear()
+                self.assertEqual(self.read_chat(self.submit(history))["messages"], history)
+                self.assertFalse(self.model.tokenized)

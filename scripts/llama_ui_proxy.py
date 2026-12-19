@@ -74,7 +74,8 @@ def _count(text):
                                      {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=3) as response:
         ids = json.load(response)["tokens"]
-        if not isinstance(ids, list) or (text and not ids):
+        if (not isinstance(ids, list) or (text and not ids)
+                or any(type(token) is not int or token < 0 for token in ids)):
             raise ValueError("Invalid tokenizer response")
         return len(ids)
 
