@@ -476,9 +476,6 @@ def valid_zip(path: Path, required_name: str | None = None) -> bool:
 
 def find_node_runtime() -> tuple[Path, Path] | None:
     candidates = list(NODE_DIR.glob("**/node.exe")) if NODE_DIR.exists() else []
-    global_node = command("node.exe")
-    if global_node:
-        candidates.append(global_node)
     for node in candidates:
         npm = node.parent / "npm.cmd"
         npm_cli = node.parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
