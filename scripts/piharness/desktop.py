@@ -1,14 +1,14 @@
 """Native Windows control center. All Tk calls run on the main thread."""
 from pathlib import Path
 from queue import Empty, Queue
-from threading import Event, Thread
+from threading import Event
 import json
 import os
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 import webbrowser
 
-from . import maintenance, sessions, config, desktop_runtime as backend, models
+from . import tasks, maintenance, sessions, config, desktop_runtime as backend, models
 from .i18n import translate
 from .knowledge import folder_files, excerpts, Library, EXTENSIONS
 from .launcher import LaunchPlan, MODES
@@ -94,12 +94,17 @@ class Center(tk.Tk):
         self.history = []
         self.snapshot = None
         self.status = tk.StringVar()
+        self.auto_refresh = tk.BooleanVar(value=self.prefs.get("auto_refresh") == "1")
+        self.auto_update = tk.BooleanVar(value=self.prefs.get("auto_update") == "1")
         self.build_views(0)
+        if monitor and self.auto_update.get():
+            self.submit("update", maintenance.check_updates, self.notify_update)
         self.drain_timer = self.after(80, self.drain)
         self.monitor_timer = self.after(50, self.poll_status) if monitor else None
+        self.refresh_timer = self.after(60000, self.refresh_registered) if monitor else None
 
     def destroy(self):
-        for timer in (self.drain_timer, self.monitor_timer):
+        for timer in (self.drain_timer, self.monitor_timer, self.refresh_timer):
             if timer:
                 self.after_cancel(timer)
         super().destroy()
@@ -229,13 +234,7 @@ class Center(tk.Tk):
         self.busy.add(key)
         if notice:
             self.status.set(notice)
-        def worker():
-            try:
-                value = work()
-                self.events.put((key, done, value, None))
-            except Exception as exc:
-                self.events.put((key, done, None, exc))
-        Thread(target=worker, daemon=True).start()
+        tasks.start(self.events, key, work, done, retries=int(key in {"monitor", "update", "diagnose"}))
 
     def drain(self):
         try:
@@ -245,6 +244,9 @@ class Center(tk.Tk):
                     done(value)
                     continue
                 self.busy.discard(key)
+                if isinstance(error, InterruptedError):
+                    self.status.set(self.tr("任务已取消"))
+                    continue
                 if error:
                     self.status.set(self.tr(str(error))[:90])
                     if key != "monitor":
@@ -381,6 +383,7 @@ class Center(tk.Tk):
         self.prefs = dict(workspace=str(self.workspace), model=str(self.selected_path(self.model, self.models) or ""),
                           vision=str(self.selected_path(self.vision, self.projector_paths) or ""), mode=self.mode.get(),
                           language=self.language, profile=self.profile_id(), context=self.ctx.get().strip())
+        self.prefs.update(auto_refresh=str(int(self.auto_refresh.get())), auto_update=str(int(self.auto_update.get())))
         self.prefs.update(history)
         if self.prefs["model"]:
             self.prefs["ctx:" + self.prefs["model"]] = self.prefs["context"]
@@ -415,6 +418,7 @@ class Center(tk.Tk):
         options.pack(side="left", padx=6)
         menu = tk.Menu(options, tearoff=False)
         options.configure(menu=menu)
+        menu.add_checkbutton(label=self.tr("每分钟检查已导入文件"), variable=self.auto_refresh, command=self.remember)
         for title, action in [("导入目录", self.add_folder), ("切换或新建库", self.choose_library),
                               ("重复文档", self.duplicates), ("取消任务", self.cancel.set)]:
             menu.add_command(label=self.tr(title), command=action)
@@ -513,6 +517,20 @@ class Center(tk.Tk):
                 return messagebox.showerror(self.tr("操作失败"), str(error))
             self.clear_results()
             self.load_docs()
+
+    def refresh_registered(self):
+        self.refresh_timer = self.after(60000, self.refresh_registered)
+        if not self.auto_refresh.get() or "library" in self.busy or not self.library.path.is_file():
+            return
+        library = self.library
+        def done(rows):
+            if any(row.get("status") == "updated" for row in rows):
+                self.load_docs()
+                self.status.set(self.tr("索引已更新"))
+            failures = sum("error" in row for row in rows)
+            if failures:
+                self.status.set(self.tr("刷新失败的文件数 {}", failures))
+        self.submit("library", lambda: library.refresh(cancelled=self.cancel.is_set), done)
 
     def refresh_docs(self):
         self.submit("library", lambda: self.library.refresh(cancelled=self.cancel.is_set), self.changed, self.tr("正在检查源文件变化…"))
@@ -616,6 +634,7 @@ class Center(tk.Tk):
         menu = tk.Menu(options, tearoff=False)
         options.configure(menu=menu)
         options.pack(side="right")
+        menu.add_checkbutton(label=self.tr("启动时检查 GitHub 更新"), variable=self.auto_update, command=self.remember)
         for title, action in [("导出诊断", self.export_report), ("备份偏好", self.backup),
                               ("恢复偏好", self.restore), ("检查更新", self.check_updates)]:
             menu.add_command(label=self.tr(title), command=action)
@@ -656,6 +675,13 @@ class Center(tk.Tk):
         self.sidebar.destroy()
         self.content.destroy()
         self.build_views(2)
+
+    def notify_update(self, versions):
+        current, latest = versions
+        if current == "Git":
+            self.status.set(self.tr("最新版本 {}", latest))
+        elif maintenance.newer(current, latest):
+            messagebox.showinfo(self.tr("检查更新"), self.tr("最新版本 {}", latest))
 
     def check_updates(self):
         def show(versions):

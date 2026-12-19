@@ -37,3 +37,9 @@ def check_updates():
     file = config.ROOT / "VERSION.txt"
     current = file.read_text("utf8").splitlines()[0] if file.is_file() else "Git"
     return current, tag
+
+
+def newer(current, latest):
+    def version(tag):
+        return tuple(map(int, tag.lstrip("v").split("-")[0].split(".")))
+    return version(latest) > version(current)

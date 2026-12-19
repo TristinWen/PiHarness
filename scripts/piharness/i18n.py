@@ -1,5 +1,9 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
+    "每分钟检查已导入文件": "Check indexed files every minute",
+    "启动时检查 GitHub 更新": "Check GitHub for updates at startup", "任务已取消": "Task cancelled",
+    "索引已更新": "Index updated", "刷新失败的文件数 {}": "Files that failed to refresh: {}",
+    "最新版本 {}": "Latest release {}",
     "维护 ▾": "Tools ▾", "导出诊断": "Export report", "备份偏好": "Back up preferences",
     "恢复偏好": "Restore preferences", "检查更新": "Check for updates",
     "当前 {} · 最新 {}。打开发布页面？": "Installed {} · Latest {}. Open releases?",

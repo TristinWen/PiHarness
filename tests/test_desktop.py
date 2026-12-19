@@ -163,3 +163,13 @@ class DesktopTests(unittest.TestCase):
         self.assertNotIn("private", backup.read_text())
         self.assertEqual(maintenance.restore(backup, {"workspace": "current"}),
                          {"workspace": "current", "language": "en"})
+
+    def test_transient_read_retries(self):
+        from piharness import tasks
+        from queue import Queue
+        from unittest.mock import Mock
+        queue = Queue()
+        work = Mock(side_effect=[OSError(), 42])
+        tasks.start(queue, "monitor", work, None, retries=1)
+        self.assertEqual(queue.get(timeout=5)[2:], (42, None))
+        self.assertEqual(work.call_count, 2)
