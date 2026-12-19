@@ -91,6 +91,7 @@ class Center(tk.Tk):
         self.generation = 0
         self.children_running = []
         self.language = "en" if self.prefs.get("language") == "en" else "zh"
+        self.history = []
         self.snapshot = None
         self.status = tk.StringVar()
         self.build_views(0)
@@ -599,6 +600,10 @@ class Center(tk.Tk):
             self.listeners[port] = (state, open_btn, stop)
             for btn in (stop, open_btn):
                 btn.configure(state="disabled")
+        self.sensors = label(page, "", 10, TEAL, True)
+        self.sensors.pack(fill="x", pady=6)
+        self.chart = tk.Canvas(page, height=55, bg=WHITE, highlightthickness=0)
+        self.chart.pack(fill="x")
         panel = card(page, fill="both", expand=True, pady=(14, 0))
         tools = row(panel, pady=(0, 12))
         label(tools, self.tr("环境诊断"), 12, bold=True).pack(side="left")
@@ -642,7 +647,24 @@ class Center(tk.Tk):
         self.monitor_timer = self.after(4500 if self.winfo_viewable() else 20000, self.poll_status)
 
     def update_status(self, data):
+        if data is not self.snapshot:
+            self.history = (self.history + [data])[-80:]
         self.snapshot = data
+        details = data.get("sensors", [])
+        info = "CPU {}%".format(data.get("cpu") if data.get("cpu") is not None else "—")
+        if len(details) == 3:
+            info += "    GPU {}%    {}°C    {} W".format(*details)
+        self.sensors.configure(text=info + "    " + data.get("stats", ""))
+        self.chart.delete("all")
+        for i, (key, color) in enumerate([("gpu", TEAL), ("ram", "#5563cc")]):
+            self.chart.create_text(32, 16 + 22 * i, text=["VRAM", "RAM"][i], fill=color)
+            points = []
+            for n, sample in enumerate(self.history):
+                free, total = sample[key]
+                points.extend((72 + n * (max(400, self.chart.winfo_width()) - 80) / 80,
+                               50 - 45 * (1 - free / total) if total else 50))
+            if len(points) >= 4:
+                self.chart.create_line(*points, fill=color, width=2)
         for key, (bar, value) in self.meters.items():
             free, total = data[key]
             bar.delete("all")

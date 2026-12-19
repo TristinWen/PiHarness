@@ -58,7 +58,7 @@ class HardwareTests(unittest.TestCase):
             run.return_value.stdout = "3072, 8192\n128, 4096\n"
             self.assertEqual(hardware.gpu_memory(), (3072, 8192))
             run.assert_called_once()
-            self.assertIn("--query-gpu=memory.free,memory.total", run.call_args.args[0])
+            self.assertIn("--query-gpu=memory.free,memory.total,utilization.gpu,temperature.gpu,power.draw", run.call_args.args[0])
 
     def test_gpu_memory_without_readings(self):
         with patch.object(hardware.subprocess, "run") as run:

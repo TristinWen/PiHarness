@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import config, hardware, runtime, services
+from . import telemetry, config, hardware, runtime, services
 from .launcher import LaunchPlan
 from .i18n import translate
 
@@ -26,11 +26,13 @@ def save(data):
 
 def snapshot():
     with ThreadPoolExecutor(max_workers=4) as pool:
-        gpu = pool.submit(hardware.gpu_memory)
+        gpu = pool.submit(hardware.gpu_sample)
         ports = dict(zip(PORTS, pool.map(runtime.port_open, PORTS)))
         model, active = services.active_state() if ports[config.LLAMA_PORT] else (None, None)
-        return {"ports": ports, "model": model, "active": active,
-                "gpu": gpu.result(), "ram": hardware.system_memory()}
+        memory, sensors = gpu.result()
+        return {"cpu": telemetry.cpu(), "sensors": sensors, "stats": telemetry.server_stats(active),
+                "ports": ports, "model": model, "active": active,
+                "gpu": memory, "ram": hardware.system_memory()}
 
 
 def launch_environment(plan: LaunchPlan, workspace: Path, profile: str, context: str):

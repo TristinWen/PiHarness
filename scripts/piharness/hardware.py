@@ -7,17 +7,21 @@ import subprocess
 from .config import CREATE_NO_WINDOW
 
 
-def gpu_memory() -> tuple[int, int]:
+def gpu_sample():
     """Return free and total MiB for the first GPU in a single sample."""
     try:
         result = subprocess.run(
-            ["nvidia-smi.exe", "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
+            ["nvidia-smi.exe", "--query-gpu=memory.free,memory.total,utilization.gpu,temperature.gpu,power.draw", "--format=csv,noheader,nounits"],
             check=True, capture_output=True, text=True, timeout=10, creationflags=CREATE_NO_WINDOW,
         )
-        free, total = result.stdout.splitlines()[0].split(",")
-        return int(free), int(total)
+        free, total, *details = result.stdout.splitlines()[0].split(",")
+        return (int(free), int(total)), [v.strip() for v in details]
     except (OSError, ValueError, subprocess.SubprocessError, IndexError):
-        return 0, 0
+        return (0, 0), []
+
+
+def gpu_memory():
+    return gpu_sample()[0]
 
 
 def system_memory() -> tuple[int, int]:

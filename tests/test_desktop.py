@@ -32,7 +32,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_monitor_reads_properties_once(self):
         with patch.object(backend.runtime, "port_open", return_value=True), \
-                patch.object(backend.hardware, "gpu_memory", return_value=(1, 2)), \
+                patch.object(backend.hardware, "gpu_sample", return_value=((1, 2), [])), \
                 patch.object(backend.services, "active_state", return_value=("demo", (True, 8192))) as state:
             self.assertEqual(backend.snapshot()["active"], (True, 8192))
             state.assert_called_once()
