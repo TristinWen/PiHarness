@@ -292,6 +292,15 @@ class BonsaiConfigurationTests(unittest.TestCase):
                 launch_pi.configure(Path("demo.gguf"), None, 4096)
             self.assertEqual(settings.read_text(), "{")
 
+    def test_workspace_isolation(self):
+        with patch.dict("os.environ", PIHARNESS_WORKSPACE=str(restore.MODELS)):
+            self.assertEqual(restore.pi_workspace(), restore.MODELS)
+            self.assertNotEqual(restore.pi_data_dir(), restore.PI_DATA)
+            self.assertEqual(restore.pi_data_dir().parent, restore.LOCAL / "workspaces")
+        with patch.dict("os.environ", PIHARNESS_WORKSPACE=str(restore.MODELS / "missing")):
+            with self.assertRaises(ValueError):
+                restore.pi_workspace()
+
     def test_small_context_keeps_room_for_answers(self):
         with patch.object(restore, "PI_DATA", restore.MODELS), patch.object(launch_pi, "git_bash", return_value="bash"):
             for ctx, budget in [(4096, 512), (49152, 1024)]:

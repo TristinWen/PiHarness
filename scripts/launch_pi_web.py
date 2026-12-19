@@ -76,7 +76,7 @@ def stop_existing_pi_web() -> None:
 def start_web(data: Path, *, open_browser: bool) -> None:
     env = os.environ.copy()
     env["PI_CODING_AGENT_DIR"] = str(data)
-    env["PIHARNESS_ROOT"] = str(ROOT)
+    env["PIHARNESS_ROOT"] = str(restore.pi_workspace())
     env["PI_WEB_NO_OPEN"] = "1"
     # Keep long-running coding sessions alive; PiHarness owns the local server lifecycle.
     env["PI_WEB_IDLE_TIMEOUT_MS"] = "0"
@@ -115,9 +115,10 @@ def main() -> None:
     if "--web-only" in sys.argv[1:]:
         # Windows logon startup must not select/load a model or inherit the old
         # global pi-web install's workspace and PATH.
-        start_web(restore.PI_DATA, open_browser=False)
+        start_web(restore.pi_data_dir(), open_browser=False)
         return
 
+    restore.pi_workspace()
     restore.ensure_python_dependencies()
     model, projector = selected_models()
     context_window = start_selected_server(model, projector)

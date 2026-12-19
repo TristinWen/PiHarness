@@ -63,7 +63,7 @@ def save_config(path: Path, value: dict) -> None:
 
 
 def configure(model: Path, projector: Path | None, context_window: int) -> Path:
-    data = restore.PI_DATA
+    data = restore.pi_data_dir()
     data.mkdir(parents=True, exist_ok=True)
     settings_path = data / "settings.json"
     models_path = data / "models.json"
@@ -153,6 +153,10 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
             items = [*items, *settings[key]]
         settings[key] = items
     merged = settings | previous_settings
+    for key in ("shellPath", "sessionDir"):
+        if isinstance(merged[key], str) and not Path(merged[key]).exists() and Path(merged[key]).is_absolute():
+            if key == "shellPath" or Path(merged[key]).parts[-2:] == ("pi-data-bonsai", "sessions"):
+                merged[key] = settings[key]
     for key in ("defaultProvider", "defaultModel", "extensions", "skills", "packages"):
         merged[key] = settings[key]
     previous_compaction = previous_settings.get("compaction", {})
@@ -194,6 +198,7 @@ def main() -> None:
     pi = restore.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
     if not pi.is_file():
         raise RuntimeError(f"Pi Agent is not installed. Run {ROOT / 'install_pi.bat'} once, then retry.")
+    restore.pi_workspace()
     restore.ensure_python_dependencies()
     model, projector = selected_models()
     context_window = start_selected_server(model, projector)
@@ -204,7 +209,7 @@ def main() -> None:
         raise
     env = os.environ.copy()
     env["PI_CODING_AGENT_DIR"] = str(data)
-    env["PIHARNESS_ROOT"] = str(ROOT)
+    env["PIHARNESS_ROOT"] = str(restore.pi_workspace())
     node_runtime = restore.find_node_runtime()
     if not node_runtime:
         raise RuntimeError("A complete portable Node.js runtime is required. Run install_pi.bat to repair it.")
@@ -215,7 +220,7 @@ def main() -> None:
     print(f"[OK] Node.js: {node}")
     print(f"[OK] Local model: {model.name} ({context_window} token context)")
     print("Pi runs in the current PiHarness workspace. Use /model to verify the local model.")
-    raise SystemExit(subprocess.call(restore.native_command([pi, "--provider", "piharness", "--model", restore.model_id(model)]), cwd=ROOT, env=env))
+    raise SystemExit(subprocess.call(restore.native_command([pi, "--provider", "piharness", "--model", restore.model_id(model)]), cwd=restore.pi_workspace(), env=env))
 
 
 if __name__ == "__main__":

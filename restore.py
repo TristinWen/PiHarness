@@ -43,6 +43,24 @@ PI_WEB_PORT = 30141
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
+def pi_workspace() -> Path:
+    selected = os.getenv("PIHARNESS_WORKSPACE")
+    if not selected:
+        return ROOT
+    folder = Path(selected).expanduser().resolve()
+    if not folder.is_dir():
+        raise ValueError(f"PIHARNESS_WORKSPACE must be an existing directory: {folder}")
+    return folder
+
+
+def pi_data_dir() -> Path:
+    folder = pi_workspace()
+    if folder == ROOT:
+        return PI_DATA
+    key = hashlib.sha256(os.path.normcase(str(folder)).encode()).hexdigest()[:20]
+    return LOCAL / "workspaces" / key
+
+
 def native_command(args: list[str | Path]) -> list[str]:
     command_line = list(map(str, args))
     if os.name == "nt" and command_line[0].lower().endswith((".cmd", ".bat")):
