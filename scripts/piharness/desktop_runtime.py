@@ -1,12 +1,10 @@
 """Non-UI operations for the desktop controller."""
 from concurrent.futures import ThreadPoolExecutor
 import http.client
-import json
 import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 
 from . import config, hardware, runtime, services
 from .launcher import LaunchPlan
@@ -19,18 +17,11 @@ PORTS = {18080: "llama-server", 18081: "Llama Web", 30141: "Pi Web"}
 
 
 def settings():
-    try:
-        data = json.loads(PREFERENCES.read_text("utf8"))
-        return {k: v for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return {k: v for k, v in config.read_settings(PREFERENCES).items() if isinstance(v, str)}
 
 
 def save(data):
-    PREFERENCES.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=PREFERENCES.parent, mode="w", delete=False) as temp:
-        json.dump(data, temp, indent=2)
-    Path(temp.name).replace(PREFERENCES)
+    config.write_settings(PREFERENCES, data)
 
 
 def snapshot():
@@ -43,16 +34,9 @@ def snapshot():
 
 
 def launch_environment(plan: LaunchPlan, workspace: Path, profile: str, context: str):
-    if not workspace.is_dir():
-        raise ValueError("请选择已有工作目录")
     env = plan.environment()
-    env["PIHARNESS_WORKSPACE"] = str(workspace.resolve())
-    env["PIHARNESS_PROFILE"] = profile if profile in PROFILES.values() else PROFILES[profile]
     env.pop("CTX_SIZE", None)
-    if context:
-        if not context.isdecimal() or not 4096 <= int(context) <= config.MAX_CONTEXT_SIZE:
-            raise ValueError("上下文请输入 4096 到 262144 之间的整数，或留空自动选择")
-        env["CTX_SIZE"] = context
+    env.update(config.launch_options(workspace, PROFILES.get(profile, profile), context))
     return env
 
 

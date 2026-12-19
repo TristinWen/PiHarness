@@ -48,3 +48,38 @@ def pi_data_dir(workspace: Path | None = None) -> Path:
         return PI_DATA
     key = hashlib.sha256(os.path.normcase(str(folder)).encode()).hexdigest()[:20]
     return LOCAL / "workspaces" / key
+
+
+def read_settings(path: Path):
+    import json
+    try:
+        data = json.loads(path.read_text("utf8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    if "schema" not in data:
+        return data
+    if data["schema"] != 1 or not isinstance(data.get("settings"), dict):
+        raise ValueError("Unsupported settings version")
+    return data["settings"]
+
+
+def write_settings(path: Path, settings):
+    import json
+    import tempfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False, encoding="utf8") as temp:
+        json.dump({"schema": 1, "settings": settings}, temp, indent=2)
+    Path(temp.name).replace(path)
+
+
+def launch_options(workspace, profile, context):
+    if not workspace.is_dir():
+        raise ValueError("请选择已有工作目录")
+    result = {"PIHARNESS_WORKSPACE": str(workspace.resolve()), "PIHARNESS_PROFILE": profile}
+    if context:
+        if not context.isdecimal() or not 4096 <= int(context) <= MAX_CONTEXT_SIZE:
+            raise ValueError("上下文请输入 4096 到 262144 之间的整数，或留空自动选择")
+        result["CTX_SIZE"] = context
+    return result

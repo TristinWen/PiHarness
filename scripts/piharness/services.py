@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from . import api as platform
-from .config import ROOT
+from .config import ROOT, read_settings, write_settings
 
 SERVER_URL = f"http://127.0.0.1:{platform.LLAMA_PORT}"
 API_URL = SERVER_URL + "/v1/chat/completions"
@@ -95,6 +95,17 @@ def stop_owned_server() -> None:
     raise RuntimeError("The previous llama-server did not stop.")
 
 
+def fit_cache(model, projector, binary, context):
+    import hashlib
+    files = []
+    for path in (model, projector, Path(binary)):
+        if path:
+            stat = path.stat()
+            files.append((str(path.resolve()), stat.st_size, stat.st_mtime_ns))
+    key = hashlib.sha256(json.dumps([files, context]).encode()).hexdigest()[:24]
+    return platform.LOGS.parent / "fits" / (key + ".json")
+
+
 def start_selected_server(model: Path, projector: Path | None, *, benchmark_context: int | None = None) -> int:
     global server_process
     server_process = None
@@ -145,6 +156,14 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
             platform.GPU_FIT_FALLBACK_TARGET_MB,
         ),
     ]
+    cache = None
+    if not benchmark_context and Path(llama).is_file():
+        try:
+            cache = fit_cache(model, projector, llama, ctx)
+            preferred = read_settings(cache).get("profile")
+            profiles.sort(key=lambda row: row[0] != preferred)
+        except (OSError, ValueError):
+            cache = None
     requested = ctx
     if automatic and ctx > 4096:
         profiles.append(("smaller context", platform.llama_memory_args(2560), 2560))
@@ -188,6 +207,11 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None) -
                 if not check_listener(server_process.pid, projector):
                     raise RuntimeError("Unexpected llama-server process or vision projector.")
                 if not benchmark_context:
+                    if cache and ctx == requested:
+                        try:
+                            write_settings(cache, {"profile": label, "context": ctx})
+                        except OSError:
+                            print("[WARN] Could not save load profile")
                     state.write_text(json.dumps({"pid": server_process.pid, "requested": requested, "actual": ctx}), "utf8")
                 server_log.close()
                 return ctx

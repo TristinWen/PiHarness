@@ -382,3 +382,15 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfigMigrationTests(unittest.TestCase):
+    def test_legacy_upgrade_and_future_version_guard(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "prefs.json"
+            path.write_text('{"language":"en"}')
+            config.write_settings(path, config.read_settings(path))
+            self.assertEqual(config.read_settings(path), {"language": "en"})
+            path.write_text('{"schema":99}')
+            with self.assertRaises(ValueError):
+                config.read_settings(path)
