@@ -112,6 +112,7 @@ def _model_identity(alias, path):
 
 
 def active_settings(*, with_identity=False):
+    _check_client()
     try:
         with urllib.request.urlopen(UPSTREAM + "/v1/models", timeout=3) as response:
             model = json.load(response)["data"][0]["id"]
@@ -119,6 +120,7 @@ def active_settings(*, with_identity=False):
                 raise ValueError("Missing model alias")
     except (OSError, HTTPException, KeyError, IndexError, TypeError, ValueError):
         model = ""
+    _check_client()
     try:
         with urllib.request.urlopen(UPSTREAM + "/props", timeout=3) as response:
             props = json.load(response)
@@ -126,6 +128,7 @@ def active_settings(*, with_identity=False):
             path = props.get("model_path")
     except (OSError, HTTPException, KeyError, TypeError, ValueError):
         context, path = 4096, None
+    _check_client()
     settings = (model or "local-gguf", context)
     if with_identity:
         return (*settings, _model_identity(model, path))
@@ -183,6 +186,8 @@ def _summary_keys(older: list[dict], model: str, context: int, limit: int) -> di
     encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
     keys = {}
     for count, message in enumerate(older, 1):
+        if count % 128 == 0:
+            _check_client()
         if count > 1:
             digest.update(b",")
         digest.update(encoder.encode(message).encode("utf8"))
@@ -273,7 +278,7 @@ def _shared_summary(older, model, context, limit):
                 del _pending_summaries[key]
 
 
-def _output_limit(context: int, *requests) -> int:
+def _requested_output(*requests) -> int | None:
     # The UI uses -1 for automatic generation. Give it the same bounded default
     # as an omitted limit, unless another alias supplies an explicit cap.
     explicit = None
@@ -287,16 +292,33 @@ def _output_limit(context: int, *requests) -> int:
         if explicit is not None and explicit != value:
             raise ValueError("Conflicting output limits")
         explicit = value
-    return explicit or max(1, min(4096, context // 4))
+    return explicit
+
+
+def _validate_messages(messages):
+    if not isinstance(messages, list):
+        raise ValueError("Expected a list of messages")
+    for count, message in enumerate(messages, 1):
+        if count % 128 == 0:
+            _check_client()
+        if not isinstance(message, dict) or not isinstance(message.get("role"), str):
+            raise ValueError("Expected a message with a role")
+        content = message.get("content")
+        if isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict) or not isinstance(part.get("type"), str):
+                    raise ValueError("Expected a typed content part")
+                if part["type"] == "text" and not isinstance(part.get("text"), str):
+                    raise ValueError("Expected text in a text part")
 
 
 def _prepare(messages, *requests):
-    if not isinstance(messages, list) or any(not isinstance(m, dict) for m in messages):
-        raise ValueError("Expected a list of messages")
+    explicit = _requested_output(*requests)
+    _validate_messages(messages)
     model, context, *identity = active_settings(with_identity=True)
     # Two-field settings providers supply their own stable model ID.
     cache_key = identity[0] if identity else (model if model != "local-gguf" else "")
-    output = _output_limit(context, *requests)
+    output = explicit or max(1, min(4096, context // 4))
     alias = _model_alias.set(model)
     marker = _tokenizer.set(cache_key)
     failure = _tokenizer_failed.set(False)
@@ -317,7 +339,14 @@ def _compact(messages, output, model, context):
     if budget <= 0:
         raise OverflowError("Output limit leaves no input context. Reduce the output limit or increase CTX_SIZE.")
     # Byte fallback bounds ordinary text without a separate HTTP request per turn.
-    if sum(estimate(m.get("content", ""), upper=True) + 12 for m in messages) <= budget:
+    upper = 0
+    for count, message in enumerate(messages, 1):
+        if count % 128 == 0:
+            _check_client()
+        upper += estimate(message.get("content", ""), upper=True) + 12
+        if upper > budget:
+            break
+    else:
         return messages
     system, conversation = [], []
     available = budget
@@ -334,6 +363,8 @@ def _compact(messages, output, model, context):
     limit = max(64, min(SUMMARY_MAX, available // 4))
     keep = min(KEEP_RECENT, available - limit - 64)
     for count, message in enumerate(reversed(conversation), 1):
+        if count % 128 == 0:
+            _check_client()
         used += estimate(message.get("content", "")) + 12
         if count == 1:
             limit = min(limit, available - used - 64)
@@ -370,34 +401,63 @@ class Proxy(BaseHTTPRequestHandler):
         finally:
             _disconnected.reset(marker)
 
+    def _read_body(self):
+        lengths = self.headers.get_all("Content-Length", [])
+        if not lengths:
+            return None
+        value = lengths[0].strip(" \t")
+        if len(lengths) != 1 or not value.isascii() or not value.isdecimal():
+            raise ValueError("Invalid Content-Length")
+        length = int(value)
+        # Grow with the bytes received, never preallocate a declared upload size.
+        body = bytearray()
+        while len(body) < length:
+            chunk = self.rfile.read(min(256 * 1024, length - len(body)))
+            if not chunk:
+                raise ValueError("Incomplete request body")
+            body.extend(chunk)
+        return body
+
     def _proxy(self):
+        chat = self.command == "POST" and self.path.partition("?")[0].rstrip("/") == "/v1/chat/completions"
+        if "Transfer-Encoding" in self.headers:
+            self.send_error(400 if "Content-Length" in self.headers else 501, "Unsupported request transfer encoding")
+            return
+        if chat and "Content-Length" not in self.headers:
+            self.send_error(411, "Chat requests require Content-Length")
+            return
+        try:
+            body = self._read_body()
+        except ValueError:
+            self.send_error(400, "Invalid Content-Length or incomplete request body")
+            return
         if self.command == "GET" and self.path == "/proxy-health":
             body = b'{"status":"ok"}'
             self.send_response(200); self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
-        length = int(self.headers.get("Content-Length", "0"))
-        body = self.rfile.read(length) if length else None
         _check_client()
-        if self.command == "POST" and self.path.startswith("/v1/chat/completions") and body:
+        if chat:
             try:
                 payload = json.loads(body)
-                if not isinstance(payload, dict):
+                if not isinstance(payload, dict) or not payload.get("messages"):
                     raise ValueError("Expected a chat request")
+                payload.setdefault("chat_template_kwargs", {})["enable_thinking"] = False
                 # Forward a single limit so the server cannot pick a different
                 # alias or default than the one used to fit the input.
                 payload["messages"], payload["max_tokens"] = _prepare(
-                    payload.get("messages", []), payload.get("max_tokens"),
+                    payload["messages"], payload.get("max_tokens"),
                     payload.pop("max_completion_tokens", None), payload.pop("n_predict", None),
                 )
-                payload.setdefault("chat_template_kwargs", {})["enable_thinking"] = False
+                _check_client()
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             except OverflowError as error:
                 self.send_error(413, str(error))
                 return
-            except (ValueError, TypeError, KeyError):
+            except (ValueError, TypeError, KeyError, RecursionError):
                 self.send_error(400, "Invalid chat request")
                 return
-        headers = {key: value for key, value in self.headers.items() if key.lower() not in HOP_HEADERS and key.lower() != "host"}
+        headers = {key: value for key, value in self.headers.items()
+                   if key.lower() not in HOP_HEADERS and key.lower() not in ("host", "content-length")}
         if self.command == "GET" and self.path in ("", "/"):
             headers["Accept-Encoding"] = "gzip"
         if body is not None:
