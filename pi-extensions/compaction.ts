@@ -5,7 +5,7 @@ type Checkpoint = {
   failures: string[]; tools: string[]; modifiedFiles: string[]; readFiles: string[];
 };
 
-function text(content: unknown): string {
+export function messageText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content.filter(block => block?.type === "text" && typeof block.text === "string")
@@ -119,11 +119,11 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
   // Only the discarded prefix belongs in the checkpoint. Pi retains the tail verbatim.
   for (const message of [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages]) {
     if (message.role === "user") {
-      const request = text(message.content).trim();
+      const request = messageText(message.content).trim();
       goal ||= line(request, 900);
       requests.push(request);
     } else if (message.role === "assistant") {
-      progress.push(text(message.content));
+      progress.push(messageText(message.content));
       if (!Array.isArray(message.content)) continue;
       for (const block of message.content) {
         if (block?.type !== "toolCall") continue;
@@ -131,7 +131,7 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
         tools.push(typeof path === "string" ? block.name + " path=" + path : block.name);
       }
     } else if (message.role === "toolResult" && message.isError) {
-      failures.push(text(message.content));
+      failures.push(messageText(message.content));
     } else if (message.role === "branchSummary") {
       progress.push(message.summary);
     } else if (message.role === "custom" && message.customType === "piharness-handoff") {

@@ -105,7 +105,7 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
       session,
       async run(action) {
         notices.length = 0;
-        await session.prompt("/handoff " + action);
+        await session.prompt(action.startsWith("/") ? action : "/handoff " + action);
         assert.equal(attempts.mock.callCount(), 0);
         return notices.at(-1)?.text ?? "";
       },
@@ -230,6 +230,11 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
     assert.ok(history.getBranch().some(entry => entry.id === original));
     assert.ok(!history.buildContextEntries().some(entry => entry.id === original));
     assert.equal(history.buildContextEntries().filter(entry => entry.type === "compaction").length, 1);
+    const leaf = history.getLeafId();
+    assert.match(await target.run("/recall summarized"), /already summarized/);
+    assert.match(await target.run("/recall unrelated"), /No matching/);
+    assert.match(await target.run("/recall 请继续阶段 4"), /No matching/);
+    assert.equal(history.getLeafId(), leaf);
     assert.match(await target.run("save"), /Handoff saved/);
     const { handoff } = JSON.parse(readFileSync(file, "utf8"));
     assert.doesNotMatch(JSON.stringify(handoff), /unrelated|already summarized/);

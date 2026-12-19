@@ -225,6 +225,16 @@ Pi CLI and Pi Web share settings in the selected workspace. The launcher manages
 
 Thinking starts off. Use `/thinking` or `Shift+Tab` to adjust it. The output limit is 1,024–2,048 tokens, with up to half reserved for thinking by default. Pi reserves up to 4,096 tokens for compaction and keeps checkpoints with goals, progress, changed files and failed steps. Llama Web summarizes history in batches. Split individual messages that exceed the available window.
 
+PiHarness merges checkpoints locally on the active branch and prioritizes user constraints and corrections. Pi keeps recent turns verbatim. When older details no longer fit the summary, you can look them up.
+
+| Goal | In a Pi session |
+|---|---|
+| Focus compaction on database requirements | `/compact database` |
+| Preview older excerpts without starting inference | `/recall database` |
+| Ask the model to recover missing details | Use `session_recall` to look up “database” and follow my latest correction. |
+
+Recall matches a literal keyword in compacted user and assistant text on this branch. It returns up to three excerpts and skips tool results, reasoning and fenced code blocks. It masks common credential formats, but keep secrets out of chat. Use `/handoff save next step` and `/handoff resume` to transfer task notes between sessions. Recall stays within the current session.
+
 Regular startup leaves history intact. This command previews sessions older than 30 days in the default sessions folder.
 
 ```powershell

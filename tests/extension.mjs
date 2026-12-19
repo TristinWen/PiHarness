@@ -112,3 +112,28 @@ test("compact focus favors a matching passage even in a long request", () => {
   }, { model: { contextWindow: 2048 } });
   assert.match(compaction.summary, /Ledger mapping is Basin-41/);
 });
+
+test("recall returns only sanitized text from before the current branch cut", async () => {
+  const entry = (id, role, content) => ({ type: "message", id, message: { role, content } });
+  const entries = [
+    entry("start", "user", "context ".repeat(3000) + "Beacon-615 API_KEY=ExampleSecret"),
+    entry("old", "assistant", [{ type: "text", text: "Beacon-616" }, { type: "thinking", thinking: "Beacon-617" },
+      { type: "toolCall", arguments: { command: "Beacon-618" } }]),
+    entry("run", "toolResult", "Beacon-619"),
+    entry("block", "user", "before ```Beacon-620``` and ~~~Beacon-620~~~"),
+    entry("kept", "user", "Beacon-621"),
+    { type: "compaction", id: "checkpoint", firstKeptEntryId: "kept", summary: "Beacon-622" },
+    entry("new", "user", "Beacon-623"),
+  ];
+  const recall = async (query, branch = entries) => tools.get("session_recall").execute("query", { query },
+    undefined, undefined, { sessionManager: { getBranch: () => branch }, getContextUsage: () => null });
+  const result = await recall("beacon");
+  const value = result.content[0].text;
+  assert.equal(result.details.count, 2);
+  assert.match(value, /Beacon-615/);
+  assert.match(value, /Beacon-616/);
+  assert.doesNotMatch(JSON.stringify(result), /ExampleSecret|Beacon-61[789]|Beacon-62/);
+  assert.equal((await recall("beacon", entries.slice(0, 3))).details.count, 0);
+  assert.equal((await recall("beacon", [...entries, { type: "compaction", firstKeptEntryId: "unknown" }])).details.count, 0);
+  assert.equal((await recall("  ")).details.count, 0);
+});

@@ -16,17 +16,19 @@ const credential = new RegExp(
   String.raw`(?:(?:\b[\w-]{0,64}${secretName}|密钥|密码|令牌)["']?\s*[:=：]\s*|--${secretName}\s+)` +
   String.raw`(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)`, "gi");
 
-function clean(value: unknown, limit = 600): string {
-  if (typeof value !== "string") return "";
-  const text = value.slice(0, 16000)
+export function redactHistory(value: string): string {
+  return value
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, "[redacted]")
-    .replace(/```[\s\S]*?(?:```|$)/g, "[code omitted]")
+    .replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, "[code omitted]")
     .replace(/(https?:\/\/)[^\s/]+@/gi, "$1[redacted]@")
     .replace(/\b(?:bearer\s+|authorization["']?\s*[:=]\s*["']?(?:(?:basic|bearer|token)\s+)?)[^\s,;]+/gi, "[redacted]")
     .replace(credential, "[redacted]")
     .replace(/\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA)[\w-]{6,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]")
     .replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
-  return clip(text, limit);
+}
+
+function clean(value: unknown, limit = 600): string {
+  return typeof value === "string" ? clip(redactHistory(value.slice(0, 16000)), limit) : "";
 }
 
 function messageText(content: any): string {

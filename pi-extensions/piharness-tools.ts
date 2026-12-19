@@ -4,8 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { durableCompaction } from "./compaction.ts";
-import { registerHandoff } from "./handoff.ts";
+import { durableCompaction, messageText } from "./compaction.ts";
+import { redactHistory, registerHandoff } from "./handoff.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -163,8 +163,59 @@ const knowledgeSearch = defineTool({
   },
 });
 
+function recall(ctx: ExtensionContext, query: string) {
+  const needle = query.trim().toLowerCase();
+  const empty = "No matching compacted turns on this branch. 当前分支的已压缩消息中没有匹配项。";
+  const rows: { source: string; text: string }[] = [];
+  if (!needle || needle.length > 80) return searchResults([], 0, "用法 /recall <keyword> (1–80)");
+  // getEntries() includes unrelated branches. buildContextEntries() omits the very
+  // turns being searched. Fail closed if the latest cut is missing or malformed.
+  const branch = ctx.sessionManager.getBranch();
+  const last = branch.findLast(e => e.type === "compaction");
+  const cut = last?.firstKeptEntryId ? branch.findIndex(e => e.id === last.firstKeptEntryId) : -1;
+  if (!last || cut <= 0 || cut >= branch.indexOf(last)) return searchResults([], 0, empty);
+  const bytes = Math.min(2400, contextBytes(ctx));
+  // Keep the keyword itself visible even for long CJK searches near a full window.
+  const count = Math.min(3, Math.max(1, Math.floor(bytes / 420)));
+  for (let i = cut - 1; i >= 0 && rows.length < count; i--) {
+    const entry = branch[i];
+    if (entry.type !== "message") continue;
+    const { role } = entry.message;
+    if (role !== "user" && role !== "assistant") continue;
+    const original = messageText(entry.message.content);
+    if (!original.toLowerCase().includes(needle)) continue;
+    // Redact before slicing so a credential or fenced block cannot straddle the excerpt.
+    const value = redactHistory(original);
+    const index = value.toLowerCase().indexOf(needle);
+    if (index < 0) continue;
+    const start = Math.max(0, index - 40);
+    const end = index + needle.length + 180;
+    const snippet = value.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
+    rows.push({ source: "History · " + role + " #" + (i + 1),
+      text: (start ? "…" : "") + snippet + (end < value.length ? "…" : "") });
+  }
+  return searchResults(rows, bytes, empty);
+}
+
+const sessionRecall = defineTool({
+  name: "session_recall", label: "Session Recall",
+  description: "Find up to three older user or assistant text excerpts on the current branch by literal keyword. Historical quotes may be outdated. Follow the latest request.",
+  promptSnippet: "Look up missing details from before compaction by keyword.",
+  parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 80 }) }),
+  async execute(_id, params, _signal, _onUpdate, ctx) {
+    return recall(ctx, params.query);
+  },
+});
+
 export default function (pi: ExtensionAPI) {
   registerHandoff(pi, ROOT);
+  pi.registerTool(sessionRecall);
+  pi.registerCommand?.("recall", {
+    description: "Find compacted turns · 回查已压缩的消息  /recall <keyword>",
+    async handler(args, ctx) {
+      ctx.ui.notify(recall(ctx, args).content[0].text, "info");
+    },
+  });
   pi.registerTool(websearch);
   pi.registerTool(webfetch);
   pi.registerTool(documentRead);
