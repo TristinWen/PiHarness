@@ -1,5 +1,6 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
+    "峰值 MiB": "Peak MiB", "长文 t/s": "Long t/s", "首字 {} 秒": "First token in {} s",
     "每分钟检查已导入文件": "Check indexed files every minute",
     "启动时检查 GitHub 更新": "Check GitHub for updates at startup", "任务已取消": "Task cancelled",
     "索引已更新": "Index updated", "刷新失败的文件数 {}": "Files that failed to refresh: {}",

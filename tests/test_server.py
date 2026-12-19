@@ -101,3 +101,9 @@ class ServerTests(unittest.TestCase):
         with transition(self.folder), self.assertRaises((RuntimeError, OSError)):
             with transition(self.folder):
                 self.fail("concurrent start")
+
+    def test_recommendation_accounts_for_long_prompts_and_headroom(self):
+        from piharness.benchmark import recommend
+        rows = [{"context": 4096, "tokens_s": 12}, {"context": 8192, "tokens_s": 14, "free_vram_mb": 90},
+                {"context": 16384, "tokens_s": 15, "long": {"tokens_s": 6}}]
+        self.assertEqual(recommend(rows), 4096)

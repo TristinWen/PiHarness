@@ -1,4 +1,4 @@
-"""Short local generation benchmark. Never switch a live model for measurement."""
+"""Repeated short and long prompt benchmark. Never switch a live model for measurement."""
 import json
 import os
 from pathlib import Path
@@ -118,8 +118,7 @@ def run(model: Path, projector: Path | None) -> dict:
         print(row)
     if not results:
         raise RuntimeError("No successful benchmark. Previous profile preserved.")
-    threshold = max(row["tokens_s"] for row in results) * 0.9
-    selected = max(row["context"] for row in results if row["tokens_s"] >= threshold)
+    selected = recommend(results)
     data = {"model": model.name, "vision": projector.name if projector else None,
             "recommended": selected, "measurements": results}
     path = profile_path(model, projector)
@@ -129,3 +128,14 @@ def run(model: Path, projector: Path | None) -> dict:
     Path(output.name).replace(path)
     print(f"Recommended context {selected}. Saved {path}")
     return data
+
+
+def recommend(results):
+    """Prefer windows with headroom, including sustained long-prompt throughput."""
+    def speed(row):
+        return min(row["tokens_s"], row.get("long", {}).get("tokens_s", row["tokens_s"]))
+    safe = [row for row in results if row.get("free_vram_mb", 512) >= 256
+            and row.get("free_ram_mb", 1024) >= 768]
+    candidates = safe or results
+    threshold = max(map(speed, candidates)) * .9
+    return max(row["context"] for row in candidates if speed(row) >= threshold)

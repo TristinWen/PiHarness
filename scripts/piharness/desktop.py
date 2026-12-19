@@ -3,6 +3,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Event
 import json
+import time
 import os
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -549,6 +550,7 @@ class Center(tk.Tk):
         if not query:
             return self.clear_results()
         library = self.library
+        first = []
         def append(text):
             self.results.configure(state="normal")
             self.results.insert("end", text)
@@ -562,8 +564,13 @@ class Center(tk.Tk):
             hits = library.search(query, 3 if ask else 10)
             if ask and hits:
                 hits = list(excerpts(query, hits))
-                return hits, backend.answer(query, hits, self.language,
-                                            lambda t: self.events.put(("progress", append, t, None)), self.cancel.is_set)
+                def emit(text):
+                    if not first:
+                        first.append(time.monotonic() - started)
+                        self.events.put(("progress", self.status.set, self.tr("首字 {} 秒", round(first[0], 2)), None))
+                    self.events.put(("progress", append, text, None))
+                started = time.monotonic()
+                return hits, backend.answer(query, hits, self.language, emit, self.cancel.is_set)
             return hits, None
         def render(result):
             hits, reply = result
@@ -571,6 +578,8 @@ class Center(tk.Tk):
             self.display(self.results, "" if hits else self.tr("没有相关片段。请尝试其他关键词。"))
             self.results.configure(state="normal")
             if reply:
+                if first:
+                    self.results.insert("end", self.tr("首字 {} 秒", round(first[0], 2)) + "   ", "ref")
                 self.results.insert("end", self.tr("本地模型回答\n"), "ref")
                 self.results.insert("end", reply + "\n\n")
             for n, hit in enumerate(hits, 1):
@@ -779,7 +788,7 @@ class Center(tk.Tk):
         self.detail = label(panel, self.tr("选择上方记录查看负载详情"), 10, TEAL, True)
         self.detail.pack(fill="x", pady=(14, 4))
         self.metrics = table(panel, {self.tr("上下文"): 94, self.tr("启动 s"): 95, self.tr("首字 s"): 90, self.tr("生成 tokens/s"): 120,
-                                     self.tr("可用显存 MiB"): 120, self.tr("可用内存 MiB"): 120}, 5)
+                                     self.tr("峰值 MiB"): 88, self.tr("长文 t/s"): 82, self.tr("可用显存 MiB"): 100, self.tr("可用内存 MiB"): 100}, 5)
         label(panel, self.tr("短文本测速只反映当前设备和负载。请在模型服务停止后从启动页运行测速。"), 9, MUTED).pack(fill="x", pady=10)
 
     def records(self):
@@ -808,4 +817,6 @@ class Center(tk.Tk):
             self.metrics.delete(*self.metrics.get_children())
             for m in data["measurements"]:
                 self.metrics.insert("", "end", values=(m["context"], m["startup_s"], m["first_token_s"],
-                                                       round(m["tokens_s"], 2), m["free_vram_mb"], m["free_ram_mb"]))
+                                                       round(m["tokens_s"], 2), m.get("peak_vram_mb", "—"),
+                                                       round(m["long"]["tokens_s"], 2) if m.get("long") else "—",
+                                                       m["free_vram_mb"], m["free_ram_mb"]))
