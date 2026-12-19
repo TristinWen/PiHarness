@@ -157,3 +157,12 @@ class ServerTests(unittest.TestCase):
                 patch.dict(server.os.environ, PIHARNESS_PLANNED_PROFILE="fast"):
             server.start_selected_server(self.model, None)
             self.assertEqual(json.loads((self.folder / "listener.json").read_text())["plan"], "fast")
+
+    def test_prefer_stable_memory_over_a_transient_peak(self):
+        from piharness import benchmark
+        rows = [{"context": 4096, "tokens_s": 12, "minimum_free_vram_mb": 700},
+                {"context": 8192, "tokens_s": 15, "minimum_free_vram_mb": 50, "free_vram_mb": 800}]
+        self.assertEqual(benchmark.recommend(rows), 4096)
+        options = benchmark.runtime_options(["server", "--ubatch-size", "128", "--n-gpu-layers", "auto"])
+        self.assertEqual(options["ubatch"], "128")
+        self.assertEqual(options["gpu_layers"], "auto")

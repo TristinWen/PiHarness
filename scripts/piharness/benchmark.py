@@ -1,5 +1,6 @@
 """Repeated short and long prompt benchmark. Never switch a live model for measurement."""
 import json
+import os
 from pathlib import Path
 import time
 from statistics import median
@@ -40,17 +41,30 @@ def summarize(samples):
             for key in ("first_token_s", "tokens_s", "prompt_tokens_s")}
 
 
+def runtime_options(args):
+    def option(flag, default=None):
+        return args[args.index(flag) + 1] if flag in args else default
+
+    return {"gpu_layers": option("--n-gpu-layers"), "fit_target_mb": option("--fit-target"),
+            "ubatch": option("--ubatch-size", os.getenv("LLAMA_ARG_UBATCH", "runtime default"))}
+
+
 def measure(model: Path, projector: Path | None, ctx: int) -> dict:
     if platform.port_open(platform.LLAMA_PORT):
         raise RuntimeError("Stop the existing model before benchmarking.")
     stop = Event()
+    before = platform.gpu_free_memory_mb()
     peak = 0
+    minimum = None
+
     def monitor():
         from .hardware import gpu_memory
-        nonlocal peak
+        nonlocal peak, minimum
         while not stop.is_set():
             free, total = gpu_memory()
-            peak = max(peak, total - free)
+            if total:
+                peak = max(peak, total - free)
+                minimum = free if minimum is None else min(minimum, free)
             stop.wait(.8)
     worker = Thread(target=monitor, daemon=True)
     worker.start()
@@ -62,9 +76,12 @@ def measure(model: Path, projector: Path | None, ctx: int) -> dict:
         sample(model, prompt, 8)
         samples = [sample(model, f"Run {n}. {prompt}") for n in range(3)]
         long = sample(model, "Local context benchmark. " * min(220, actual // 12) + prompt)
-        return {"context": actual, "startup_s": round(loaded - start, 3), **summarize(samples),
+        free = platform.gpu_free_memory_mb()
+        return {"runtime": runtime_options(server.server_process.args),
+                "initial_free_vram_mb": before, "minimum_free_vram_mb": min(free, minimum) if minimum is not None else free,
+                "context": actual, "startup_s": round(loaded - start, 3), **summarize(samples),
                 "samples": samples, "long": long, "peak_vram_mb": peak,
-                "free_vram_mb": platform.gpu_free_memory_mb(), "free_ram_mb": platform.available_system_memory_mb()}
+                "free_vram_mb": free, "free_ram_mb": platform.available_system_memory_mb()}
     finally:
         stop.set()
         worker.join(timeout=2)
@@ -97,7 +114,7 @@ def recommend(results):
     """Prefer windows with headroom, including sustained long-prompt throughput."""
     def speed(row):
         return min(row["tokens_s"], row.get("long", {}).get("tokens_s", row["tokens_s"]))
-    safe = [row for row in results if row.get("free_vram_mb", 512) >= 256
+    safe = [row for row in results if row.get("minimum_free_vram_mb", row.get("free_vram_mb", 512)) >= 256
             and row.get("free_ram_mb", 1024) >= 768]
     candidates = safe or results
     threshold = max(map(speed, candidates)) * .9
