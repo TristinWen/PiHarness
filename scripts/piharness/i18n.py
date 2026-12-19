@@ -1,5 +1,8 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
+    "管理 ▾": "Manage ▾", "导入目录": "Import folder", "切换或新建库": "Switch or create library",
+    "重复文档": "Duplicates", "取消任务": "Cancel task", "已处理 {} 个文件": "Processed {} files",
+    "递归索引此目录的支持文件？": "Index supported files in this folder and its subfolders?",
     "PiHarness  ·  本地 AI 控制中心": "PiHarness  ·  Local AI Control Center",
     "就绪": "Ready",
     "切换目录": "Switch folder",

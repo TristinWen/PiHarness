@@ -92,3 +92,12 @@ class KnowledgeTests(unittest.TestCase):
                 archive.writestr(entry, xml)
             self.lib.add(path)
         self.assertEqual(len(self.lib.search("airport")), 2)
+
+    def test_named_folder_import(self):
+        from piharness.knowledge import folder_files
+        lib = Library(self.root, "demo")
+        self.assertFalse(lib.import_files(folder_files(self.root), lambda: True))
+        self.assertEqual(len(lib.import_files(folder_files(self.root))), 1)
+        self.assertFalse(self.lib.documents())
+        with self.assertRaises(ValueError):
+            Library(self.root, "../bad")

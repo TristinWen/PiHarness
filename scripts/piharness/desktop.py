@@ -1,16 +1,16 @@
 """Native Windows control center. All Tk calls run on the main thread."""
 from pathlib import Path
 from queue import Empty, Queue
-from threading import Thread
+from threading import Event, Thread
 import json
 import os
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 import webbrowser
 
 from . import config, desktop_runtime as backend, models
 from .i18n import translate
-from .knowledge import excerpts, Library, EXTENSIONS
+from .knowledge import folder_files, excerpts, Library, EXTENSIONS
 from .launcher import LaunchPlan, MODES
 
 INK, MUTED, BG, WHITE = "#142639", "#55697b", "#f1f5f8", "#ffffff"
@@ -81,6 +81,7 @@ class Center(tk.Tk):
         style.configure("TEntry", padding=4, bordercolor="#cbd8e1")
         self.prefs = backend.settings()
         self.protocol("WM_DELETE_WINDOW", self.close_center)
+        self.cancel = Event()
         self.events = Queue()
         self.busy = set()
         self.workspace = Path(os.getenv("PIHARNESS_WORKSPACE") or self.prefs.get("workspace") or config.ROOT)
@@ -221,6 +222,8 @@ class Center(tk.Tk):
             if notice:
                 self.status.set(self.tr("正在处理中，请稍候…"))
             return
+        if key == "library":
+            self.cancel.clear()
         self.busy.add(key)
         if notice:
             self.status.set(notice)
@@ -236,6 +239,9 @@ class Center(tk.Tk):
         try:
             while True:
                 key, done, value, error = self.events.get_nowait()
+                if key == "progress":
+                    done(value)
+                    continue
                 self.busy.discard(key)
                 if error:
                     self.status.set(self.tr(str(error))[:90])
@@ -381,6 +387,13 @@ class Center(tk.Tk):
         head = row(docs)
         self.count = label(head, self.tr("已导入文档"), 12, bold=True)
         self.count.pack(side="left")
+        options = ttk.Menubutton(head, text=self.tr("管理 ▾"))
+        options.pack(side="left", padx=6)
+        menu = tk.Menu(options, tearoff=False)
+        options.configure(menu=menu)
+        for title, action in [("导入目录", self.add_folder), ("切换或新建库", self.choose_library),
+                              ("重复文档", self.duplicates), ("取消任务", self.cancel.set)]:
+            menu.add_command(label=self.tr(title), command=action)
         button(head, self.tr("＋ 导入文件"), self.add_docs, True).pack(side="right")
         button(head, self.tr("更新索引"), self.refresh_docs).pack(side="right", padx=8)
         button(head, self.tr("移除选中"), self.remove_doc).pack(side="right")
@@ -425,7 +438,7 @@ class Center(tk.Tk):
             if generation != self.generation:
                 return
             self.docs.delete(*self.docs.get_children())
-            self.count.configure(text=self.tr("已导入   {} 份文档", len(rows)))
+            self.count.configure(text=self.library.name[:14] + " · " + str(len(rows)))
             for item in rows:
                 self.docs.insert("", "end", iid=str(item["id"]),
                                  values=(Path(item["path"]).name, item["parts"], item["path"]))
@@ -444,19 +457,41 @@ class Center(tk.Tk):
                                             filetypes=[(self.tr("本地资料"), " ".join("*" + ext for ext in sorted(EXTENSIONS)))])
         if not files:
             return
+        self.import_files(files)
+
+    def add_folder(self):
+        folder = filedialog.askdirectory(initialdir=self.workspace)
+        if folder and messagebox.askyesno(self.tr("导入目录"), self.tr("递归索引此目录的支持文件？") + "\n" + folder):
+            self.import_files(folder_files(Path(folder)))
+
+    def import_files(self, files):
         library = self.library
-        def add():
-            items = []
-            for filename in files:
-                try:
-                    items.append(library.add(Path(filename)))
-                except Exception as exc:
-                    items.append({"error": str(exc), "path": filename})
-            return items
-        self.submit("library", add, self.changed, self.tr("正在建立全文索引…"))
+        def progress(n):
+            self.events.put(("progress", lambda v: self.status.set(self.tr("已处理 {} 个文件", v)), n, None))
+        self.submit("library", lambda: library.import_files(files, self.cancel.is_set, progress),
+                    self.changed, self.tr("正在建立全文索引…"))
+
+    def duplicates(self):
+        def show(rows):
+            self.display(self.results, "\n".join(r["digest"][:10] + "  " + r["path"] for r in rows) or "0")
+        self.submit("library", self.library.duplicates, show)
+
+    def choose_library(self):
+        if "library" in self.busy:
+            return
+        root = config.pi_data_dir(self.workspace)
+        names = ["default"] + [p.parent.name[3:] for p in (root / "libraries").glob("kb-*/knowledge.sqlite3")]
+        name = simpledialog.askstring(self.tr("切换或新建库"), ", ".join(names), initialvalue=self.library.name)
+        if name:
+            try:
+                self.library = Library(root, name)
+            except ValueError as error:
+                return messagebox.showerror(self.tr("操作失败"), str(error))
+            self.clear_results()
+            self.load_docs()
 
     def refresh_docs(self):
-        self.submit("library", self.library.refresh, self.changed, self.tr("正在检查源文件变化…"))
+        self.submit("library", lambda: self.library.refresh(cancelled=self.cancel.is_set), self.changed, self.tr("正在检查源文件变化…"))
 
     def remove_doc(self):
         selection = self.docs.selection()

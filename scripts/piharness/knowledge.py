@@ -92,9 +92,39 @@ def excerpts(query, hits, width=650):
         yield dict(hit, text=body[start:start + width], line=hit["line"] + body.count("\n", 0, start))
 
 
+def folder_files(folder):
+    root = folder.resolve(strict=True)
+    for parent, dirs, files in os.walk(root):
+        base = Path(parent)
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in {"node_modules", "__pycache__"}
+                   and (base / d).resolve() == base / d]
+        for name in files:
+            path = base / name
+            if not name.startswith(".") and path.suffix.lower() in EXTENSIONS and not path.is_symlink():
+                yield path
+
+
 class Library:
-    def __init__(self, directory: Path | None = None):
-        self.path = (directory or pi_data_dir()) / "knowledge.sqlite3"
+    def __init__(self, directory: Path | None = None, name="default"):
+        if not re.fullmatch(r"[\w-]{1,48}", name):
+            raise ValueError("Use letters, numbers, underscores and hyphens only")
+        self.name = name
+        folder = directory or pi_data_dir()
+        if name != "default":
+            folder = folder / "libraries" / ("kb-" + name)
+        self.path = folder / "knowledge.sqlite3"
+
+    def import_files(self, files, cancelled=lambda: False, progress=lambda n: None):
+        results = []
+        for path in files:
+            if cancelled():
+                break
+            try:
+                results.append(dict(path=str(path), **self.add(Path(path))))
+            except Exception as exc:
+                results.append({"path": str(path), "error": str(exc)})
+            progress(len(results))
+        return results
 
     @contextmanager
     def connect(self):

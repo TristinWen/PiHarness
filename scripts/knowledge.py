@@ -4,13 +4,15 @@ import json
 from pathlib import Path
 import sys
 
-from piharness.knowledge import Library
+from piharness.knowledge import Library, folder_files
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--library", default="default")
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("add").add_argument("paths", nargs="+", type=Path)
+    commands.add_parser("folder").add_argument("path", type=Path)
     commands.add_parser("list")
     commands.add_parser("duplicates")
     commands.add_parser("refresh").add_argument("--verify", action="store_true")
@@ -19,10 +21,12 @@ def main():
     find.add_argument("query")
     find.add_argument("--limit", type=int, default=5)
     args = parser.parse_args()
-    library = Library()
+    library = Library(name=args.library)
     match args.action:
         case "add":
             return [dict(path=str(path), **library.add(path)) for path in args.paths]
+        case "folder":
+            return library.import_files(folder_files(args.path))
         case "list":
             return library.documents()
         case "refresh":
