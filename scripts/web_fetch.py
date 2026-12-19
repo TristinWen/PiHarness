@@ -3,7 +3,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import urllib.request
+import http.client
+import ipaddress
+import socket
+from urllib.parse import urljoin, urlsplit
 from html import unescape
 from html.parser import HTMLParser
 
@@ -29,18 +32,50 @@ class TextExtractor(HTMLParser):
             self.parts.append(data)
 
 
+def public_address(host: str, port: int) -> str:
+    records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    for record in records:
+        address = ipaddress.ip_address(record[4][0])
+        if not address.is_global or address.is_multicast or address.is_reserved:
+            raise ValueError("Only public web addresses are allowed")
+    return records[0][4][0]
+
+
+def fetch(url: str):
+    for _ in range(6):
+        target = urlsplit(url)
+        if target.scheme not in ("http", "https") or not target.hostname or target.username is not None:
+            raise ValueError("Expected a public HTTP or HTTPS URL without credentials")
+        cls = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
+        connection = cls(target.hostname, target.port or cls.default_port, timeout=25)
+        address = public_address(connection.host, connection.port)
+        # Connect to the checked IP while keeping the hostname for TLS and Host.
+        connection._create_connection = lambda pair, *args: socket.create_connection((address, pair[1]), *args)
+        try:
+            path = target.path or "/"
+            if target.query:
+                path += "?" + target.query
+            connection.request("GET", path, headers={"User-Agent": "Mozilla/5.0 PiHarness/1.0"})
+            with connection.getresponse() as response:
+                if response.status in (301, 302, 303, 307, 308):
+                    url = urljoin(url, response.getheader("Location") or "")
+                    continue
+                if not 200 <= response.status < 300:
+                    raise ValueError(f"HTTP {response.status}")
+                return (response.headers.get_content_type(), response.headers.get_content_charset() or "utf-8",
+                        response.read(2_000_001), url)
+        finally:
+            connection.close()
+    raise ValueError("Too many redirects")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch one public web page and return bounded UTF-8 text as JSON.")
     parser.add_argument("url")
     parser.add_argument("--max-chars", type=int, default=16000)
     args = parser.parse_args()
     limit = min(max(args.max_chars, 1000), 50000)
-    request = urllib.request.Request(args.url, headers={"User-Agent": "Mozilla/5.0 PiHarness/1.0"})
-    with urllib.request.urlopen(request, timeout=25) as response:
-        content_type = response.headers.get_content_type()
-        charset = response.headers.get_content_charset() or "utf-8"
-        raw = response.read(2_000_000)
-        final_url = response.geturl()
+    content_type, charset, raw, final_url = fetch(args.url)
     decoded = raw.decode(charset, errors="replace")
     if content_type in {"text/html", "application/xhtml+xml"}:
         extractor = TextExtractor()
@@ -53,7 +88,7 @@ def main() -> int:
     text = unescape(text)
     text = re.sub(r"[ \t\f\v]+", " ", text)
     text = re.sub(r"\n\s*\n\s*\n+", "\n\n", text).strip()
-    print(json.dumps({"url": final_url, "contentType": content_type, "text": text[:limit], "truncated": len(text) > limit}, ensure_ascii=True))
+    print(json.dumps({"url": final_url, "contentType": content_type, "text": text[:limit], "truncated": len(text) > limit or len(raw) > 2_000_000}, ensure_ascii=True))
     return 0
 
 
