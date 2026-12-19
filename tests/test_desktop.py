@@ -47,6 +47,50 @@ class DesktopTests(unittest.TestCase):
                 backend.answer("demo", [{"text": "private"}])
             http.assert_not_called()
 
+    def test_switch_language_and_restore_legacy_profile(self):
+        try:
+            from piharness import desktop
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        backend.save({"profile": "快速 · 8K 以内", "context": "8192", "mode": "Llama Web"})
+        try:
+            app = desktop.Center(False)
+        except desktop.tk.TclError as exc:
+            if "display" in str(exc):
+                self.skipTest(str(exc))
+            raise
+        app.withdraw()
+        try:
+            app.show(3)
+            app.query.insert(0, "GPU")
+            self.assertEqual(app.heading.cget("text"), "性能记录")
+            app.toggle_language()
+            app.update()
+            self.assertEqual(app.heading.cget("text"), "Benchmarks")
+            self.assertEqual(app.query.get(), "GPU")
+            self.assertEqual(app.profile.get(), "Fast · Up to 8K")
+            self.assertEqual(app.mode.get(), "Llama Web")
+            self.assertEqual(app.ctx.get(), "8192")
+            self.assertEqual(backend.settings()["profile"], "fast")
+            self.assertEqual(backend.settings()["language"], "en")
+
+            def inspect(parent):
+                for widget in parent.winfo_children():
+                    if "text" in widget.keys():
+                        self.assertNotRegex(str(widget.cget("text")), r"[\u3400-\u9fff]")
+                    inspect(widget)
+
+            inspect(app)
+        finally:
+            app.destroy()
+        restored = desktop.Center(False)
+        self.addCleanup(restored.destroy)
+        self.assertEqual(restored.language, "en")
+        self.assertEqual(restored.profile_id(), "fast")
+        restored.toggle_language()
+        self.assertEqual(restored.profile.get(), "快速 · 8K 以内")
+        self.assertEqual(restored.language, "zh")
+
     def test_desktop_navigation_and_document_actions(self):
         try:
             from piharness import desktop

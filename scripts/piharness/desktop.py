@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
 from . import config, desktop_runtime as backend, models
+from .i18n import translate
 from .knowledge import Library, EXTENSIONS
 from .launcher import LaunchPlan, MODES
 
@@ -66,7 +67,6 @@ def table(parent, columns, height):
 class Center(tk.Tk):
     def __init__(self, monitor=True):
         super().__init__()
-        self.title("PiHarness  ·  本地 AI 控制中心")
         self.geometry(f"1120x{max(720, min(770, self.winfo_screenheight() - 80))}")
         self.minsize(990, 720)
         self.configure(bg=BG)
@@ -88,10 +88,40 @@ class Center(tk.Tk):
             self.workspace = config.ROOT
         self.library = Library(config.pi_data_dir(self.workspace))
         self.generation = 0
-        self.status = tk.StringVar(value="就绪")
-        self.pages, self.nav, self.meters, self.listeners = [], [], {}, {}
         self.children_running = []
-        side = tk.Frame(self, bg=NAV, width=194)
+        self.language = "en" if self.prefs.get("language") == "en" else "zh"
+        self.snapshot = None
+        self.status = tk.StringVar()
+        self.build_views(0)
+        self.after(80, self.drain)
+        if monitor:
+            self.after(50, self.poll_status)
+
+    def tr(self, message, *args):
+        return translate(self.language, message, *args)
+
+    def toggle_language(self):
+        if self.busy - {"monitor"}:
+            self.status.set(self.tr("正在处理中，请稍候…"))
+            return
+        query = self.query.get()
+        old = self.language
+        self.language = "zh" if old == "en" else "en"
+        try:
+            self.remember()
+        except OSError as exc:
+            self.language = old
+            messagebox.showerror(self.tr("操作失败"), str(exc), parent=self)
+            return
+        for widget in (self.sidebar, self.content):
+            widget.destroy()
+        self.build_views(self.current)
+        self.query.insert(0, query)
+
+    def build_views(self, page_index):
+        self.title(self.tr("PiHarness  ·  本地 AI 控制中心"))
+        self.pages, self.nav, self.meters, self.listeners = [], [], {}, {}
+        self.sidebar = side = tk.Frame(self, bg=NAV, width=194)
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
         brand = row(side, pady=(32, 4), padx=20)
@@ -101,17 +131,17 @@ class Center(tk.Tk):
             icon.create_line(x, 18-h/2, x, 18+h/2, fill=MINT, width=4, capstyle="round")
         label(brand, "PiHarness", 16, WHITE, True).pack(side="left", padx=4)
         label(side, "LOCAL   /   AI  STUDIO", 9, "#91afbe", True).pack(fill="x", padx=24, pady=(0, 32))
-        body = tk.Frame(self, bg=BG, padx=30, pady=22)
+        self.content = body = tk.Frame(self, bg=BG, padx=30, pady=22)
         body.pack(fill="both", expand=True)
         top = row(body, pady=(0, 18))
         self.heading = label(top, size=19, bold=True)
         self.heading.pack(side="left")
-        button(top, "切换目录", self.switch).pack(side="right")
+        button(top, self.tr("切换目录"), self.switch).pack(side="right")
         self.location = label(top, size=10, color=MUTED)
         self.location.pack(side="right", padx=12)
         self.location.configure(text=self.short_path())
         label(body, textvariable=self.status, size=10, color=TEAL).pack(side="bottom", fill="x", pady=(12, 0))
-        self.names = ["模型启动", "本地知识库", "服务与诊断", "性能记录"]
+        self.names = [self.tr("模型启动"), self.tr("本地知识库"), self.tr("服务与诊断"), self.tr("性能记录")]
         for n, name in enumerate(self.names):
             btn = tk.Button(side, text=f"  0{n+1}     {name}", font=(FONT, 11, "bold"), cursor="hand2",
                             anchor="w", bd=0, relief="flat", pady=12, activebackground=ACTIVE,
@@ -119,39 +149,42 @@ class Center(tk.Tk):
             btn.pack(fill="x", padx=12, pady=3)
             self.nav.append(btn)
             self.pages.append(tk.Frame(body, bg=BG))
+        switch = tk.Button(side, text="Language   EN → ZH" if self.language == "en" else "English",
+                           font=(FONT, 10, "bold"), bg=ACTIVE, fg=MINT, bd=0, pady=8,
+                           activebackground=MINT, activeforeground=NAV, cursor="hand2", command=self.toggle_language)
+        switch.pack(fill="x", padx=22, pady=(20, 0))
         stats = tk.Frame(side, bg=NAV)
         stats.pack(side="bottom", fill="x", padx=21, pady=28)
-        label(stats, "系统资源   /   已用", 9, "#91afbe", True).pack(fill="x")
-        for key, title in [("gpu", "GPU 显存"), ("ram", "系统内存")]:
+        label(stats, self.tr("系统资源   /   已用"), 9, "#91afbe", True).pack(fill="x")
+        for key, title in [("gpu", self.tr("GPU 显存")), ("ram", self.tr("系统内存"))]:
             label(stats, title, 10, WHITE, True).pack(fill="x", pady=(16, 6))
             bar = tk.Canvas(stats, height=5, width=150, highlightthickness=0, bg=ACTIVE)
             bar.pack(fill="x")
-            value = label(stats, "检测中…", 9, "#b6cedb")
+            value = label(stats, self.tr("检测中…"), 9, "#b6cedb")
             value.pack(fill="x", pady=4)
             self.meters[key] = (bar, value)
         self.build_launch()
         self.build_library()
         self.build_services()
         self.build_records()
-        self.show(0)
-        self.after(80, self.drain)
-        if monitor:
-            self.after(50, self.poll_status)
+        self.show(page_index)
+        if self.snapshot:
+            self.update_status(self.snapshot)
 
     def close_center(self):
         if "library" in self.busy:
-            self.status.set("知识库操作完成后即可关闭窗口")
+            self.status.set(self.tr("知识库操作完成后即可关闭窗口"))
             return
         self.destroy()
 
     def short_path(self):
         path = str(self.workspace)
-        return "工作区    " + (path if len(path) <= 43 else "…" + path[-42:])
+        return self.tr("工作区    ") + (path if len(path) <= 36 else "…" + path[-35:])
 
     def switch(self):
         if "library" in self.busy:
-            return self.status.set("请等待当前文档操作完成")
-        path = filedialog.askdirectory(initialdir=self.workspace, mustexist=True)
+            return self.status.set(self.tr("请等待当前文档操作完成"))
+        path = filedialog.askdirectory(initialdir=self.workspace, title=self.tr("切换目录"), mustexist=True)
         if not path:
             return
         self.workspace = Path(path).resolve()
@@ -163,10 +196,10 @@ class Center(tk.Tk):
         self.docs.delete(*self.docs.get_children())
         self.remember()
         self.show(self.current)
-        self.status.set("已切换工作区。新启动的 Pi 会话将使用此目录。")
+        self.status.set(self.tr("已切换工作区。新启动的 Pi 会话将使用此目录。"))
 
     def show(self, index):
-        self.status.set("就绪")
+        self.status.set(self.tr("就绪"))
         self.current = index
         for n, page in enumerate(self.pages):
             page.pack_forget()
@@ -181,7 +214,7 @@ class Center(tk.Tk):
     def submit(self, key, work, done, notice=""):
         if key in self.busy:
             if notice:
-                self.status.set("正在处理中，请稍候…")
+                self.status.set(self.tr("正在处理中，请稍候…"))
             return
         self.busy.add(key)
         if notice:
@@ -200,9 +233,9 @@ class Center(tk.Tk):
                 key, done, value, error = self.events.get_nowait()
                 self.busy.discard(key)
                 if error:
-                    self.status.set(str(error)[:90])
+                    self.status.set(self.tr(str(error))[:90])
                     if key != "monitor":
-                        messagebox.showerror("操作失败", str(error), parent=self)
+                        messagebox.showerror(self.tr("操作失败"), self.tr(str(error)), parent=self)
                 else:
                     done(value)
         except Empty:
@@ -214,43 +247,46 @@ class Center(tk.Tk):
         page = self.pages[0]
         running = tk.Frame(page, bg="#d8f3eb", padx=18, pady=12)
         running.pack(fill="x", pady=(0, 14))
-        self.live = label(running, "●   检查本地服务…", 10, TEAL, True)
+        self.live = label(running, self.tr("●   检查本地服务…"), 10, TEAL, True)
         self.live.pack(side="left")
-        btn = label(running, "管理服务   →", 10, TEAL, True, cursor="hand2")
+        btn = label(running, self.tr("管理服务   →"), 10, TEAL, True, cursor="hand2")
         btn.pack(side="right")
         btn.bind("<Button-1>", lambda _: self.show(2))
         main = card(page, fill="x")
         title = row(main, pady=(0, 5))
-        label(title, "模型与视觉", 13, bold=True).pack(side="left")
-        button(title, "浏览 GGUF", self.browse).pack(side="right")
-        button(title, "刷新", self.scan).pack(side="right", padx=7)
-        self.model = field(main, "主模型", [])
+        label(title, self.tr("模型与视觉"), 13, bold=True).pack(side="left")
+        button(title, self.tr("浏览 GGUF"), self.browse).pack(side="right")
+        button(title, self.tr("刷新"), self.scan).pack(side="right", padx=7)
+        self.model = field(main, self.tr("主模型"), [])
         self.model.bind("<<ComboboxSelected>>", self.projectors)
         line = row(main, pady=(12, 0))
         a = tk.Frame(line, bg=WHITE)
         a.pack(side="left", fill="x", expand=True)
-        self.vision = field(a, "视觉投影", [])
-        button(line, "指定投影", lambda: self.browse(True)).pack(side="right", anchor="s", padx=(10, 0))
+        self.vision = field(a, self.tr("视觉投影"), [])
+        button(line, self.tr("指定投影"), lambda: self.browse(True)).pack(side="right", anchor="s", padx=(10, 0))
         opts = card(page, fill="x", pady=(14, 0))
-        label(opts, "运行设置", 13, bold=True).pack(fill="x")
+        label(opts, self.tr("运行设置"), 13, bold=True).pack(fill="x")
         options = row(opts, pady=(10, 12))
         columns = []
         for i in range(3):
             col = tk.Frame(options, bg=WHITE)
             col.pack(side="left", fill="x", expand=True, padx=(0, 14 if i < 2 else 0))
             columns.append(col)
-        self.mode = field(columns[0], "运行方式", [pair[0] for pair in MODES.values()][:4])
-        self.profile = field(columns[1], "性能模式", backend.PROFILES)
-        self.ctx = field(columns[2], "上下文 · 留空自动")
-        for key, box in (("mode", self.mode), ("profile", self.profile)):
-            box.current(0)
-            if self.prefs.get(key) in box["values"]:
-                box.set(self.prefs[key])
+        self.mode = field(columns[0], self.tr("运行方式"), [pair[0] for pair in MODES.values()][:4])
+        self.profile = field(columns[1], self.tr("性能模式"), [self.tr(name) for name in backend.PROFILES])
+        self.ctx = field(columns[2], self.tr("上下文 · 留空自动"))
+        self.mode.current(0)
+        if self.prefs.get("mode") in self.mode["values"]:
+            self.mode.set(self.prefs["mode"])
+        previous = self.prefs.get("profile", "balanced")
+        # v0.1.0 stored the Chinese label. Persist the stable profile ID going forward.
+        selected = backend.PROFILES.get(previous, previous)
+        self.profile.current(next((i for i, key in enumerate(backend.PROFILES.values()) if key == selected), 0))
         self.ctx.insert(0, self.prefs.get("context", ""))
-        label(opts, "手动上下文优先于性能模式。切换共享模型会影响正在使用它的会话。", 9, MUTED).pack(fill="x")
+        label(opts, self.tr("手动上下文优先于性能模式。切换共享模型会影响正在使用它的会话。"), 9, MUTED).pack(fill="x")
         actions = row(page, pady=17)
-        button(actions, "  启动会话  →  ", lambda: self.launch(False), True).pack(side="right")
-        button(actions, "运行测速", lambda: self.launch(True)).pack(side="right", padx=10)
+        button(actions, self.tr("  启动会话  →  "), lambda: self.launch(False), True).pack(side="right")
+        button(actions, self.tr("运行测速"), lambda: self.launch(True)).pack(side="right", padx=10)
         self.weight = label(actions, size=10, color=MUTED)
         self.weight.pack(side="left")
         self.scan()
@@ -286,17 +322,17 @@ class Center(tk.Tk):
     def projectors(self, event=None):
         model = self.selected_path(self.model, self.models)
         self.projector_paths = [None] + (models.matching_projectors(model) if model else [])
-        self.vision.configure(values=["关闭 · 纯文本"] + [p.name for p in self.projector_paths[1:]])
+        self.vision.configure(values=[self.tr("关闭 · 纯文本")] + [p.name for p in self.projector_paths[1:]])
         self.vision.current(0)
-        self.weight.configure(text=f"GGUF   /   {model.stat().st_size / 1024**3:.2f} GiB" if model and model.is_file() else "请先选择一个 GGUF 文件")
+        self.weight.configure(text=f"GGUF   /   {model.stat().st_size / 1024**3:.2f} GiB" if model and model.is_file() else self.tr("请先选择一个 GGUF 文件"))
 
     def browse(self, vision=False):
-        value = filedialog.askopenfilename(initialdir=config.MODELS, filetypes=[("GGUF", "*.gguf")])
+        value = filedialog.askopenfilename(initialdir=config.MODELS, title=self.tr("指定投影" if vision else "浏览 GGUF"), filetypes=[("GGUF", "*.gguf")])
         if not value:
             return
         path = Path(value).resolve()
         if not models.valid_gguf(path, projector=vision):
-            return messagebox.showwarning("文件类型不符", "投影文件名需要独立的 mmproj 标记，主模型不能包含这个标记。")
+            return messagebox.showwarning(self.tr("文件类型不符"), self.tr("投影文件名需要独立的 mmproj 标记，主模型不能包含这个标记。"))
         if vision:
             if path not in self.projector_paths:
                 self.projector_paths.append(path)
@@ -307,49 +343,52 @@ class Center(tk.Tk):
                 self.models.append(path)
             self.fill_models(str(path))
 
+    def profile_id(self):
+        return list(backend.PROFILES.values())[self.profile.current()]
+
     def remember(self):
         self.prefs = dict(workspace=str(self.workspace), model=str(self.selected_path(self.model, self.models) or ""),
                           vision=str(self.selected_path(self.vision, self.projector_paths) or ""), mode=self.mode.get(),
-                          profile=self.profile.get(), context=self.ctx.get().strip())
+                          language=self.language, profile=self.profile_id(), context=self.ctx.get().strip())
         backend.save(self.prefs)
 
     def launch(self, benchmark):
         model = self.selected_path(self.model, self.models)
         if not model:
-            return messagebox.showwarning("模型启动", "请先选择主模型")
+            return messagebox.showwarning(self.tr("模型启动"), self.tr("请先选择主模型"))
         projection = self.selected_path(self.vision, self.projector_paths)
         mode = "5" if benchmark else list(MODES)[self.mode.current()]
         try:
             plan = LaunchPlan(model, projection, mode)
-            env = backend.launch_environment(plan, self.workspace, self.profile.get(), self.ctx.get().strip())
+            env = backend.launch_environment(plan, self.workspace, self.profile_id(), self.ctx.get().strip())
             if benchmark and backend.runtime.port_open(config.LLAMA_PORT):
-                return messagebox.showinfo("性能测试", "请先到服务与诊断页停止当前模型，避免影响已有会话。")
+                return messagebox.showinfo(self.tr("性能测试"), self.tr("请先到服务与诊断页停止当前模型，避免影响已有会话。"))
             self.remember()
             child = backend.start_console(env)
             self.children_running.append((child, mode))
-            self.status.set("已打开独立终端，加载进度和错误信息会在终端中显示。")
+            self.status.set(self.tr("已打开独立终端，加载进度和错误信息会在终端中显示。"))
         except (ValueError, OSError) as exc:
-            messagebox.showerror("启动失败", str(exc))
+            messagebox.showerror(self.tr("启动失败"), self.tr(str(exc)))
 
     def build_library(self):
         page = self.pages[1]
         docs = card(page, fill="x")
         head = row(docs)
-        self.count = label(head, "已导入文档", 12, bold=True)
+        self.count = label(head, self.tr("已导入文档"), 12, bold=True)
         self.count.pack(side="left")
-        button(head, "＋ 导入文件", self.add_docs, True).pack(side="right")
-        button(head, "更新索引", self.refresh_docs).pack(side="right", padx=8)
-        button(head, "移除选中", self.remove_doc).pack(side="right")
-        self.docs = table(docs, {"文件": 180, "片段": 58, "来源路径": 435}, 4)
-        label(docs, "仅索引选中的文件。源文件修改后请更新索引，移除不会删除原件。", 9, MUTED).pack(fill="x")
+        button(head, self.tr("＋ 导入文件"), self.add_docs, True).pack(side="right")
+        button(head, self.tr("更新索引"), self.refresh_docs).pack(side="right", padx=8)
+        button(head, self.tr("移除选中"), self.remove_doc).pack(side="right")
+        self.docs = table(docs, {self.tr("文件"): 180, self.tr("片段"): 90, self.tr("来源路径"): 395}, 4)
+        label(docs, self.tr("仅索引选中的文件。源文件修改后请更新索引，移除不会删除原件。"), 9, MUTED).pack(fill="x")
         search = card(page, fill="both", expand=True, pady=(12, 0))
         line = row(search, pady=(0, 8))
-        label(line, "全文检索", 12, bold=True).pack(side="left")
+        label(line, self.tr("全文检索"), 12, bold=True).pack(side="left")
         self.query = ttk.Entry(line, font=(FONT, 11))
         self.query.pack(side="left", fill="x", expand=True, padx=14, ipady=4)
         self.query.bind("<Return>", lambda _: self.search())
-        button(line, "基于资料回答", lambda: self.search(True), True).pack(side="right")
-        button(line, "搜索", self.search).pack(side="right", padx=(0, 8))
+        button(line, self.tr("基于资料回答"), lambda: self.search(True), True).pack(side="right")
+        button(line, self.tr("搜索"), self.search).pack(side="right", padx=(0, 8))
         self.results = self.text_box(search)
         self.clear_results()
 
@@ -373,7 +412,7 @@ class Center(tk.Tk):
         widget.configure(state="disabled")
 
     def clear_results(self):
-        self.display(self.results, "输入关键词，查看带来源行号或 PDF 页码的片段。\n基于资料回答需要先启动 Pi 或 Llama Web，最多使用 3 个相关片段。")
+        self.display(self.results, self.tr("输入关键词，查看带来源行号或 PDF 页码的片段。\n基于资料回答需要先启动 Pi 或 Llama Web，最多使用 3 个相关片段。"))
 
     def load_docs(self):
         generation = self.generation
@@ -381,7 +420,7 @@ class Center(tk.Tk):
             if generation != self.generation:
                 return
             self.docs.delete(*self.docs.get_children())
-            self.count.configure(text=f"已导入   {len(rows)} 份文档")
+            self.count.configure(text=self.tr("已导入   {} 份文档", len(rows)))
             for item in rows:
                 self.docs.insert("", "end", iid=str(item["id"]),
                                  values=(Path(item["path"]).name, item["parts"], item["path"]))
@@ -390,14 +429,14 @@ class Center(tk.Tk):
     def changed(self, rows):
         self.load_docs()
         self.clear_results()
-        failures = [str(item["path"]) + "   " + item["error"] for item in rows if "error" in item]
-        self.status.set(f"文档处理完成   /   成功 {len(rows) - len(failures)}   ·   失败 {len(failures)}")
+        failures = [str(item["path"]) + "   " + self.tr(item["error"]) for item in rows if "error" in item]
+        self.status.set(self.tr("文档处理完成   /   成功 {}   ·   失败 {}", len(rows) - len(failures), len(failures)))
         if failures:
-            self.display(self.results, "以下文件未更新，已有索引仍保留。\n\n" + "\n".join(failures))
+            self.display(self.results, self.tr("以下文件未更新，已有索引仍保留。\n\n") + "\n".join(failures))
 
     def add_docs(self):
-        files = filedialog.askopenfilenames(initialdir=self.workspace, title="导入文档",
-                                            filetypes=[("本地资料", " ".join("*" + ext for ext in sorted(EXTENSIONS)))])
+        files = filedialog.askopenfilenames(initialdir=self.workspace, title=self.tr("导入文档"),
+                                            filetypes=[(self.tr("本地资料"), " ".join("*" + ext for ext in sorted(EXTENSIONS)))])
         if not files:
             return
         library = self.library
@@ -409,19 +448,19 @@ class Center(tk.Tk):
                 except Exception as exc:
                     items.append({"error": str(exc), "path": filename})
             return items
-        self.submit("library", add, self.changed, "正在建立全文索引…")
+        self.submit("library", add, self.changed, self.tr("正在建立全文索引…"))
 
     def refresh_docs(self):
-        self.submit("library", self.library.refresh, self.changed, "正在检查源文件变化…")
+        self.submit("library", self.library.refresh, self.changed, self.tr("正在检查源文件变化…"))
 
     def remove_doc(self):
         selection = self.docs.selection()
         if not selection:
-            return self.status.set("请在文档列表中选择一项")
+            return self.status.set(self.tr("请在文档列表中选择一项"))
         name = self.docs.item(selection[0], "values")[0]
         library = self.library
-        if messagebox.askyesno("移除索引", f"从当前知识库移除 {name}？原件将保留。"):
-            self.submit("library", lambda: library.remove(int(selection[0])), lambda _: self.changed([{}]), "正在移除…")
+        if messagebox.askyesno(self.tr("移除索引"), self.tr("从当前知识库移除 {}？原件将保留。", name)):
+            self.submit("library", lambda: library.remove(int(selection[0])), lambda _: self.changed([{}]), self.tr("正在移除…"))
 
     def search(self, ask=False):
         query = self.query.get().strip()
@@ -431,47 +470,47 @@ class Center(tk.Tk):
         def retrieve():
             hits = library.search(query, 3 if ask else 10)
             if ask and hits:
-                return hits, backend.answer(query, hits)
+                return hits, backend.answer(query, hits, self.language)
             return hits, None
         def render(result):
             hits, reply = result
-            self.status.set(f"找到 {len(hits)} 个相关片段" + ("   ·   回答由本地模型生成，请对照原文核查。" if reply else ""))
-            self.display(self.results, "" if hits else "没有相关片段。请尝试其他关键词。")
+            self.status.set(self.tr("找到 {} 个相关片段", len(hits)) + (self.tr("   ·   回答由本地模型生成，请对照原文核查。") if reply else ""))
+            self.display(self.results, "" if hits else self.tr("没有相关片段。请尝试其他关键词。"))
             self.results.configure(state="normal")
             if reply:
-                self.results.insert("end", "本地模型回答\n", "ref")
+                self.results.insert("end", self.tr("本地模型回答\n"), "ref")
                 self.results.insert("end", reply + "\n\n")
             for n, hit in enumerate(hits, 1):
-                pos = f"第 {hit['page']} 页" if hit["page"] else f"第 {hit['line']} 行起"
+                pos = self.tr("第 {} 页", hit['page']) if hit["page"] else self.tr("第 {} 行起", hit['line'])
                 self.results.insert("end", f"[{n}]  {hit['path']}   ·   {pos}\n", "ref")
                 self.results.insert("end", hit["text"].strip() + "\n\n")
             self.results.configure(state="disabled")
-        self.submit("library", retrieve, render, "正在检索并请求本机模型…" if ask else "正在检索…")
+        self.submit("library", retrieve, render, self.tr("正在检索并请求本机模型…") if ask else self.tr("正在检索…"))
 
     def build_services(self):
         page = self.pages[2]
         services = card(page, fill="x")
-        label(services, "本机监听端口", 12, bold=True).pack(fill="x", pady=(0, 6))
+        label(services, self.tr("本机监听端口"), 12, bold=True).pack(fill="x", pady=(0, 6))
         for port, title in backend.PORTS.items():
             line = row(services, pady=4)
             label(line, title, 11, bold=True, width=15).pack(side="left")
             label(line, f"127.0.0.1:{port}", color=MUTED, width=19).pack(side="left")
-            state = label(line, "检查中…", color=MUTED)
+            state = label(line, self.tr("检查中…"), color=MUTED)
             state.pack(side="left")
-            stop = button(line, "停止", lambda p=port: self.manage(p, True))
+            stop = button(line, self.tr("停止"), lambda p=port: self.manage(p, True))
             stop.pack(side="right")
-            open_btn = button(line, "打开", lambda p=port: self.manage(p, False))
+            open_btn = button(line, self.tr("打开"), lambda p=port: self.manage(p, False))
             open_btn.pack(side="right", padx=8)
             self.listeners[port] = (state, open_btn, stop)
             for btn in (stop, open_btn):
                 btn.configure(state="disabled")
         panel = card(page, fill="both", expand=True, pady=(14, 0))
         tools = row(panel, pady=(0, 12))
-        label(tools, "环境诊断", 12, bold=True).pack(side="left")
-        button(tools, "开始诊断", self.diagnose, True).pack(side="right")
-        button(tools, "日志目录", self.logs).pack(side="right", padx=8)
+        label(tools, self.tr("环境诊断"), 12, bold=True).pack(side="left")
+        button(tools, self.tr("开始诊断"), self.diagnose, True).pack(side="right")
+        button(tools, self.tr("日志目录"), self.logs).pack(side="right", padx=8)
         self.output = self.text_box(panel)
-        self.display(self.output, "诊断将检查运行时、显存、模型文件和服务归属。\n打开或停止服务前会校验进程路径。")
+        self.display(self.output, self.tr("诊断将检查运行时、显存、模型文件和服务归属。\n打开或停止服务前会校验进程路径。"))
 
     def logs(self):
         config.LOGS.mkdir(exist_ok=True, parents=True)
@@ -481,19 +520,19 @@ class Center(tk.Tk):
         workspace = self.workspace
         def done(text):
             self.display(self.output, text)
-            self.status.set("环境诊断已完成")
-        self.submit("diagnose", lambda: backend.diagnose(workspace), done, "正在诊断…")
+            self.status.set(self.tr("环境诊断已完成"))
+        self.submit("diagnose", lambda: backend.diagnose(workspace), done, self.tr("正在诊断…"))
 
     def manage(self, port, stop):
-        if stop and not messagebox.askyesno("停止服务", f"确认停止 {backend.PORTS[port]}？使用此服务的会话将被中断。"):
+        if stop and not messagebox.askyesno(self.tr("停止服务"), self.tr("确认停止 {}？使用此服务的会话将被中断。", backend.PORTS[port])):
             return
         def done(number):
             if stop:
-                self.status.set(f"已发送停止请求   /   {backend.PORTS[number]}")
+                self.status.set(self.tr("已发送停止请求   /   {}", backend.PORTS[number]))
             else:
                 webbrowser.open(f"http://127.0.0.1:{number}/")
-                self.status.set("已交给默认浏览器打开")
-        self.submit("service", lambda: backend.service(port, stop), done, "正在核对服务归属…")
+                self.status.set(self.tr("已交给默认浏览器打开"))
+        self.submit("service", lambda: backend.service(port, stop), done, self.tr("正在核对服务归属…"))
 
     def poll_status(self):
         self.submit("monitor", backend.snapshot, self.update_status)
@@ -504,41 +543,42 @@ class Center(tk.Tk):
                 if mode == "5":
                     self.records()
                 if code:
-                    self.status.set(f"{MODES[mode][0]} 已退出，退出码 {code}。请检查运行日志。")
+                    self.status.set(self.tr("{} 已退出，退出码 {}。请检查运行日志。", MODES[mode][0], code))
         self.after(4500, self.poll_status)
 
     def update_status(self, data):
+        self.snapshot = data
         for key, (bar, value) in self.meters.items():
             free, total = data[key]
             bar.delete("all")
-            value.configure(text="暂无数据")
+            value.configure(text=self.tr("暂无数据"))
             if total:
                 used = max(0, total - free)
                 bar.create_rectangle(0, 0, 150 * used / total, 6, fill=MINT if free > total * 0.1 else "#ffac6b", width=0)
                 value.configure(text=f"{used / 1024:.1f}  /  {total / 1024:.1f} GiB")
         for port, (state, open_btn, stop) in self.listeners.items():
             online = data["ports"][port]
-            state.configure(text="●  监听中" if online else "○  空闲", fg=TEAL if online else MUTED)
+            state.configure(text=self.tr("●  监听中") if online else self.tr("○  空闲"), fg=TEAL if online else MUTED)
             for btn in (open_btn, stop):
                 btn.configure(state="normal" if online else "disabled")
-        status = "模型端口已占用" if data["ports"][18080] else "模型服务未启动"
+        status = self.tr("模型端口已占用") if data["ports"][18080] else self.tr("模型服务未启动")
         if data["model"] and data["active"]:
             vision, context = data["active"]
-            status = f"{data['model'].name[:48]}   /   {context:,} tokens   /   " + ("视觉" if vision else "文本")
+            status = f"{data['model'].name[:48]}   /   {context:,} tokens   /   " + (self.tr("视觉") if vision else self.tr("文本"))
         self.live.configure(text="●   " + status)
 
     def build_records(self):
         panel = card(self.pages[3], fill="both", expand=True)
         heading = row(panel)
-        label(heading, "本机测速档案", 13, bold=True).pack(side="left")
-        button(heading, "刷新", self.records).pack(side="right")
-        self.profiles = table(panel, {"模型": 300, "输入": 80, "建议上下文": 110, "最快 tokens/s": 120}, 5)
+        label(heading, self.tr("本机测速档案"), 13, bold=True).pack(side="left")
+        button(heading, self.tr("刷新"), self.records).pack(side="right")
+        self.profiles = table(panel, {self.tr("模型"): 300, self.tr("输入"): 80, self.tr("建议上下文"): 110, self.tr("最快 tokens/s"): 120}, 5)
         self.profiles.bind("<<TreeviewSelect>>", self.show_record)
-        self.detail = label(panel, "选择上方记录查看负载详情", 10, TEAL, True)
+        self.detail = label(panel, self.tr("选择上方记录查看负载详情"), 10, TEAL, True)
         self.detail.pack(fill="x", pady=(14, 4))
-        self.metrics = table(panel, {"上下文": 94, "启动 s": 95, "首字 s": 90, "生成 tokens/s": 120,
-                                     "可用显存 MiB": 120, "可用内存 MiB": 120}, 5)
-        label(panel, "短文本测速只反映当前设备和负载。请在模型服务停止后从启动页运行测速。", 9, MUTED).pack(fill="x", pady=10)
+        self.metrics = table(panel, {self.tr("上下文"): 94, self.tr("启动 s"): 95, self.tr("首字 s"): 90, self.tr("生成 tokens/s"): 120,
+                                     self.tr("可用显存 MiB"): 120, self.tr("可用内存 MiB"): 120}, 5)
+        label(panel, self.tr("短文本测速只反映当前设备和负载。请在模型服务停止后从启动页运行测速。"), 9, MUTED).pack(fill="x", pady=10)
 
     def records(self):
         self.profiles.delete(*self.profiles.get_children())
@@ -548,7 +588,7 @@ class Center(tk.Tk):
             try:
                 data = json.loads(path.read_text("utf8"))
                 best = max(float(m["tokens_s"]) for m in data["measurements"])
-                key = self.profiles.insert("", "end", values=(data["model"], "视觉" if data["vision"] else "文本",
+                key = self.profiles.insert("", "end", values=(data["model"], self.tr("视觉") if data["vision"] else self.tr("文本"),
                                                               data["recommended"], f"{best:.2f}"))
                 self.saved[key] = data
             except (ValueError, KeyError, OSError, TypeError):
@@ -556,13 +596,13 @@ class Center(tk.Tk):
         if self.saved:
             self.profiles.selection_set(next(iter(self.saved)))
         else:
-            self.detail.configure(text="还没有记录，请到模型启动页运行测速。")
+            self.detail.configure(text=self.tr("还没有记录，请到模型启动页运行测速。"))
 
     def show_record(self, event=None):
         selected = self.profiles.selection()
         if selected and selected[0] in self.saved:
             data = self.saved[selected[0]]
-            self.detail.configure(text="投影    /    " + (data["vision"] or "未启用"))
+            self.detail.configure(text=self.tr("投影    /    ") + (data["vision"] or self.tr("未启用")))
             self.metrics.delete(*self.metrics.get_children())
             for m in data["measurements"]:
                 self.metrics.insert("", "end", values=(m["context"], m["startup_s"], m["first_token_s"],
