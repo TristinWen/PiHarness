@@ -28,7 +28,7 @@ function line(value: unknown, size: number): string {
 // Extract before clipping long messages. Only user text can supply constraints.
 const rule = /禁止|必须|务必|不要|不得|不能|别再|只允许|仅限|改为|改成|更正|纠正|记住|保留|不再|不打包|不发版|\b(?:must|never|only|always|instead|correction|remember|do not|don't|keep|avoid|no longer)\b/i;
 
-function* keyPassages(requests: string[], focus: string) {
+export function* keyPassages(requests: string[], focus = "") {
   const terms = focus.toLowerCase().match(/[a-z0-9_.-]{3,}|[\u3400-\u9fff]{2,}/g)?.slice(0, 8) ?? [];
   for (const request of requests) {
     for (const part of request.split(/[\r\n]+|(?<=[。！？])|(?<=[.!?])\s+/)) {
@@ -108,6 +108,7 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
   const prior = (last?.details ?? {}) as Partial<Checkpoint>;
   const previous = preparation.previousSummary ?? "";
   const requests: string[] = [], progress: string[] = [], failures: string[] = [], tools: string[] = [];
+  const inherited: string[] = [];
   const files = [...(preparation.fileOps?.written ?? []), ...(preparation.fileOps?.edited ?? [])];
   let goal = line(prior.goal, 900) || line(previous.match(/^(?:Goal: |## Goal\r?\n)(.+)$/m)?.[1], 900);
   // Migrating a native Pi summary or a session that predates structured checkpoints.
@@ -133,6 +134,15 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
       failures.push(text(message.content));
     } else if (message.role === "branchSummary") {
       progress.push(message.summary);
+    } else if (message.role === "custom" && message.customType === "piharness-handoff") {
+      // The visible note may have been shortened to fit a nearly full session.
+      const data = (message.details as { handoff?: import("./handoff.ts").Handoff })?.handoff;
+      if (!data) continue;
+      goal ||= line(data.goal, 900);
+      if (typeof data.next === "string") requests.push(data.next);
+      if (typeof data.progress === "string") progress.push(...data.progress.split("\n").slice(-3));
+      if (Array.isArray(data.files)) files.unshift(...data.files.slice(-16));
+      if (Array.isArray(data.constraints)) inherited.push(...data.constraints.slice(-6));
     }
   }
 
@@ -141,7 +151,7 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
     goal: goal || "Continue the existing task",
     focus,
     requests: recent(prior.requests, requests, 24, 900),
-    constraints: recent(prior.constraints, keyPassages(requests, focus), 12, 280),
+    constraints: recent(prior.constraints, [...inherited, ...keyPassages(requests, focus)], 12, 280),
     progress: recent(prior.progress, progress, 6, 1000),
     failures: recent(prior.failures, failures, 3, 320),
     tools: recent(prior.tools, tools, 12, 240),

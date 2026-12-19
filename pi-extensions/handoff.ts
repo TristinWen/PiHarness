@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { keyPassages } from "./compaction.ts";
 
 // Project only small, plain-text fields. Never serialize a session entry, tool arguments or results.
 function clip(value: string, limit: number): string {
@@ -45,6 +46,10 @@ function remember(list: string[], value: string, max: number) {
 export function buildHandoff(entries: any[], next: string) {
   let goal = "", pending = "";
   const progress: string[] = [], files: string[] = [], failures: string[] = [];
+  const constraints: string[] = [];
+  const addNotes = (values: unknown) => {
+    if (Array.isArray(values)) for (const value of values.slice(-6)) remember(constraints, clean(value, 240), 6);
+  };
   const calls = new Map<string, { name: string; path: string }>();
   const addProgress = (value: unknown) => remember(progress, clean(value, 360), 3);
   const addFile = (value: unknown) => remember(files, clean(value, 240), 16);
@@ -57,6 +62,7 @@ export function buildHandoff(entries: any[], next: string) {
       if (!data) continue;
       goal ||= clean(data.goal);
       pending = clean(data.next) || pending;
+      addNotes(data.constraints);
       if (typeof data.progress === "string") data.progress.split("\n").slice(-3).forEach(addProgress);
       if (Array.isArray(data.files)) data.files.slice(-16).forEach(addFile);
       if (Array.isArray(data.failures)) {
@@ -72,17 +78,19 @@ export function buildHandoff(entries: any[], next: string) {
       const summary = typeof entry.summary === "string" ? entry.summary : "";
       // PiHarness stores raw tool output in details.failures. Only use selected summary fields.
       goal ||= clean(details.goal) || clean(summary.match(/^(?:Goal: |## Goal\r?\n)(.+)$/m)?.[1]);
+      addNotes(details.constraints);
       if (Array.isArray(details.progress)) details.progress.slice(-3).forEach(addProgress);
       else addProgress(details.progress ?? summary.match(/^(?:Recent progress: |### Done\r?\n)(.+)$/m)?.[1]);
       if (Array.isArray(details.modifiedFiles)) details.modifiedFiles.slice(-16).forEach(addFile);
       const request = Array.isArray(details.requests) ? details.requests.at(-1) : undefined;
-      pending = clean(request) || clean(summary.match(/^(?:Latest requests: |## Next Steps\r?\n)(.+)$/m)?.[1]) || pending;
+      pending = clean(request) || clean(summary.match(/^(?:Latest requests?: |## Next Steps\r?\n)(.+)$/m)?.[1]) || pending;
       continue;
     }
     if (entry?.type !== "message" || !entry.message) continue;
     const message = entry.message;
     if (message.role === "user") {
       const text = messageText(message.content);
+      addNotes([...keyPassages([text])]);
       if (!goal) goal = text;
       else if (text && text !== goal) pending = text;
     } else if (message.role === "assistant") {
@@ -107,7 +115,8 @@ export function buildHandoff(entries: any[], next: string) {
       }
     }
   }
-  return { goal, progress: progress.join("\n"), files, failures, next: clean(next) || (pending !== goal ? pending : "") };
+  return { goal, progress: progress.join("\n"), files, failures, next: clean(next) || (pending !== goal ? pending : ""),
+    ...(constraints.length ? { constraints } : {}) };
 }
 
 export function renderHandoff(data: ReturnType<typeof buildHandoff>, contextWindow: number): string {
@@ -120,6 +129,7 @@ export function renderHandoff(data: ReturnType<typeof buildHandoff>, contextWind
   const fields = [
     [zh ? "目标" : "Goal", clean(data.goal), 26],
     [zh ? "下一步" : "Next", clean(data.next), 30],
+    [zh ? "历史要求" : "Earlier requests", clean([...(data.constraints ?? [])].reverse().join(" · ")), 24],
     [zh ? "进展" : "Progress", clean(data.progress.split("\n").reverse().join(" · "), 1080), 22],
     [zh ? "涉及文件" : "Files", clean([...data.files].reverse().join(" · "), 1200), 14],
     [zh ? "历史失败" : "Failed tools", clean([...data.failures].reverse().join(" · ")), 8],
@@ -133,7 +143,7 @@ export function renderHandoff(data: ReturnType<typeof buildHandoff>, contextWind
     "\n【" + label + "】" + clip(text, Math.floor(budget * weight / total))).join(""), limit);
 }
 
-type Handoff = ReturnType<typeof buildHandoff>;
+export type Handoff = ReturnType<typeof buildHandoff>;
 type RecordV1 = {
   schema: 1; id: string; workspace: string; saved: string; model: string;
   handoff: Handoff; stamps: (string | null)[];

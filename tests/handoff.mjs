@@ -174,6 +174,7 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
   // A record saved with older redaction rules may contain credentials and extra fields.
   const legacy = JSON.parse(saved);
   legacy.handoff.next = "Check --token ExampleSecret";
+  legacy.handoff.constraints = ["Must hide --token ExampleSecret", { raw: "raw output" }];
   legacy.handoff.debug = "raw output";
   writeFileSync(file, JSON.stringify(legacy));
   const other = await open("model-three");
@@ -182,6 +183,7 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
   assert.equal(entry.type, "custom_message");
   assert.doesNotMatch(JSON.stringify(entry), /ExampleSecret|raw output/);
   assert.equal(entry.details.handoff.next, "Check [redacted]");
+  assert.deepEqual(entry.details.handoff.constraints, ["Must hide [redacted]"]);
 
   for (const invalid of ["{", JSON.stringify({ ...legacy, id: "not-an-id" }),
     JSON.stringify({ ...legacy, stamps: [{}] }), JSON.stringify({ ...legacy, workspace: "different" })]) {
@@ -234,6 +236,18 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
     assert.equal(handoff.goal, "迁移项目");
     assert.equal(handoff.next, "请继续阶段 4");
     assert.match(handoff.progress, /已完成阶段 3/);
+    assert.deepEqual(handoff.constraints, ["保留现有接口"]);
+    const resumed = pi.SessionManager.inMemory(cwd);
+    const next = await open("new-model", resumed, { compaction: { keepRecentTokens: 1 } });
+    await next.run("resume");
+    assert.match(resumed.getLeafEntry().content, /保留现有接口/);
+    resumed.appendMessage({ role: "user", content: "继续迁移" });
+    resumed.appendMessage({ role: "assistant", content: "已经完成第四阶段" });
+    resumed.appendMessage({ role: "user", content: "继续" });
+    const again = await next.session.compact();
+    assert.match(again.summary, /迁移项目/);
+    assert.match(again.summary, /保留现有接口/);
+    assert.match(again.summary, /legacy\.ts/);
     const expected = ["legacy.ts", "step1.ts", "step2.ts", "step3.ts"];
     assert.deepEqual({
       checkpoints: checkpoints.map(item => [...item.details.modifiedFiles].sort()),
