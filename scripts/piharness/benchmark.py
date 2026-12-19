@@ -1,5 +1,6 @@
 """Repeated short and long prompt benchmark. Never switch a live model for measurement."""
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -20,21 +21,30 @@ def sample(model, prompt, limit=64):
     request = urllib.request.Request(server.API_URL, json.dumps(payload).encode(), {"Content-Type": "application/json"})
     first = None
     timings = {}
+    complete = False
     with urllib.request.urlopen(request, timeout=120) as response:
         for line in response:
-            if not line.startswith(b"data: ") or line.strip() == b"data: [DONE]":
+            if not line.startswith(b"data:"):
                 continue
-            event = json.loads(line[6:])
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                complete = True
+                break
+            event = json.loads(data)
             if event.get("error"):
                 raise RuntimeError(str(event["error"]))
             if not first and any(choice.get("delta", {}).get("content") for choice in event.get("choices", [])):
                 first = time.monotonic()
             timings.update(event.get("timings") or {})
-    if not first or not timings.get("predicted_per_second"):
-        raise RuntimeError("No generation timings returned by llama-server.")
-    return {"first_token_s": round(first - loaded, 3), "tokens_s": timings["predicted_per_second"],
-            "prompt_tokens": timings.get("prompt_n"),
-            "prompt_tokens_s": timings.get("prompt_per_second")}
+    def positive(value):
+        return value if type(value) in (int, float) and math.isfinite(value) and value > 0 else None
+
+    speed = positive(timings.get("predicted_per_second"))
+    if not complete or not first or not speed:
+        raise RuntimeError("Incomplete stream or invalid generation timing from llama-server.")
+    return {"first_token_s": round(first - loaded, 3), "tokens_s": speed,
+            "prompt_tokens": positive(timings.get("prompt_n")),
+            "prompt_tokens_s": positive(timings.get("prompt_per_second"))}
 
 
 def summarize(samples):
@@ -114,9 +124,11 @@ def measure(model: Path, projector: Path | None, ctx: int, *, trial=None) -> dic
 
 def run(model: Path, projector: Path | None) -> dict:
     models.validate_weights(model, projector)
+    path = profile_path(model, projector)
     auto = platform.context_size(model, projector)
     results = []
-    for ctx in sorted({min(auto, 4096), min(auto, 8192), auto}):
+    contexts = sorted({min(auto, 4096), min(auto, 8192), auto})
+    for ctx in contexts:
         try:
             row = measure(model, projector, ctx)
         except (RuntimeError, OSError, ValueError) as error:
@@ -129,11 +141,28 @@ def run(model: Path, projector: Path | None) -> dict:
     selected = recommend(results)
     data = {"model": model.name, "vision": projector.name if projector else None,
             "recommended": selected, "measurements": results}
+    initial = [row["initial_free_vram_mb"] for row in results if "initial_free_vram_mb" in row]
+    if (len(results) != len(contexts) or (initial and max(initial) - min(initial) >= 512)
+            or (path.is_file() and not any(map(has_headroom, results)))):
+        print("[WARN] Incomplete results, changing VRAM or insufficient memory headroom. No profile saved.")
+        return {**data, "saved": False}
     baseline = next(row for row in results if row["context"] == selected)
     tuning = tune_batch(model, projector, baseline)
     if tuning:
         data["batch_tuning"] = tuning
-    path = profile_path(model, projector)
+    if path != profile_path(model, projector):
+        raise RuntimeError("Model or runtime changed during sampling. No profile saved.")
+    if not tuning and path.is_file():
+        # A busy port or unstable conditions can reject every optional trial.
+        # Preserve a compatible previous choice instead of silently clearing it.
+        try:
+            prior = json.loads(path.read_text("utf8"))["batch_tuning"]
+            if (prior["context"] == selected and prior["baseline"] == baseline["runtime"]["ubatch"]
+                    and prior["kv"] == baseline["runtime"]["kv"]
+                    and abs(prior["headroom_mb"] - baseline["headroom_mb"]) < 512):
+                data["batch_tuning"] = prior
+        except (OSError, TypeError, KeyError, ValueError):
+            pass
     write_json(path, data)
     print(f"Recommended context {selected}. Saved {path}")
     return data

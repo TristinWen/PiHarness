@@ -26,7 +26,8 @@ def signature(model, projector, binary):
 def runtime_identity(model, projector, binary, *, policy=None):
     files = signature(model, projector, binary)
     policy = policy or InferencePolicy.current()
-    return hashlib.sha256(json.dumps([files, policy.kv, policy.speculative]).encode()).hexdigest()
+    settings = (policy.kv, policy.speculative, policy.ubatch, policy.cache_ram, policy.low)
+    return hashlib.sha256(json.dumps([files, settings]).encode()).hexdigest()
 
 
 def profile_path(model: Path, projector: Path | None, *, identity=None) -> Path:
