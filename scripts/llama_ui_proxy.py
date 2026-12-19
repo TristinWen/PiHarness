@@ -137,6 +137,8 @@ def active_settings(*, with_identity=False):
         with urllib.request.urlopen(UPSTREAM + "/props", timeout=3) as response:
             props = json.load(response)
             context = int(props["default_generation_settings"]["n_ctx"])
+            if context <= 0:
+                raise ValueError("No active context window")
             path = props.get("model_path")
     except (OSError, HTTPException, KeyError, TypeError, ValueError):
         context, path = 4096, None
@@ -389,6 +391,8 @@ def _compact(messages, output, model, context, tools=""):
         if message.get("role") == "system":
             system.append(message)
             available -= _message_cost(message)
+            if available < 0 or (available == 0 and len(system) < len(messages)):
+                raise OverflowError("Instructions and tools leave no room for the remaining input.")
         else:
             conversation.append(message)
 

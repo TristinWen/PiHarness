@@ -163,6 +163,27 @@ class ProxyRuntimeTests(unittest.TestCase):
         self.assertEqual(len(self.model.chats), 1)
         self.assertFalse(self.model.summaries)
 
+    def test_unavailable_window_uses_fallback_but_small_window_is_respected(self):
+        messages = [{"role": "user", "content": "你好"}]
+        for context in (None, "", 0, -1):
+            with self.subTest(context=context):
+                self.model.context = context
+                payload = self.read_chat(self.submit(messages))
+                self.assertEqual(payload["max_tokens"], 1024)
+        self.model.context = 128
+        with self.submit(messages).getresponse() as response:
+            self.assertEqual(response.status, 413)
+        self.assertFalse(self.model.tokenized)
+
+    def test_system_and_tools_exhaust_budget_before_user_tokenization(self):
+        tools = [{"type": "function", "function": {"name": "query", "description": "工" * 1600}}]
+        messages = [{"role": "system", "content": "指" * 1400}, {"role": "user", "content": "用户正文"}]
+        with self.submit(messages, tools=tools).getresponse() as response:
+            self.assertEqual(response.status, 413)
+        self.assertNotIn(messages[-1]["content"], self.model.tokenized)
+        self.assertFalse(self.model.summaries)
+        self.assertFalse(self.model.chats)
+
     def test_tool_definitions_and_call_arguments_consume_input_budget(self):
         tool = {"type": "function", "function": {"name": "lookup", "description": "说" * 3000}}
         call = {"type": "function", "id": "one", "function": {"name": "lookup", "arguments": "x" * 3000}}
