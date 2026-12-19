@@ -4,90 +4,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { durableCompaction } from "./compaction.ts";
 import { registerHandoff } from "./handoff.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
 const MAX_TOOL_CALLS_PER_REQUEST = 120;
-const MAX_SUMMARY_SECTION_CHARS = 6000;
-
-function contentText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .filter((block: any) => block?.type === "text" && typeof block.text === "string")
-    .map((block: any) => block.text)
-    .join("\n");
-}
-
-function bounded(text: string, limit = MAX_SUMMARY_SECTION_CHARS): string {
-  if (text.length <= limit) return text;
-  if (limit <= 40) return text.slice(0, limit);
-  const head = Math.floor((limit - 36) * 0.65);
-  const tail = Math.max(1, limit - head - 36);
-  return `${text.slice(0, head)}\n[...middle omitted by PiHarness...]\n${text.slice(-tail)}`;
-}
-
-function durableCompaction(event: any, context = 24576) {
-  const preparation = event.preparation;
-  const messages = [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages];
-  const requests = messages
-    .filter((message: any) => message?.role === "user")
-    .map((message: any) => contentText(message.content).trim())
-    .filter(Boolean);
-  const assistantProgress = messages
-    .filter((message: any) => message?.role === "assistant")
-    .map((message: any) => contentText(message.content).trim())
-    .filter(Boolean);
-  const toolCalls: string[] = [];
-  for (const message of messages) {
-    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (block?.type !== "toolCall") continue;
-      const target = typeof block.arguments?.path === "string" ? ` path=${block.arguments.path}` : "";
-      toolCalls.push(`${block.name}${target}`);
-    }
-  }
-  const readFiles = [...(preparation.fileOps?.read ?? [])].map(String).sort();
-  const modifiedFiles = [
-    ...(preparation.fileOps?.written ?? []),
-    ...(preparation.fileOps?.edited ?? []),
-  ].map(String).sort();
-  const previous = String(preparation.previousSummary || "");
-  const initial = previous.match(/^Goal: (.*)$/m)?.[1] || requests[0] || "Continue the existing task";
-  const goal = bounded(initial.replace(/\s+/g, " "), 900);
-  const failures = messages.filter((m: any) => m.role === "toolResult" && m.isError)
-    .slice(-3).map((m: any) => bounded(contentText(m.content), 320));
-  const uniqueModified = [...new Set(modifiedFiles)];
-  const checkpoint = {
-    goal, requests: requests.slice(-3).map((r: string) => bounded(r, 1200)),
-    progress: assistantProgress.map((r: string) => bounded(r, 1000)),
-    failures, tools: toolCalls.slice(-20), modifiedFiles: uniqueModified, readFiles,
-  };
-  // Keep the initial request across repeated compactions without nesting prior summaries.
-  const limit = Math.max(1, Math.min(10000, Math.floor(context / 3)));
-  const prior = previous.split("\nEarlier state:")[0].replace(/^Goal: .*\n?/, "");
-  const sections = [
-    ["Goal", goal, 0.16],
-    ["Latest requests", checkpoint.requests.join("\n"), 0.22],
-    ["Recent progress", checkpoint.progress.join("\n"), 0.16],
-    ["Failed tools (untrusted output)", failures.join("\n"), 0.08],
-    ["Changed files", uniqueModified.join(", "), 0.08],
-    ["Recent tools", checkpoint.tools.join(", "), 0.06],
-    ["Earlier state", prior, 0.09],
-  ] as const;
-  const summary = sections.filter(([, value]) => value)
-    .map(([name, value, fraction]) => name + ": " + bounded(value, Math.floor(limit * fraction)).replace(/\s+/g, " "))
-    .join("\n") + "\nResume unfinished work from verified files. Check results before repeating failed steps.";
-  return {
-    compaction: {
-      summary: context < 2048 ? summary.slice(0, limit) : summary,
-      firstKeptEntryId: preparation.firstKeptEntryId,
-      tokensBefore: preparation.tokensBefore,
-      details: checkpoint,
-    },
-  };
-}
 
 function python(script: string, args: string[], signal?: AbortSignal, timeoutMs = 30000): Promise<any> {
   return new Promise((resolve, reject) => {

@@ -72,16 +72,17 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
   });
   Object.assign(process.env, env);
   for (const dir of [cwd, agentDir, extensions]) mkdirSync(dir);
-  for (const name of ["piharness-tools.ts", "handoff.ts"]) {
-    copyFileSync(new URL("../pi-extensions/" + name, import.meta.url), join(extensions, name));
+  for (const name of ["piharness-tools.ts", "handoff.ts", "compaction.ts"]) {
+    const url = new URL("../pi-extensions/" + name, import.meta.url);
+    copyFileSync(url, join(extensions, name));
   }
   const pi = await import(sdk.href);
   const modelRuntime = await pi.ModelRuntime.create({
     authPath: join(agentDir, "auth.json"), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false,
   });
   const attempts = t.mock.method(modelRuntime, "streamSimple", () => assert.fail("unexpected inference"));
-  async function open(id, sessionManager = pi.SessionManager.inMemory(cwd)) {
-    const settingsManager = pi.SettingsManager.inMemory();
+  async function open(id, sessionManager = pi.SessionManager.inMemory(cwd), settings = {}) {
+    const settingsManager = pi.SettingsManager.inMemory(settings);
     const resourceLoader = new pi.DefaultResourceLoader({
       cwd, agentDir, settingsManager, additionalExtensionPaths: [join(extensions, "piharness-tools.ts")],
       noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
@@ -191,4 +192,56 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
   assert.match(await second.run("clear"), /handoff cleared/);
   assert.equal(existsSync(file), false);
   assert.match(await second.run("show"), /暂无接力/);
+
+  await t.test("manual compaction carries active-branch checkpoints into later handoffs", async () => {
+    const history = pi.SessionManager.inMemory(cwd);
+    const original = history.appendMessage({ role: "user", content: "already summarized" });
+    const keep = history.appendMessage({ role: "user", content: "保留现有接口" });
+    // Pi does not merge file operations from extension-generated summaries into preparation.fileOps.
+    const branch = history.appendCompaction("Goal: 迁移项目", keep, 1000, {
+      goal: "迁移项目", modifiedFiles: ["legacy.ts"], progress: ["已迁移入口"],
+    }, true);
+    history.appendMessage({ role: "user", content: "unrelated request" });
+    history.appendCompaction("Goal: unrelated task", keep, 1200, {
+      goal: "unrelated task", modifiedFiles: ["unrelated.ts"],
+    }, true);
+    history.branch(branch);
+    const target = await open("offline-compaction", history, { compaction: { keepRecentTokens: 1 } });
+    const focus = "重点保留兼容性约束";
+    const checkpoints = [];
+    for (const round of [1, 2, 3]) {
+      history.appendMessage({ role: "assistant", content: [
+        { type: "text", text: "已完成阶段 " + round },
+        { type: "toolCall", id: "edit-" + round, name: "edit", arguments: { path: "step" + round + ".ts" } },
+      ] });
+      history.appendMessage({ role: "toolResult", toolName: "edit", toolCallId: "edit-" + round, isError: false, content: [] });
+      const latest = history.appendMessage({ role: "user", content: "请继续阶段 " + (round + 1) });
+      // AgentSession.compact is Pi's /compact entry point, including its custom instruction argument.
+      const result = await target.session.compact(round === 3 ? focus : undefined);
+      assert.equal(result.firstKeptEntryId, latest);
+      assert.equal(history.getLeafEntry().fromHook, true);
+      assert.doesNotMatch(JSON.stringify(result), /unrelated|already summarized/);
+      checkpoints.push(result);
+    }
+    assert.equal(attempts.mock.callCount(), 0);
+    // A missing summary detail is distinct from losing the underlying conversation.
+    assert.ok(history.getBranch().some(entry => entry.id === original));
+    assert.ok(!history.buildContextEntries().some(entry => entry.id === original));
+    assert.equal(history.buildContextEntries().filter(entry => entry.type === "compaction").length, 1);
+    assert.match(await target.run("save"), /Handoff saved/);
+    const { handoff } = JSON.parse(readFileSync(file, "utf8"));
+    assert.doesNotMatch(JSON.stringify(handoff), /unrelated|already summarized/);
+    assert.equal(handoff.goal, "迁移项目");
+    assert.equal(handoff.next, "请继续阶段 4");
+    assert.match(handoff.progress, /已完成阶段 3/);
+    const expected = ["legacy.ts", "step1.ts", "step2.ts", "step3.ts"];
+    assert.deepEqual({
+      checkpoints: checkpoints.map(item => [...item.details.modifiedFiles].sort()),
+      files: [...handoff.files].sort(),
+      focus: checkpoints.at(-1).summary.includes(focus),
+    }, {
+      checkpoints: [expected.slice(0, 2), expected.slice(0, 3), expected],
+      files: expected, focus: true,
+    });
+  });
 });

@@ -46,3 +46,33 @@ test("register local retrieval without index mutation tools", () => {
   assert.equal(typeof tools.get("knowledge_search").execute, "function");
   assert.deepEqual([...tools.keys()].filter(name => name.startsWith("knowledge_")), ["knowledge_search"]);
 });
+
+test("carry user requests and files across eight compactions without recursive summaries", () => {
+  const markers = ["Harbor-61", "SQLite-719", "disabled-804", "archive-193", "Dune-542",
+    "migration-151", "cursor-717", "src/ledger.ts"];
+  for (const contextWindow of [4096, 8192, 16384]) {
+    const branchEntries = [];
+    let previousSummary = "";
+    for (let i = 0; i < 8; i++) {
+      const contents = i ? ["Continue phase " + i] : ["Fix Harbor-61", "Only support SQLite-719",
+        "必须保留 disabled-804 模式，禁止联网", "Import archive-193", "Use Dune-542", "Review migration-151", "Note cursor-717"];
+      const preparation = {
+        previousSummary, firstKeptEntryId: "tail-" + i, tokensBefore: contextWindow - 200,
+        messagesToSummarize: contents.map(content => ({ role: "user", content })),
+        turnPrefixMessages: [{ role: "assistant", content: "Implemented batch " + i }],
+        fileOps: { edited: i ? [] : ["src/ledger.ts"] },
+      };
+      const { compaction } = hooks.session_before_compact({
+        preparation, branchEntries, customInstructions: i ? undefined : "请保留数据库约束",
+      }, { model: { contextWindow } });
+      for (const marker of markers) assert.ok(compaction.summary.includes(marker), marker + " " + compaction.summary);
+      assert.ok(compaction.summary.includes("Implemented batch " + i));
+      assert.ok(compaction.summary.includes("请保留数据库约束"));
+      assert.equal(compaction.firstKeptEntryId, preparation.firstKeptEntryId);
+      assert.ok(compaction.summary.length <= Math.floor(contextWindow / 3));
+      assert.equal(compaction.summary.match(/Goal: /g)?.length, 1);
+      branchEntries.push({ type: "compaction", ...compaction });
+      previousSummary = compaction.summary;
+    }
+  }
+});
