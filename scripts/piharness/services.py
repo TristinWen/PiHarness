@@ -207,6 +207,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     platform.LOGS.mkdir(parents=True, exist_ok=True)
     headroom = planning.pressure(model, projector, ctx)
     batch_args = policy.microbatch_args(headroom)
+    environment = policy.environment()
     cache = preferred = None
     if not benchmark_context and Path(llama).is_file():
         try:
@@ -235,9 +236,11 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
         server_log = log_path.open("w" if attempt == 1 else "a", encoding="utf-8", errors="replace")
         if attempt > 1:
             server_log.write(f"\n--- Retrying with {label} ---\n")
-            server_log.flush()
+        elif "LLAMA_ARG_CACHE_RAM" in environment:
+            server_log.write(f"LLAMA_ARG_CACHE_RAM={environment['LLAMA_ARG_CACHE_RAM']}\n")
+        server_log.flush()
         offset = log_path.stat().st_size
-        server_process = subprocess.Popen(command, cwd=ROOT, env=policy.environment(),
+        server_process = subprocess.Popen(command, cwd=ROOT, env=environment,
                                           stdout=server_log, stderr=subprocess.STDOUT)
         print(f"Loading the selected model on GPU ({label})", end="", flush=True)
         deadline = time.monotonic() + 300

@@ -232,3 +232,25 @@ class ServerTests(unittest.TestCase):
                 patch.dict(server.os.environ, LLAMA_ARG_UBATCH="invalid"), self.assertRaises(ValueError):
             server.start_selected_server(self.model, None)
         server.stop_owned_server.assert_not_called()
+
+    def test_host_prompt_cache_scales_with_available_memory(self):
+        with patch.dict(server.os.environ, {}, clear=True), \
+                patch.object(server.planning.hardware, "system_memory") as memory:
+            for available, total, limit in [(0, 0, None), (490, 8192, "0"), (2200, 16384, "512"),
+                                            (4096, 16384, "1024"), (45000, 65536, "8192")]:
+                memory.return_value = available, total
+                policy = server.planning.InferencePolicy.current()
+                self.assertEqual(policy.environment().get("LLAMA_ARG_CACHE_RAM"), limit)
+            server.os.environ["PIHARNESS_PROFILE"] = "low"
+            self.assertEqual(server.planning.InferencePolicy.current().prompt_cache_mb(), "512")
+
+    def test_explicit_cache_limit_survives_restart_and_skips_probe(self):
+        with patch.object(server.planning.hardware, "system_memory") as memory:
+            for value in ("-1", "0", "1500"):
+                with patch.dict(server.os.environ, LLAMA_ARG_CACHE_RAM=value):
+                    policy = server.planning.InferencePolicy.current()
+                    self.assertEqual(policy.environment()["LLAMA_ARG_CACHE_RAM"], value)
+                    self.assertEqual(server.planning.InferencePolicy.saved(server.asdict(policy)), policy)
+            memory.assert_not_called()
+            with patch.dict(server.os.environ, LLAMA_ARG_CACHE_RAM="-2"), self.assertRaises(ValueError):
+                server.planning.InferencePolicy.current()

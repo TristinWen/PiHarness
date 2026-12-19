@@ -73,29 +73,45 @@ class InferencePolicy:
     plan: str | None
     low: bool
     ubatch: str | None
+    cache_ram: str | None
 
     def __post_init__(self):
         if self.ubatch is not None and (not isinstance(self.ubatch, str)
                                         or not self.ubatch.isdecimal() or int(self.ubatch) <= 0):
             raise ValueError("LLAMA_ARG_UBATCH must be a positive integer")
+        if self.cache_ram is not None and (not isinstance(self.cache_ram, str)
+                                           or self.cache_ram != "-1" and not self.cache_ram.isdecimal()):
+            raise ValueError("LLAMA_ARG_CACHE_RAM must be -1 or a nonnegative integer")
 
     @classmethod
     def current(cls):
         plan = os.getenv("PIHARNESS_PLANNED_PROFILE") or None
         low = (plan or os.getenv("PIHARNESS_PROFILE", "")).lower() == "low"
-        return cls(plan, low, os.getenv("LLAMA_ARG_UBATCH") or None)
+        return cls(plan, low, os.getenv("LLAMA_ARG_UBATCH") or None, os.getenv("LLAMA_ARG_CACHE_RAM") or None)
 
     @classmethod
     def saved(cls, state):
         plan = state.get("plan")
-        return cls(plan, state.get("low", plan == "low"), state.get("ubatch"))
+        return cls(plan, state.get("low", plan == "low"), state.get("ubatch"), state.get("cache_ram"))
+
+    def prompt_cache_mb(self):
+        if self.cache_ram is not None:
+            return self.cache_ram
+        available, total = hardware.system_memory()
+        if not total:
+            return None
+        # This is a ceiling for host prompt history, separate from the GPU KV cache.
+        ceiling = 512 if self.low else 8192
+        return str(min(ceiling, available // 512 * 128))
 
     def environment(self):
         env = os.environ.copy()
-        if self.ubatch:
-            env["LLAMA_ARG_UBATCH"] = self.ubatch
-        else:
-            env.pop("LLAMA_ARG_UBATCH", None)
+        # Older servers ignore unrecognized environment options.
+        for key, value in (("LLAMA_ARG_UBATCH", self.ubatch), ("LLAMA_ARG_CACHE_RAM", self.prompt_cache_mb())):
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = value
         return env
 
     def microbatch_args(self, headroom):
