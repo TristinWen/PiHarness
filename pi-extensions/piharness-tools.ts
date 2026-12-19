@@ -123,7 +123,7 @@ const websearch = defineTool({
     region: Type.Optional(Type.String({ default: "wt-wt" })),
   }),
   async execute(_id, params, signal) {
-    const data = await python("web_search.py", ["--max-results", String(params.numResults ?? 3), "--region", params.region ?? "wt-wt", params.query], signal);
+    const data = await python("web_search.py", ["--max-results", String(params.numResults ?? 3), "--region", params.region ?? "wt-wt", params.query], signal, 120000);
     const text = data.results?.length ? data.results.map((item: any, i: number) =>
       `[${i + 1}] ${item.title}\nURL: ${item.url}${item.published ? `\nPublished: ${item.published}` : ""}\n${item.snippet}`
     ).join("\n\n") : `No results found for: ${params.query}`;

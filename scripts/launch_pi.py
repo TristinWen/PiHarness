@@ -183,7 +183,6 @@ def main() -> None:
     if not pi.is_file():
         raise RuntimeError(f"Pi Agent is not installed. Run {ROOT / 'install_pi.bat'} once, then retry.")
     platform.pi_workspace()
-    platform.ensure_python_dependencies()
     model, projector = selected_models()
     context_window = start_selected_server(model, projector)
     try:

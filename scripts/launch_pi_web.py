@@ -119,7 +119,6 @@ def main() -> None:
         return
 
     platform.pi_workspace()
-    platform.ensure_python_dependencies()
     model, projector = selected_models()
     context_window = start_selected_server(model, projector)
     try:

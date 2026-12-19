@@ -5,7 +5,7 @@ import json
 import sys
 from html import unescape
 
-from ddgs import DDGS
+from piharness.runtime import ensure_python_dependencies
 
 
 def main() -> int:
@@ -14,6 +14,9 @@ def main() -> int:
     parser.add_argument("--max-results", type=int, default=3)
     parser.add_argument("--region", default="wt-wt")
     args = parser.parse_args()
+
+    ensure_python_dependencies()
+    from ddgs import DDGS
 
     count = min(max(args.max_results, 1), 10)
     results = []

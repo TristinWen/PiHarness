@@ -17,7 +17,6 @@ def main() -> None:
     print_manual_layout()
     if not command("nvidia-smi.exe"):
         raise RuntimeError("NVIDIA driver was not detected.")
-    ensure_python_dependencies()
     node, _ = ensure_node_runtime()
     print(f"Node.js runtime: {node}")
     run(["nvidia-smi.exe", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"])

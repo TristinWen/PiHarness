@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -32,11 +33,11 @@ def command(name: str) -> Path | None:
 
 
 def ensure_python_dependencies() -> None:
-    try:
-        import ddgs  # noqa: F401
-    except ImportError:
-        print("Installing the free DuckDuckGo search dependency...")
-        run([sys.executable, "-m", "pip", "install", "ddgs>=9,<10"])
+    """Install the optional search package without writing to the tool's JSON channel."""
+    if importlib.util.find_spec("ddgs") is None:
+        subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                        "ddgs>=9,<10"], check=True, stdout=sys.stderr)
+        importlib.invalidate_caches()
 
 
 def port_open(port: int) -> bool:
