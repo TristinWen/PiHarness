@@ -7,6 +7,7 @@ from pathlib import Path
 
 from llama_chat_common import ROOT
 import restore
+import benchmark
 
 
 def available_models() -> list[Path]:
@@ -87,7 +88,7 @@ def main() -> None:
     restore.ensure_default_models()
     model = choose_model()
     projector = choose_projector(model)
-    ctx = str(restore.context_size(model, projector))
+    ctx = str(benchmark.planned_context(model, projector))
     restore.print_hardware_profile(model, int(ctx))
     print(f"\nSelected model: {model.name}")
     print(f"Vision projector: {projector.name if projector else 'OFF (text only)'}")
@@ -98,7 +99,11 @@ def main() -> None:
     print("  [2] Pi Agent Web")
     print("  [3] Llama CLI")
     print("  [4] Llama Web")
+    print("  [5] Benchmark selected model")
     mode = input("Select (default 1): ").strip() or "1"
+    if mode == "5":
+        benchmark.run(model, projector)
+        return
     if mode not in {"1", "2", "3", "4"}:
         raise RuntimeError("Invalid launch mode.")
     ensure_runtime(mode)
@@ -108,7 +113,7 @@ def main() -> None:
         "PIHARNESS_MODEL": str(model),
         "PIHARNESS_MMPROJ": str(projector) if projector else "",
         "PIHARNESS_VISION": "1" if projector else "0",
-        "PIHARNESS_AUTO_CTX": "0" if os.getenv("CTX_SIZE") else "1",
+        "PIHARNESS_AUTO_CTX": "0" if os.getenv("CTX_SIZE") or os.getenv("PIHARNESS_PROFILE") else "1",
         "CTX_SIZE": ctx,
     })
     os.environ["CTX_SIZE"] = ctx

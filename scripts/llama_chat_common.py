@@ -97,22 +97,26 @@ def stop_owned_server() -> None:
     raise RuntimeError("The previous llama-server did not stop.")
 
 
-def start_selected_server(model: Path, projector: Path | None) -> int:
+def start_selected_server(model: Path, projector: Path | None, *, benchmark_context: int | None = None) -> int:
     global server_process
     server_process = None
     try:
-        return _start(model, projector)
+        return _start(model, projector, benchmark_context)
     except BaseException:
         cleanup()
         raise
 
 
-def _start(model: Path, projector: Path | None) -> int:
+def _start(model: Path, projector: Path | None, benchmark_context: int | None) -> int:
     global server_process, server_log
-    ctx = restore.context_size(model, projector)
+    ctx = benchmark_context or restore.context_size(model, projector)
     automatic = os.getenv("PIHARNESS_AUTO_CTX") == "1" or not os.getenv("CTX_SIZE")
+    if benchmark_context:
+        automatic = False
     state = restore.LOGS / "listener.json"
     if healthy():
+        if benchmark_context:
+            raise RuntimeError("Model port already in use")
         try:
             saved = json.loads(state.read_text("utf8"))
             owner = int(saved["pid"])

@@ -49,3 +49,10 @@ class ServerTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 server.ensure_proxy()
         self.process.terminate.assert_called_once()
+
+    def test_benchmark_recommends_largest_near_fastest_window(self):
+        import benchmark
+        with patch.object(benchmark, "profile_path", return_value=self.folder / "profile.json"), \
+                patch.object(benchmark, "measure", side_effect=[{"context": 4096, "tokens_s": 10},
+                                                               {"context": 8192, "tokens_s": 9.5}]):
+            self.assertEqual(benchmark.run(self.model, None)["recommended"], 8192)
