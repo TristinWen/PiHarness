@@ -153,7 +153,7 @@ class LibraryPage:
                         self.events.put(("progress", self.status.set, self.tr("首字 {} 秒", round(first[0], 2)), None))
                     self.events.put(("progress", append, text, None))
                 started = time.monotonic()
-                return hits, backend.answer(query, hits, self.language, emit, self.cancel.is_set)
+                return backend.answer(query, hits, self.language, emit, self.cancel.is_set, include_sources=True)
             return hits, None
         def render(result):
             hits, reply = result
