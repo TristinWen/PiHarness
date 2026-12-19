@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from . import api as platform, lifecycle, listener, planning
+from . import api as platform, lifecycle, listener, models, planning
 from .config import ROOT, read_settings, write_settings, write_json
 
 SERVER_URL = f"http://127.0.0.1:{platform.LLAMA_PORT}"
@@ -151,6 +151,12 @@ def benchmark_server(model: Path, projector: Path | None, context: int, *, trial
             cleanup()
 
 
+def _preflight(model, projector):
+    """Check every required file before stopping a verified running server."""
+    models.validate_weights(model, projector)
+    return platform.cuda_llama(model)
+
+
 def restart():
     with lifecycle.transition(platform.LOGS):
         state = json.loads((platform.LOGS / "listener.json").read_text("utf8"))
@@ -161,6 +167,7 @@ def restart():
                 or not check_listener(int(state["pid"]), projector)):
             raise RuntimeError("Could not verify the current model configuration")
         resume = (planning.InferencePolicy.saved(state), int(state["actual"]), int(state["requested"]))
+        _preflight(model, projector)
         subprocess.run(service_command() + ["-ExpectedProcess", str(state["pid"]), "-Stop"], check=True)
         _wait_for_stop()
         _load(model, projector, resume=resume)
@@ -177,6 +184,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
         automatic = not benchmark_context and (os.getenv("PIHARNESS_AUTO_CTX") == "1" or not os.getenv("CTX_SIZE"))
     mode = policy.plan
     state = platform.LOGS / "listener.json"
+    llama = _preflight(model, projector)
     if healthy():
         if benchmark_context or resume:
             raise RuntimeError("Model port already in use")
@@ -203,7 +211,6 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
     elif platform.port_open(platform.LLAMA_PORT):
         raise RuntimeError("Model port is busy or still loading. Wait for readiness before retrying.")
 
-    llama = platform.cuda_llama(model)
     platform.LOGS.mkdir(parents=True, exist_ok=True)
     headroom = planning.pressure(model, projector, ctx)
     batch_args = policy.server_batch_args(model, projector, ctx, headroom,
