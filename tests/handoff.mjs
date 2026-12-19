@@ -3,7 +3,22 @@ import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderHandoff } from "../pi-extensions/handoff.ts";
+import { buildHandoff, renderHandoff } from "../pi-extensions/handoff.ts";
+
+test("credentials are removed before saving handoff fields, including old compacted text", () => {
+  for (const value of [
+    "Authorization: Token ExampleSecret", "Authorization: ExampleSecret", "Authorization: Bearer ExampleSecret",
+    "PRIVATE_KEY=ExampleSecret", 'secret_key="ExampleSecret"', "密钥：ExampleSecret", "API_KEY=ExampleSecret",
+    "--token ExampleSecret", '--api-key "ExampleSecret with spaces"', "https://user:ExampleSecret@localhost",
+  ]) {
+    const data = buildHandoff([
+      { type: "compaction", details: { goal: "Check " + value } },
+      { type: "message", message: { role: "assistant", content: "Checked " + value } },
+    ], "Review " + value);
+    assert.doesNotMatch(JSON.stringify(data), /ExampleSecret|with spaces/);
+    assert.match(data.next, /^Review /);
+  }
+});
 
 test("a nearly full session still receives the goal and next step in both languages", () => {
   // /handoff resume permits as little as 160 available tokens, then passes twice that to render.

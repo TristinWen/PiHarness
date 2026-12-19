@@ -10,14 +10,19 @@ function clip(value: string, limit: number): string {
   return value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
 
+const secretName = "(?:(?:api|access|private|secret)[ _-]?key|token|password|secret|passwd)";
+const credential = new RegExp(
+  String.raw`(?:(?:\b[\w-]{0,64}${secretName}|密钥|密码|令牌)["']?\s*[:=：]\s*|--${secretName}\s+)` +
+  String.raw`(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)`, "gi");
+
 function clean(value: unknown, limit = 600): string {
   if (typeof value !== "string") return "";
   const text = value.slice(0, 16000)
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, "[redacted]")
     .replace(/```[\s\S]*?(?:```|$)/g, "[code omitted]")
     .replace(/(https?:\/\/)[^\s/]+@/gi, "$1[redacted]@")
-    .replace(/\b(?:bearer|authorization:\s*basic)\s+[^\s,;]+/gi, "[redacted]")
-    .replace(/(?:\b[\w-]{0,64}(?:api[ _-]?key|token|password|secret|passwd)|密钥|密码|令牌)["']?\s*[:=：]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi, "[redacted]")
+    .replace(/\b(?:bearer\s+|authorization["']?\s*[:=]\s*["']?(?:(?:basic|bearer|token)\s+)?)[^\s,;]+/gi, "[redacted]")
+    .replace(credential, "[redacted]")
     .replace(/\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA)[\w-]{6,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]")
     .replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
   return clip(text, limit);
