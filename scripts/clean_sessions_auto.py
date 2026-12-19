@@ -1,41 +1,49 @@
-#!/usr/bin/env python3
-"""Keep the newest Pi Agent sessions and remove older sessions."""
-
+"""Preview or archive old Pi sessions. No session files are deleted."""
+import argparse
 from pathlib import Path
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 SESSION_DIR = ROOT / ".local" / "pi-data-bonsai" / "sessions"
-# Number of sessions to keep (1 = latest only)
-KEEP_COUNT = 1
+
+
+def manage(folder: Path, days: int, action: str) -> None:
+    archive = folder.with_name("session-archive")
+    source, target = (archive, folder) if action == "restore" else (folder, archive)
+    cutoff = time.time() - days * 86400
+    count = size = 0
+    for session in source.rglob("*.jsonl"):
+        relative = session.relative_to(source)
+        destination = target / relative
+        if (session.is_symlink() or not session.is_file()
+                or not session.resolve().is_relative_to(source.resolve())
+                or not destination.resolve().is_relative_to(target.resolve())):
+            continue
+        info = session.stat()
+        if action != "restore" and (info.st_mtime >= cutoff or session.with_suffix(".pin").exists()):
+            continue
+        if destination.exists():
+            print(f"Skipped existing destination: {relative}")
+            continue
+        print(f"{action}: {relative}")
+        if action != "preview":
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            session.rename(destination)
+        count += 1
+        size += info.st_size
+    print(f"{action}: {count} session(s), {size} bytes")
 
 
 def main():
-    """Keep the newest sessions according to their modification time."""
-    sessions = sorted(SESSION_DIR.glob("*.jsonl"), key=lambda item: item.stat().st_mtime, reverse=True)
-    
-    print("=" * 60)
-    print("Pi Agent Session Auto-Cleanup")
-    print("=" * 60)
-    print(f"Sessions found: {len(sessions)}")
-    
-    if len(sessions) <= KEEP_COUNT:
-        print(f"\nSessions count ({len(sessions)}) <= KEEP_COUNT ({KEEP_COUNT}), no cleanup needed.")
-        print("\nCurrent sessions:")
-        for s in sessions:
-            print(f"  - {s.name}")
-        return
-    
-    sessions_to_delete = sessions[KEEP_COUNT:]
-    print(f"\nDeleting {len(sessions_to_delete)} old session(s)...")
-    
-    for session in sessions_to_delete:
-        filename = session.name
-        print(f"  [Delete] {filename}")
-        session.unlink()
-    
-    print(f"\n[OK] Cleanup complete!")
-    print(f"Kept: {KEEP_COUNT} session(s)")
-    print(f"Current count: {len(sessions) - len(sessions_to_delete)}")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--days", type=int, default=30)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--archive", action="store_true")
+    group.add_argument("--restore", action="store_true")
+    args = parser.parse_args()
+    if args.days < 1:
+        parser.error("--days must be positive")
+    manage(SESSION_DIR, args.days, "archive" if args.archive else "restore" if args.restore else "preview")
 
 
 if __name__ == "__main__":

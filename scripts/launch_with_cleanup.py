@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch the main selector after cleaning old Pi Agent sessions."""
+"""Launch the main selector after archiving old Pi Agent sessions."""
 
 import subprocess
 import sys
@@ -10,17 +10,17 @@ CLEANUP_SCRIPT = ROOT / "scripts" / "clean_sessions_auto.py"
 
 
 def main():
-    """Clean old sessions and open the model/run-mode selector."""
+    """Archive old sessions and open the model/run-mode selector."""
     print("=" * 60)
     print("Pi Agent Launch with Session Cleanup")
     print("=" * 60)
     print()
-    
+
     # Run cleanup first
     print("[Step 1] Running session cleanup...")
-    result = subprocess.run([sys.executable, str(CLEANUP_SCRIPT)], 
+    result = subprocess.run([sys.executable, str(CLEANUP_SCRIPT), "--archive"],
                           capture_output=True, text=True)
-    
+
     if result.returncode != 0:
         print("[WARN] Cleanup encountered issues:")
         print(result.stderr)
@@ -28,11 +28,11 @@ def main():
     else:
         print("[OK] Session cleanup completed.")
         print()
-    
+
     # Open the selector after cleanup.
     print("[Step 2] Opening PiHarness launcher...")
     print()
-    
+
     try:
         result = subprocess.run([sys.executable, str(ROOT / "scripts" / "launch.py")], cwd=ROOT)
         raise SystemExit(result.returncode)

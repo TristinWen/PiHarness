@@ -1,19 +1,5 @@
 @echo off
-REM Enable session cleanup on Pi Agent launch
-REM Add this line to your Pi Agent startup script or batch file:
-REM call "%~dp0enable_session_cleanup.bat"
-
-echo ========================================
-REM This script runs automatically on Pi Agent launch
-echo Session cleanup enabled!
-echo ========================================
-echo.
-echo Pi Agent will automatically clean old sessions on startup.
-echo.
-echo To enable automatic cleanup, add this to your startup:
-echo   call "%%~dp0scripts\enable_session_cleanup.bat"
-echo.
-echo Or manually run:
-echo   "%%~dp0scripts\clean_sessions_auto.bat"
-echo ========================================
-pause
+echo Optional archive launcher. Normal start.bat keeps all sessions.
+echo Use a shortcut to scripts\launch_with_cleanup.py to archive unpinned sessions older than 30 days before launching.
+echo Previewing candidates only...
+call "%~dp0clean_sessions_auto.bat"
