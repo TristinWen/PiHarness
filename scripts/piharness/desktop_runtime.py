@@ -37,8 +37,8 @@ def snapshot():
     model = services.active_model() if ports[18080] else None
     active = services.active_configuration() if model else None
     return {"ports": ports, "model": model, "active": active,
-            "gpu": (hardware.gpu_free_memory_mb(), hardware.gpu_memory_mb()),
-            "ram": (hardware.available_system_memory_mb(), hardware.system_memory_mb())}
+            "gpu": hardware.gpu_memory(),
+            "ram": hardware.system_memory()}
 
 
 def launch_environment(plan: LaunchPlan, workspace: Path, profile: str, context: str):

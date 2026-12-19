@@ -8,12 +8,14 @@ import time
 
 from piharness.services import service_command
 import launch_pi
-from piharness import api as platform
+from piharness import api as platform, hardware
 
 
-def memory():
-    print(f"Free GPU {platform.gpu_free_memory_mb()} / {platform.gpu_memory_mb()} MiB | "
-          f"free RAM {platform.available_system_memory_mb()} / {platform.system_memory_mb()} MiB")
+def memory() -> int:
+    free_gpu, total_gpu = hardware.gpu_memory()
+    free_ram, total_ram = hardware.system_memory()
+    print(f"Free GPU {free_gpu} / {total_gpu} MiB | free RAM {free_ram} / {total_ram} MiB")
+    return total_gpu
 
 
 def inspect() -> int:
@@ -25,9 +27,9 @@ def inspect() -> int:
             errors.append(name)
 
     print("PiHarness", platform.ROOT)
-    memory()
+    total_gpu = memory()
     check("Python", sys.version_info >= (3, 11), "Install Python 3.11")
-    check("NVIDIA", platform.gpu_memory_mb(), "Check nvidia-smi")
+    check("NVIDIA", total_gpu, "Check nvidia-smi")
     for filename in ("llama-server.exe", "llama-cli.exe", "ggml-cuda.dll"):
         check(filename, (platform.PRISM_LLAMA_DIR / filename).is_file(), "Check llama-prism")
     check("Portable Node", platform.find_node_runtime(), "Run install_pi.bat")
