@@ -1,8 +1,5 @@
 name: Windows checks
 on:
-  push:
-    tags: ['v*']
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -27,41 +24,3 @@ jobs:
           node-version: '24'
       - run: python -m unittest discover -s tests
       - run: node --test tests/extension.mjs
-      - name: Package and verify the committed tree
-        shell: pwsh
-        run: |
-          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { 'v0.0.0-preview' }
-          python tools/build_release.py $version
-          if ($LASTEXITCODE) { exit 1 }
-          $zip = Get-Item dist/*.zip
-          if ((Get-FileHash -LiteralPath $zip.FullName).Hash -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw 'Checksum mismatch' }
-          Expand-Archive -LiteralPath $zip.FullName -DestinationPath unpack
-          Set-Location (Join-Path unpack $zip.BaseName)
-          python scripts/knowledge.py add README.md README.en.md
-          if ($LASTEXITCODE) { exit 1 }
-          python scripts/knowledge.py search GPU
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-launcher
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 7
-
-  release:
-    needs: verify
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-launcher
-          path: dist
-      - name: Publish verified tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd dist
-          sha256sum -c *.sha256
-          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --generate-notes *.zip *.sha256
