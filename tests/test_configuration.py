@@ -215,6 +215,18 @@ class BonsaiConfigurationTests(unittest.TestCase):
             with patch.object(restore, "MODELS", models_dir):
                 self.assertEqual(launch.matching_projectors(main_model), [generic_projector.resolve()])
 
+    def test_multiple_projectors_and_manual_selection(self):
+        model = restore.MODELS / "Example-7B.gguf"
+        model.touch()
+        first = restore.MODELS / "Example-7B-mmproj-Q8_0.gguf"
+        second = restore.MODELS / "mmproj-Example-7B-F16.gguf"
+        first.touch()
+        second.touch()
+        with patch("builtins.input", return_value="3"):
+            self.assertEqual(launch.choose_projector(model), second)
+        with patch("builtins.input", return_value="4"), patch.object(restore, "choose_gguf", return_value=first):
+            self.assertEqual(launch.choose_projector(model), first)
+
     def test_generic_pair_survives_launch_validation(self):
         model = restore.MODELS / "Example-7B.gguf"
         projector = restore.MODELS / "mmproj-model-f16.gguf"

@@ -605,7 +605,8 @@ def projector_matches(model: Path, projector: Path) -> bool:
     # Conventional projector names are `mmproj-<model identity>-<precision>`.
     # Match that identity against the main filename without assuming a fixed
     # catalog of supported model families.
-    stem = re.sub(r"^mmproj[-_. ]*", "", projector.stem, flags=re.IGNORECASE)
+    stem = re.sub(r"(?:^|[-_. ])mmproj(?=$|[-_. ])", "", projector.stem, flags=re.IGNORECASE)
+    stem = re.sub(r"[-_. ]q[0-9]+_[0-9]+$", "", stem, flags=re.IGNORECASE)
     tokens = [token.lower() for token in re.findall(r"[a-zA-Z]+\d*[a-zA-Z]*|\d+[a-zA-Z]*", stem)]
     precision = {"bf16", "f16", "fp16", "f32", "fp32", "q4", "q5", "q6", "q8"}
     while tokens and (tokens[-1] in precision or re.fullmatch(r"q\d+[a-z0-9]*", tokens[-1])):
@@ -663,7 +664,8 @@ def resolve_models() -> tuple[Path, Path | None]:
     projector = Path(projector_value).resolve() if projector_value else None
     if projector and not valid_gguf(projector, projector=True):
         raise RuntimeError(f"Selected vision projector is missing or invalid: {projector}")
-    if projector and not projector_matches(model, projector) and projector not in matching_projectors(model):
+    if (projector and os.getenv("PIHARNESS_MANUAL_PAIR") != "1" and not projector_matches(model, projector)
+            and projector not in matching_projectors(model)):
         raise RuntimeError(f"Vision projector does not match selected model: {projector}")
     return model, projector
 

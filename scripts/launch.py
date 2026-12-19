@@ -16,8 +16,6 @@ def available_models() -> list[Path]:
 
 def choose_model() -> Path:
     models = available_models()
-    if not models:
-        raise RuntimeError(f"No GGUF model found in {restore.MODELS}")
     print("\nModel:")
     for index, model in enumerate(models, 1):
         print(f"  [{index}] {model.name}")
@@ -40,27 +38,27 @@ matching_projectors = restore.matching_projectors
 
 def choose_projector(model: Path) -> Path | None:
     projectors = matching_projectors(model)
-    if not projectors:
-        print("Vision projector unavailable for this model.")
-        return None
-    projector = projectors[0]
     print("\nVision:")
     print("  [1] Off (text only, default)")
-    print(f"  [2] On ({projector.name})")
+    for index, projector in enumerate(projectors, 2):
+        print(f"  [{index}] On ({projector.name})")
+    browse = len(projectors) + 2
+    print(f"  [{browse}] Select a projector manually...")
     while True:
         choice = input("Select (default 1): ").strip() or "1"
         if choice == "1":
             return None
-        if choice == "2":
-            return projector
-        print("Invalid selection. Try again.")
-
-
-def context_size(model: Path) -> str:
-    override = os.getenv("CTX_SIZE")
-    if override:
-        return str(restore.context_size(model))
-    return str(restore.recommended_context_size(model))
+        if choice == str(browse):
+            selected = restore.choose_gguf("Select a compatible mmproj GGUF", model.parent)
+            if selected is None:
+                continue
+            if restore.valid_gguf(selected, projector=True):
+                return selected
+            print("Expected a GGUF with an mmproj filename marker.")
+        elif choice.isdecimal() and 2 <= int(choice) < browse:
+            return projectors[int(choice) - 2]
+        else:
+            print("Invalid selection. Try again.")
 
 
 def run_installer(script_name: str) -> None:
@@ -111,12 +109,12 @@ def main() -> None:
     env.update({
         "PIHARNESS_ENGINE": "llama",
         "PIHARNESS_MODEL": str(model),
+        "PIHARNESS_MANUAL_PAIR": "1" if projector and projector not in matching_projectors(model) else "0",
         "PIHARNESS_MMPROJ": str(projector) if projector else "",
         "PIHARNESS_VISION": "1" if projector else "0",
         "PIHARNESS_AUTO_CTX": "0" if os.getenv("CTX_SIZE") or os.getenv("PIHARNESS_PROFILE") else "1",
         "CTX_SIZE": ctx,
     })
-    os.environ["CTX_SIZE"] = ctx
     if mode == "1":
         raise SystemExit(subprocess.call([sys.executable, str(ROOT / "scripts" / "launch_pi.py")], cwd=ROOT, env=env))
     if mode == "2":
