@@ -83,7 +83,6 @@ def measure(model: Path, projector: Path | None, ctx: int, *, trial=None) -> dic
     stop = Event()
     gpu = hardware.gpu_memory()
     before = gpu[0]
-    headroom = planning.pressure(model, projector, ctx, gpu=gpu)
     peak = 0
     minimum = None
 
@@ -101,6 +100,10 @@ def measure(model: Path, projector: Path | None, ctx: int, *, trial=None) -> dic
     try:
         with server.benchmark_server(model, projector, ctx, trial=trial) as (actual, process):
             loaded = time.monotonic()
+            runtime = runtime_options(process.args)
+            # Auto mode can retry with a smaller cache. Use the successful launch
+            # and the pre-launch memory snapshot, just like the batch selector.
+            headroom = planning.pressure(model, projector, actual, gpu=gpu, precision=runtime["kv"])
             prompt = "List integers from 1 through 100, in order."
             sample(model, prompt, 8)
             samples = [sample(model, f"Run {n}. {prompt}") for n in range(3)]
@@ -111,7 +114,7 @@ def measure(model: Path, projector: Path | None, ctx: int, *, trial=None) -> dic
             target = min(8192, actual * 3 // 5)
             stress = sample(model, f"Extended.\n{context_prompt(target)}\n{prompt}")
             free = platform.gpu_free_memory_mb()
-            return {"runtime": runtime_options(process.args), "headroom_mb": headroom,
+            return {"runtime": runtime, "headroom_mb": headroom,
                     "initial_free_vram_mb": before, "minimum_free_vram_mb": min(free, minimum) if minimum is not None else free,
                     "context": actual, "startup_s": round(loaded - start, 3), **summarize(samples),
                     "samples": samples, "long": long, "long_samples": long_samples,
