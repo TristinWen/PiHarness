@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 import webbrowser
 
-from . import config, desktop_runtime as backend, models
+from . import sessions, config, desktop_runtime as backend, models
 from .i18n import translate
 from .knowledge import folder_files, excerpts, Library, EXTENSIONS
 from .launcher import LaunchPlan, MODES
@@ -144,6 +144,7 @@ class Center(tk.Tk):
         self.heading = label(top, size=19, bold=True)
         self.heading.pack(side="left")
         button(top, self.tr("切换目录"), self.switch).pack(side="right")
+        button(top, self.tr("会话管理"), lambda: sessions.open_manager(self)).pack(side="right", padx=6)
         self.location = label(top, size=10, color=MUTED)
         self.location.pack(side="right", padx=12)
         self.location.configure(text=self.short_path())

@@ -26,3 +26,22 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(len(list(work.glob("*.jsonl"))), 2)
         manage(folder, 30, "restore")
         self.assertTrue((work / "old.jsonl").exists())
+
+
+class ManagerTests(unittest.TestCase):
+    def test_pin_search_export_and_archive(self):
+        from piharness import sessions
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            path = root / "sessions" / "example.jsonl"
+            path.parent.mkdir()
+            path.write_text('{"message":{"role":"user","content":"needle"}}')
+            self.assertEqual(len(list(sessions.find(root, "needle"))), 1)
+            self.assertIn("needle", sessions.render(path, True))
+            sessions.pin(root, path)
+            with self.assertRaises(ValueError):
+                sessions.move(root, path)
+            sessions.pin(root, path)
+            sessions.move(root, path)
+            sessions.move(root, root / "session-archive" / path.name)
+            self.assertTrue(path.is_file())
