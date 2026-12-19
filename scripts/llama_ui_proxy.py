@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from functools import lru_cache
+from contextvars import ContextVar
 import json
 import sqlite3
 import urllib.error
@@ -17,23 +18,36 @@ SUMMARY_MAX = 1600
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
 
 
-@lru_cache(maxsize=128)
+_tokenizer = ContextVar("tokenizer", default="")
+
+
 def tokens(text: str) -> int:
-    request = urllib.request.Request(UPSTREAM + "/tokenize", json.dumps({"content": text}).encode(),
-                                     {"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=3) as response:
-            return len(json.load(response)["tokens"])
+        if len(text) > 16384:
+            return _count(text)
+        return _cached_count(_tokenizer.get(), text)
     except (OSError, KeyError, ValueError, TypeError):
         return len(text.encode("utf-8"))
 
 
-def estimate(content) -> int:
+@lru_cache(maxsize=128)
+def _cached_count(model: str, text: str) -> int:
+    return _count(text)
+
+
+def _count(text):
+    request = urllib.request.Request(UPSTREAM + "/tokenize", json.dumps({"content": text}).encode(),
+                                     {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=3) as response:
+        return len(json.load(response)["tokens"])
+
+
+def estimate(content, *, upper=False) -> int:
     if isinstance(content, str):
-        return max(1, tokens(content))
+        return max(1, len(content.encode("utf8")) if upper else tokens(content))
     if isinstance(content, list):
-        return sum(estimate(part.get("text", "")) if part.get("type") == "text" else 1200 for part in content)
-    return estimate(json.dumps(content, ensure_ascii=False))
+        return sum(estimate(part.get("text", ""), upper=upper) if part.get("type") == "text" else 1200 for part in content)
+    return estimate(json.dumps(content, ensure_ascii=False), upper=upper)
 
 
 def database() -> sqlite3.Connection:
@@ -55,7 +69,7 @@ def active_settings() -> tuple[str, int]:
 
 
 def request_json(messages: list[dict], limit: int) -> str:
-    model, _ = active_settings()
+    model = _tokenizer.get() or active_settings()[0]
     body = json.dumps({
         "model": model, "messages": messages, "stream": False,
         "max_tokens": limit, "temperature": 0.2,
@@ -91,19 +105,34 @@ def summarize(transcript: str, context: int, limit: int) -> str:
 
 def compact(messages: list[dict], output: int = 0) -> list[dict]:
     model, context = active_settings()
+    marker = _tokenizer.set(model)
+    try:
+        return _compact(messages, output, model, context)
+    finally:
+        _tokenizer.reset(marker)
+
+
+def _compact(messages, output, model, context):
     reserve = min(context // 2, max(output, min(4096, context // 4)))
     budget = context - reserve - 128
-    total = sum(estimate(message.get("content", "")) + 12 for message in messages)
-    if total <= budget:
+    # Byte fallback bounds ordinary text without a separate HTTP request per turn.
+    if sum(estimate(m.get("content", ""), upper=True) + 12 for m in messages) <= budget:
         return messages
-    system = [message for message in messages if message.get("role") == "system"]
-    conversation = [message for message in messages if message.get("role") != "system"]
-    available = budget - sum(estimate(m.get("content", "")) + 12 for m in system)
+    sizes = [estimate(m.get("content", "")) + 12 for m in messages]
+    if sum(sizes) <= budget:
+        return messages
+    system, conversation = [], []
+    available = budget
+    for message, size in zip(messages, sizes):
+        if message.get("role") == "system":
+            system.append(message)
+            available -= size
+        else:
+            conversation.append((message, size))
     limit = max(64, min(SUMMARY_MAX, available // 4))
     keep = min(KEEP_RECENT, available - limit - 64)
     recent, used = [], 0
-    for message in reversed(conversation):
-        size = estimate(message.get("content", "")) + 12
+    for message, size in reversed(conversation):
         if recent and used + size > keep:
             break
         recent.append(message); used += size
@@ -111,7 +140,7 @@ def compact(messages: list[dict], output: int = 0) -> list[dict]:
     old_count = len(conversation) - len(recent)
     if old_count <= 0 or used + limit + 64 > available:
         raise OverflowError("System instructions or the latest message exceed the available context. Shorten the input or increase CTX_SIZE.")
-    older = conversation[:old_count]
+    older = [message for message, _ in conversation[:old_count]]
     serialized = json.dumps(older, ensure_ascii=False, separators=(",", ":"))
     key = hashlib.sha256(f"v2:{model}:{context}:{limit}:{serialized}".encode("utf-8")).hexdigest()
     connection = database()

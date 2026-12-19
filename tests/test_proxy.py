@@ -15,6 +15,20 @@ class ProxyTests(unittest.TestCase):
         self.enterContext(patch.object(proxy, "active_settings", return_value=("demo", 4096)))
         self.enterContext(patch.object(proxy, "tokens", side_effect=len))
 
+    def test_short_history_skips_tokenizer_requests(self):
+        messages = [{"role": "user", "content": f"消息 {n}"} for n in range(60)]
+        self.assertIs(proxy.compact(messages), messages)
+        proxy.tokens.assert_not_called()
+
+    def test_counts_are_scoped_to_the_model(self):
+        with patch.object(proxy, "_count", side_effect=[2, 4]) as count:
+            proxy._cached_count.cache_clear()
+            self.assertEqual(proxy._cached_count("first", "hello"), 2)
+            self.assertEqual(proxy._cached_count("first", "hello"), 2)
+            self.assertEqual(proxy._cached_count("second", "hello"), 4)
+            self.assertEqual(count.call_count, 2)
+            proxy._cached_count.cache_clear()
+
     def test_small_window_and_summary_failure(self):
         messages = [{"role": "user", "content": "a" * 1500} for _ in range(4)]
         with patch.object(proxy, "request_json", side_effect=TimeoutError):
