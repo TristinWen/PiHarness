@@ -52,6 +52,16 @@ def _write_context_test_model(path: Path, *, context: int = 131072) -> None:
 
 
 class BonsaiConfigurationTests(unittest.TestCase):
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(restore, "MODELS", folder))
+        self.enterContext(patch.object(restore, "MANUAL_MODELS", folder / "staged"))
+        for name in (
+            "Ornith-1.5-9B-heretic-Q4_K_M.gguf", "mmproj-Ornith-1.5-9B-BF16.gguf",
+            "Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf", "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf",
+        ):
+            (folder / name).write_bytes(b"GGUF")
+
     def test_windows_launcher_prefers_windows_terminal(self) -> None:
         launcher = (ROOT / "start.bat").read_text(encoding="utf-8")
         self.assertIn("where.exe wt.exe", launcher)
