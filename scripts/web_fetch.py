@@ -73,8 +73,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Fetch one public web page and return bounded UTF-8 text as JSON.")
     parser.add_argument("url")
     parser.add_argument("--max-chars", type=int, default=16000)
+    parser.add_argument("--max-bytes", type=int)
+    parser.add_argument("--offset", type=int, default=0)
     args = parser.parse_args()
-    limit = min(max(args.max_chars, 1000), 50000)
+    limit = min(max(args.max_chars, 1), 50000)
     content_type, charset, raw, final_url = fetch(args.url)
     decoded = raw.decode(charset, errors="replace")
     if content_type in {"text/html", "application/xhtml+xml"}:
@@ -88,7 +90,16 @@ def main() -> int:
     text = unescape(text)
     text = re.sub(r"[ \t\f\v]+", " ", text)
     text = re.sub(r"\n\s*\n\s*\n+", "\n\n", text).strip()
-    print(json.dumps({"url": final_url, "contentType": content_type, "text": text[:limit], "truncated": len(text) > limit or len(raw) > 2_000_000}, ensure_ascii=True))
+    offset = max(0, args.offset)
+    chunk = text[offset:offset + limit]
+    if args.max_bytes is not None:
+        chunk = chunk.encode("utf-8")[:max(4, args.max_bytes)].decode("utf-8", errors="ignore")
+    next_offset = offset + len(chunk) if offset + len(chunk) < len(text) else None
+    print(json.dumps({
+        "url": final_url, "contentType": content_type, "text": chunk,
+        "offset": offset, "nextOffset": next_offset,
+        "truncated": next_offset is not None or len(raw) > 2_000_000,
+    }, ensure_ascii=True))
     return 0
 
 

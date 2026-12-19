@@ -3,7 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
-import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -131,16 +131,32 @@ const websearch = defineTool({
   },
 });
 
+function readLimits(ctx: ExtensionContext, maxChars: number): string[] {
+  const usage = ctx.getContextUsage();
+  const window = usage?.contextWindow || ctx.model?.contextWindow || 4096;
+  // Match launch_pi.py's compaction reserve. Usage can be unknown just after compaction.
+  const reserve = Math.min(4096, Math.floor(window / 2));
+  const used = usage?.tokens ?? window / 4;
+  // Leave room for metadata and another tool result. Keep a small readable chunk near the threshold.
+  const tokens = Math.max(256, Math.floor(Math.min(window / 5, (window - reserve - used - 160) / 2)));
+  // Approximate three ASCII characters or one Chinese character per token. Python owns the offsets.
+  const bytes = tokens * 3;
+  return ["--max-chars", String(Math.min(maxChars, bytes)), "--max-bytes", String(bytes)];
+}
+
 const webfetch = defineTool({
   name: "webfetch", label: "Web Fetch",
   description: "Fetch one public URL and extract bounded readable text. Search first; do not fetch many pages or use this for local files.",
   parameters: Type.Object({
     url: Type.String({ description: "HTTP or HTTPS URL" }),
-    maxChars: Type.Optional(Type.Integer({ minimum: 1000, maximum: 50000, default: 16000 })),
+    maxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: 50000, default: 16000 })),
+    offset: Type.Optional(Type.Integer({ minimum: 0, default: 0, description: "Character offset in the extracted page" })),
   }),
-  async execute(_id, params, signal) {
-    const data = await python("web_fetch.py", ["--max-chars", String(params.maxChars ?? 16000), params.url], signal);
-    return { content: [{ type: "text" as const, text: `[${data.contentType}; truncated=${data.truncated}; ${data.url}]\n${data.text}` }], details: data };
+  async execute(_id, params, signal, _onUpdate, ctx) {
+    const args = [...readLimits(ctx, params.maxChars ?? 16000), "--offset", String(params.offset ?? 0), params.url];
+    const data = await python("web_fetch.py", args, signal);
+    const resume = data.nextOffset !== null ? `continue with offset=${data.nextOffset}` : data.truncated ? "download limit reached" : "complete";
+    return { content: [{ type: "text" as const, text: `[${data.contentType}; ${resume}; ${data.url}]\n${data.text}` }], details: data };
   },
 });
 
@@ -149,18 +165,18 @@ const documentRead = defineTool({
   description: "Read a cached local PDF/text document in resumable chunks. For PDFs, select a page range; use nextOffset to continue a truncated range without rereading it.",
   parameters: Type.Object({
     path: Type.String({ description: "Absolute local path" }),
-    maxChars: Type.Optional(Type.Integer({ minimum: 1000, maximum: 100000, default: 30000 })),
+    maxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: 100000, default: 30000 })),
     offset: Type.Optional(Type.Integer({ minimum: 0, default: 0, description: "Character offset within the selected page range" })),
     startPage: Type.Optional(Type.Integer({ minimum: 1, description: "First PDF page, starting at 1" })),
     endPage: Type.Optional(Type.Integer({ minimum: 1, description: "Last PDF page, inclusive" })),
   }),
-  async execute(_id, params, signal) {
-    const args = ["--max-chars", String(params.maxChars ?? 30000), "--offset", String(params.offset ?? 0)];
+  async execute(_id, params, signal, _onUpdate, ctx) {
+    const args = [...readLimits(ctx, params.maxChars ?? 30000), "--offset", String(params.offset ?? 0)];
     if (params.startPage !== undefined) args.push("--start-page", String(params.startPage));
     if (params.endPage !== undefined) args.push("--end-page", String(params.endPage));
     args.push(params.path);
     const data = await python("extract_content.py", args, signal, 120000);
-    const ocr = data.needsVisionOcr ? `\nLow text density. Inspect cached page images one at a time and persist findings: ${data.renderedPages.join(", ")}` : "";
+    const ocr = data.needsVisionOcr ? `\nLow text density. First cached image: ${data.renderedPages[0]}. Set startPage and endPage to inspect one page at a time.` : "";
     const range = data.totalPages ? `; pages=${data.startPage}-${data.endPage}/${data.totalPages}` : "";
     const resume = data.nextOffset === null ? "complete" : `continue with offset=${data.nextOffset}`;
     return { content: [{ type: "text" as const, text: `[cache=${data.cache}; hit=${data.cacheHit}${range}; ${resume}]${ocr}\n${data.text}` }], details: data };

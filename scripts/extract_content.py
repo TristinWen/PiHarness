@@ -91,6 +91,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("path")
     parser.add_argument("--max-chars", type=int, default=16000)
+    parser.add_argument("--max-bytes", type=int)
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--start-page", type=int)
     parser.add_argument("--end-page", type=int)
@@ -115,7 +116,10 @@ def main() -> int:
                 raise ValueError("page ranges are only supported for PDF files")
             full_text = data["text"]
         offset = max(0, args.offset)
-        text = full_text[offset:offset + args.max_chars]
+        text = full_text[offset:offset + max(1, args.max_chars)]
+        if args.max_bytes is not None:
+            # Always fit one full code point. Advance only by the characters actually returned.
+            text = text.encode("utf-8")[:max(4, args.max_bytes)].decode("utf-8", errors="ignore")
         next_offset = offset + len(text) if offset + len(text) < len(full_text) else None
         rendered_pages = data.get("renderedPages", [])
         if total_pages and rendered_pages:
