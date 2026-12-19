@@ -181,7 +181,7 @@ def summarize(transcript: str, context: int, limit: int, summary: str = "") -> s
 
 
 def _summary_keys(older: list[dict], model: str, context: int, limit: int) -> dict[str, int]:
-    """Match existing v2 keys for the full history and up to 32 recent prefixes."""
+    """Keep dense recent prefixes and sparse checkpoints for long imported histories."""
     digest = hashlib.sha256(f"v2:{model}:{context}:{limit}:[".encode("utf8"))
     encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
     keys = {}
@@ -191,11 +191,31 @@ def _summary_keys(older: list[dict], model: str, context: int, limit: int) -> di
         if count > 1:
             digest.update(b",")
         digest.update(encoder.encode(message).encode("utf8"))
-        if len(older) - count <= 32:
+        distance = len(older) - count
+        if distance <= 256 or (distance <= 4096 and count % 32 == 0):
             prefix = digest.copy()
             prefix.update(b"]")
             keys[prefix.hexdigest()] = count
     return keys
+
+
+def _longest_summary(connection, keys):
+    # The newest few prefixes cover ordinary appends. Probe older ones only on
+    # a miss, and read a single summary body even when hundreds of keys match.
+    newest = list(reversed(keys))
+    for group in (newest[:8], newest[8:]):
+        if not group:
+            break
+        placeholders = ",".join("(?,?)" for _ in group)
+        params = [value for key in group for value in (key, keys[key])]
+        row = connection.execute(
+            f"WITH prefixes(key, covered) AS (VALUES {placeholders}) "
+            "SELECT covered, value FROM prefixes JOIN summaries USING (key) "
+            "ORDER BY covered DESC LIMIT 1", params,
+        ).fetchone()
+        if row:
+            return row
+    return 0, ""
 
 
 def _read_or_generate(older, keys, key, context, limit):
@@ -203,9 +223,7 @@ def _read_or_generate(older, keys, key, context, limit):
     if key:
         # Release the read cursor and connection before any slow model calls.
         with closing(database()) as connection:
-            placeholders = ",".join("?" for _ in keys)
-            rows = connection.execute(f"SELECT key,value FROM summaries WHERE key IN ({placeholders})", tuple(keys))
-            covered, summary = max(((keys[k], text) for k, text in rows), default=(0, ""))
+            covered, summary = _longest_summary(connection, keys)
     if covered == len(older):
         return summary
 
