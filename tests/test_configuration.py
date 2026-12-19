@@ -206,6 +206,17 @@ class BonsaiConfigurationTests(unittest.TestCase):
             with patch.object(restore, "MODELS", models_dir):
                 self.assertEqual(launch.matching_projectors(main_model), [generic_projector.resolve()])
 
+    def test_generic_pair_survives_launch_validation(self):
+        model = restore.MODELS / "Example-7B.gguf"
+        projector = restore.MODELS / "mmproj-model-f16.gguf"
+        model.touch()
+        projector.touch()
+        with patch.dict("os.environ", PIHARNESS_MODEL=str(model), PIHARNESS_MMPROJ=str(projector)):
+            self.assertEqual(restore.resolve_models(), (model, projector))
+            (restore.MODELS / "Other.gguf").touch()
+            with self.assertRaises(RuntimeError):
+                restore.resolve_models()
+
     def test_launcher_does_not_guess_when_generic_projector_pairing_is_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             models_dir = Path(temporary)

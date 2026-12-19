@@ -34,35 +34,7 @@ def choose_model() -> Path:
         print("Invalid selection. Try again.")
 
 
-def matching_projectors(model: Path) -> list[Path]:
-    projectors = [path.resolve() for path in restore.MODELS.glob("*.gguf") if restore.valid_gguf(path, projector=True)]
-    direct_matches = sorted(
-        (path for path in projectors if restore.projector_matches(model, path)),
-        key=lambda path: path.name.lower(),
-    )
-    if direct_matches:
-        return direct_matches
-
-    # Some GGUF publishers use generic names such as `mmproj-model-f16.gguf`.
-    # Pair by elimination only when exactly one main model and one projector
-    # remain unmatched; otherwise guessing could attach an incompatible vision
-    # encoder to a model.
-    models = available_models()
-    unmatched_models = [
-        candidate for candidate in models
-        if not any(restore.projector_matches(candidate, projector) for projector in projectors)
-    ]
-    unmatched_projectors = [
-        projector for projector in projectors
-        if not any(restore.projector_matches(candidate, projector) for candidate in models)
-    ]
-    if (
-        len(unmatched_models) == 1
-        and unmatched_models[0] == model.resolve()
-        and len(unmatched_projectors) == 1
-    ):
-        return unmatched_projectors
-    return []
+matching_projectors = restore.matching_projectors
 
 
 def choose_projector(model: Path) -> Path | None:
