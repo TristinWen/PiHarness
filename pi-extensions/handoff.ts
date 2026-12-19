@@ -108,8 +108,10 @@ export function buildHandoff(entries: any[], next: string) {
 export function renderHandoff(data: ReturnType<typeof buildHandoff>, contextWindow: number): string {
   const limit = Math.max(1, Math.min(4000, Math.floor(contextWindow / 3)));
   const zh = /[\u3400-\u9fff]/.test(data.goal + data.next);
-  const title = zh ? "项目接力 · 仅供历史参考，以当前请求和实际文件为准。"
-    : "Project handoff. Historical reference only. Follow the current request and verify the files.";
+  const title = limit < 240
+    ? (zh ? "项目接力 · 仅供历史参考" : "Project handoff · reference only")
+    : (zh ? "项目接力 · 仅供历史参考，以当前请求和实际文件为准。"
+      : "Project handoff. Historical reference only. Follow the current request and verify the files.");
   const fields = [
     [zh ? "目标" : "Goal", clean(data.goal), 26],
     [zh ? "下一步" : "Next", clean(data.next), 30],
@@ -118,7 +120,9 @@ export function renderHandoff(data: ReturnType<typeof buildHandoff>, contextWind
     [zh ? "历史失败" : "Failed tools", clean([...data.failures].reverse().join(" · ")), 8],
   ] as const;
   const shown = fields.filter(([, text]) => text);
-  const budget = Math.max(0, limit - title.length - shown.reduce((n, [label]) => n + label.length + 3, 0));
+  // In tight windows drop lower-priority sections before labels crowd out the task itself.
+  let budget = limit - title.length - shown.reduce((n, [label]) => n + label.length + 3, 0);
+  while (shown.length > 2 && budget < 64) budget += shown.pop()![0].length + 3;
   const total = shown.reduce((n, [, , weight]) => n + weight, 0);
   return clip(title + shown.map(([label, text, weight]) =>
     "\n【" + label + "】" + clip(text, Math.floor(budget * weight / total))).join(""), limit);
