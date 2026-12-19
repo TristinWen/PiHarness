@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+from concurrent.futures import Future
+from contextlib import closing
 from functools import lru_cache
 from contextvars import ContextVar
 import json
@@ -9,6 +11,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 
 UPSTREAM = "http://127.0.0.1:18080"
 HOST, PORT = "127.0.0.1", 18081
@@ -19,6 +22,8 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
 
 
 _tokenizer = ContextVar("tokenizer", default="")
+_summary_lock = Lock()
+_pending_summaries: dict[str, Future[str]] = {}
 
 
 def tokens(text: str) -> int:
@@ -124,6 +129,51 @@ def _summary_keys(older: list[dict], model: str, context: int, limit: int) -> di
     return keys
 
 
+def _read_or_generate(older, keys, key, context, limit):
+    # Release the read cursor and connection before any slow model calls.
+    with closing(database()) as connection:
+        placeholders = ",".join("?" for _ in keys)
+        rows = connection.execute(f"SELECT key,value FROM summaries WHERE key IN ({placeholders})", tuple(keys))
+        covered, summary = max(((keys[k], text) for k, text in rows), default=(0, ""))
+    if covered == len(older):
+        return summary
+
+    transcript = "\n".join(map(transcript_text, older[covered:]))
+    try:
+        summary = summarize(transcript, context, limit, summary)
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        # Share the excerpt with current waiters only. A later request can retry.
+        width = max(1, (limit - 16) // 4)
+        return "[Excerpt] " + (summary + "\n" + transcript[-width:])[-width:]
+    with closing(database()) as connection, connection:
+        connection.execute("INSERT OR REPLACE INTO summaries(key,value) VALUES(?,?)", (key, summary))
+    return summary
+
+
+def _shared_summary(older, model, context, limit):
+    """Coalesce identical work without blocking other conversations."""
+    keys = _summary_keys(older, model, context, limit)
+    key = next(reversed(keys))
+    with _summary_lock:
+        pending = _pending_summaries.get(key)
+        leader = pending is None
+        if leader:
+            pending = _pending_summaries[key] = Future()
+    if not leader:
+        return pending.result()
+    try:
+        summary = _read_or_generate(older, keys, key, context, limit)
+    except BaseException as error:
+        pending.set_exception(error)
+        raise
+    else:
+        pending.set_result(summary)
+        return summary
+    finally:
+        with _summary_lock:
+            del _pending_summaries[key]
+
+
 def compact(messages: list[dict], output: int = 0) -> list[dict]:
     model, context = active_settings()
     marker = _tokenizer.set(model)
@@ -166,26 +216,7 @@ def _compact(messages, output, model, context):
     if limit < 64 or recent_count == len(conversation):
         raise OverflowError("System instructions or the latest message exceed the available context. Shorten the input or increase CTX_SIZE.")
     older, recent = conversation[:-recent_count], conversation[-recent_count:]
-    keys = _summary_keys(older, model, context, limit)
-    key = next(reversed(keys))
-    connection = database()
-    try:
-        placeholders = ",".join("?" for _ in keys)
-        rows = connection.execute(f"SELECT key,value FROM summaries WHERE key IN ({placeholders})", tuple(keys))
-        covered, summary = max(((keys[k], text) for k, text in rows), default=(0, ""))
-        if covered < len(older):
-            transcript = "\n".join(map(transcript_text, older[covered:]))
-            try:
-                summary = summarize(transcript, context, limit, summary)
-            except (OSError, ValueError, TypeError, KeyError, IndexError):
-                # Keep a bounded excerpt and retry summarization on the next request.
-                width = max(1, (limit - 16) // 4)
-                summary = "[Excerpt] " + (summary + "\n" + transcript[-width:])[-width:]
-            else:
-                connection.execute("INSERT OR REPLACE INTO summaries(key,value) VALUES(?,?)", (key, summary))
-                connection.commit()
-    finally:
-        connection.close()
+    summary = _shared_summary(older, model, context, limit)
     memory = {"role": "system", "content": "Compressed earlier conversation memory:\n" + summary}
     return system + [memory] + recent
 
