@@ -248,4 +248,18 @@ class Library:
             rows = db.execute(sql, (" AND ".join(quoted), size)).fetchall()
             if not rows and len(words) > 1:
                 rows = db.execute(sql, (" OR ".join(quoted), size)).fetchall()
-            return [dict(row) for row in rows]
+            result = [dict(row) for row in rows]
+            vectors = os.getenv("PIHARNESS_VECTORS")
+            if vectors:
+                from .vectors import nearest
+                neighbors = nearest(Path(vectors), words)
+                if neighbors:
+                    expression = " OR ".join(f'"{term}"' for term in neighbors)
+                    candidates = db.execute(sql, (expression, size * 3))
+                    def score(hit):
+                        return max((neighbors.get(w, 0) for w in terms(hit["text"])), default=0)
+                    extra = sorted((dict(r) for r in candidates), key=score, reverse=True)
+                    for item in extra:
+                        if item not in result:
+                            result.append(item)
+            return result[:size]

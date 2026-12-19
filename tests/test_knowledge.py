@@ -101,3 +101,10 @@ class KnowledgeTests(unittest.TestCase):
         self.assertFalse(self.lib.documents())
         with self.assertRaises(ValueError):
             Library(self.root, "../bad")
+
+    def test_vector_expansion(self):
+        from piharness import vectors
+        import os
+        self.lib.add(self.file)
+        with patch.dict(os.environ, PIHARNESS_VECTORS="test.vec"), patch.object(vectors, "nearest", return_value={"gpu": .8}):
+            self.assertIn("GPU", self.lib.search("graphics")[0]["text"])
