@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import hashlib
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from contextlib import closing
 from functools import lru_cache
 from contextvars import ContextVar
 import json
+import select
+import socket
 import sqlite3
 import urllib.error
 import urllib.request
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
@@ -21,9 +24,23 @@ SUMMARY_MAX = 1600
 HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade"}
 
 
+class _ClientGone(Exception):
+    pass
+
+
+class _Summary(Future):
+    waiters = 0  # Protected by _summary_lock.
+
+
 _tokenizer = ContextVar("tokenizer", default="")
+_disconnected = ContextVar("disconnected", default=lambda: False)
 _summary_lock = Lock()
-_pending_summaries: dict[str, Future[str]] = {}
+_pending_summaries: dict[str, _Summary] = {}
+
+
+def _check_client():
+    if _disconnected.get()():
+        raise _ClientGone
 
 
 def tokens(text: str) -> int:
@@ -41,6 +58,7 @@ def _cached_count(model: str, text: str) -> int:
 
 
 def _count(text):
+    _check_client()
     request = urllib.request.Request(UPSTREAM + "/tokenize", json.dumps({"content": text}).encode(),
                                      {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=3) as response:
@@ -74,6 +92,7 @@ def active_settings() -> tuple[str, int]:
 
 
 def request_json(messages: list[dict], limit: int) -> str:
+    _check_client()
     model = _tokenizer.get() or active_settings()[0]
     body = json.dumps({
         "model": model, "messages": messages, "stream": False,
@@ -152,15 +171,39 @@ def _read_or_generate(older, keys, key, context, limit):
 
 def _shared_summary(older, model, context, limit):
     """Coalesce identical work without blocking other conversations."""
+    _check_client()
     keys = _summary_keys(older, model, context, limit)
     key = next(reversed(keys))
     with _summary_lock:
         pending = _pending_summaries.get(key)
         leader = pending is None
         if leader:
-            pending = _pending_summaries[key] = Future()
+            pending = _pending_summaries[key] = _Summary()
+        else:
+            pending.waiters += 1
     if not leader:
-        return pending.result()
+        try:
+            while not pending.done():
+                _check_client()
+                wait((pending,), timeout=0.25)
+            return pending.result()
+        finally:
+            with _summary_lock:
+                pending.waiters -= 1
+
+    disconnected = _disconnected.get()
+
+    def abandoned():
+        if not disconnected():
+            return False
+        with _summary_lock:
+            if pending.waiters:
+                return False
+            # Detach before aborting so a new request cannot join a cancelled job.
+            del _pending_summaries[key]
+            return True
+
+    marker = _disconnected.set(abandoned)
     try:
         summary = _read_or_generate(older, keys, key, context, limit)
     except BaseException as error:
@@ -170,8 +213,10 @@ def _shared_summary(older, model, context, limit):
         pending.set_result(summary)
         return summary
     finally:
+        _disconnected.reset(marker)
         with _summary_lock:
-            del _pending_summaries[key]
+            if _pending_summaries.get(key) is pending:
+                del _pending_summaries[key]
 
 
 def compact(messages: list[dict], output: int = 0) -> list[dict]:
@@ -224,13 +269,30 @@ def _compact(messages, output, model, context):
 class Proxy(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def _client_gone(self):
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
+        except (OSError, ValueError):
+            return True
+
     def proxy(self):
+        marker = _disconnected.set(self._client_gone)
+        try:
+            self._proxy()
+        except (_ClientGone, ConnectionError):
+            self.close_connection = True
+        finally:
+            _disconnected.reset(marker)
+
+    def _proxy(self):
         if self.command == "GET" and self.path == "/proxy-health":
             body = b'{"status":"ok"}'
             self.send_response(200); self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length) if length else None
+        _check_client()
         if self.command == "POST" and self.path.startswith("/v1/chat/completions") and body:
             try:
                 payload = json.loads(body)
@@ -249,25 +311,33 @@ class Proxy(BaseHTTPRequestHandler):
         if body is not None:
             headers["Content-Length"] = str(len(body))
         request = urllib.request.Request(UPSTREAM + self.path, body, headers, method=self.command)
+        _check_client()
         try:
             response = urllib.request.urlopen(request, timeout=1800)
         except urllib.error.HTTPError as error:
             response = error
-        self.send_response(response.status)
-        for key, value in response.headers.items():
-            if key.lower() not in HOP_HEADERS and key.lower() != "content-length":
-                self.send_header(key, value)
-        self.send_header("Connection", "close")
-        self.end_headers()
-        while True:
-            # HTTPResponse.read(size) may wait for the requested buffer to fill,
-            # which turns llama.cpp's token stream into visibly delayed bursts.
-            # read1() returns currently available bytes and preserves SSE cadence.
-            chunk = response.read1(4096)
-            if not chunk:
-                break
-            self.wfile.write(chunk); self.wfile.flush()
-        response.close()
+        except (OSError, HTTPException):
+            self.send_error(502, "Upstream unavailable")
+            return
+        with closing(response):
+            _check_client()
+            self.send_response(response.status)
+            for key, value in response.headers.items():
+                if key.lower() not in HOP_HEADERS and key.lower() != "content-length":
+                    self.send_header(key, value)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                while True:
+                    # read1 returns available bytes without delaying SSE events.
+                    chunk = response.read1(4096)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (OSError, HTTPException):
+                # Headers are already sent. Close both sides on partial streams.
+                self.close_connection = True
 
     do_GET = do_POST = do_PUT = do_DELETE = proxy
     def log_message(self, format, *args):
