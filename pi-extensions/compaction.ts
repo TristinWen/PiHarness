@@ -109,7 +109,11 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
   const previous = preparation.previousSummary ?? "";
   const requests: string[] = [], progress: string[] = [], failures: string[] = [], tools: string[] = [];
   const inherited: string[] = [];
-  const files = [...(preparation.fileOps?.written ?? []), ...(preparation.fileOps?.edited ?? [])];
+  // Pi's fileOps records attempted calls, including rejected edits. Keep legacy
+  // file records but require a result for writes we can match by call ID.
+  const reported = new Set([...(preparation.fileOps?.written ?? []), ...(preparation.fileOps?.edited ?? [])]);
+  const writes = new Map<string, string>();
+  const files: string[] = [];
   let goal = line(prior.goal, 900) || line(previous.match(/^(?:Goal: |## Goal\r?\n)(.+)$/m)?.[1], 900);
   // Migrating a native Pi summary or a session that predates structured checkpoints.
   if (previous && !Array.isArray(prior.progress) && !Array.isArray(prior.requests)) {
@@ -129,9 +133,16 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
         if (block?.type !== "toolCall") continue;
         const path = block.arguments?.path;
         tools.push(typeof path === "string" ? block.name + " path=" + path : block.name);
+        if ((block.name === "write" || block.name === "edit") && typeof path === "string" && block.id) {
+          reported.delete(path);
+          writes.set(block.id, path);
+        }
       }
-    } else if (message.role === "toolResult" && message.isError) {
-      failures.push(messageText(message.content));
+    } else if (message.role === "toolResult") {
+      const target = writes.get(message.toolCallId);
+      writes.delete(message.toolCallId);
+      if (message.isError) failures.push(messageText(message.content));
+      else if (target) files.push(target);
     } else if (message.role === "branchSummary") {
       progress.push(message.summary);
     } else if (message.role === "custom" && message.customType === "piharness-handoff") {
@@ -141,7 +152,7 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
       goal ||= line(data.goal, 900);
       if (typeof data.next === "string") requests.push(data.next);
       if (typeof data.progress === "string") progress.push(...data.progress.split("\n").slice(-3));
-      if (Array.isArray(data.files)) files.unshift(...data.files.slice(-16));
+      if (Array.isArray(data.files)) files.push(...data.files.slice(-16));
       if (Array.isArray(data.constraints)) inherited.push(...data.constraints.slice(-6));
     }
   }
@@ -155,7 +166,7 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
     progress: recent(prior.progress, progress, 6, 1000),
     failures: recent(prior.failures, failures, 3, 320),
     tools: recent(prior.tools, tools, 12, 240),
-    modifiedFiles: recent(prior.modifiedFiles, files, 32, 320),
+    modifiedFiles: recent(prior.modifiedFiles, [...reported, ...files], 32, 320),
     readFiles: recent(prior.readFiles, preparation.fileOps?.read ?? [], 16, 320),
   };
   return { compaction: {

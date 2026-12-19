@@ -211,6 +211,15 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
     const target = await open("offline-compaction", history, { compaction: { keepRecentTokens: 1 } });
     const focus = "重点保留兼容性约束";
     const checkpoints = [];
+    // Pi collects fileOps from calls before seeing whether those calls completed.
+    history.appendMessage({ role: "assistant", content: [
+      { type: "toolCall", id: "rejected", name: "write", arguments: { path: "rejected.ts" } },
+      { type: "toolCall", id: "retry", name: "edit", arguments: { path: "step1.ts" } },
+    ] });
+    for (const toolCallId of ["rejected", "retry"]) {
+      history.appendMessage({ role: "toolResult", toolCallId, isError: true,
+        content: [{ type: "text", text: "Edit rejected" }] });
+    }
     for (const round of [1, 2, 3]) {
       history.appendMessage({ role: "assistant", content: [
         { type: "text", text: "已完成阶段 " + round },
@@ -220,6 +229,8 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
       const latest = history.appendMessage({ role: "user", content: "请继续阶段 " + (round + 1) });
       // AgentSession.compact is Pi's /compact entry point, including its custom instruction argument.
       const result = await target.session.compact(round === 3 ? focus : undefined);
+      assert.ok(!result.details.modifiedFiles.includes("rejected.ts"));
+      assert.ok(result.details.modifiedFiles.includes("step1.ts"));
       assert.equal(result.firstKeptEntryId, latest);
       assert.equal(history.getLeafEntry().fromHook, true);
       assert.doesNotMatch(JSON.stringify(result), /unrelated|already summarized/);
