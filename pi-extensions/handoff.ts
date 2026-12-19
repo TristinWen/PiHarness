@@ -232,7 +232,14 @@ export function registerHandoff(pi: ExtensionAPI, root: string) {
         }
         const usage = ctx.getContextUsage();
         const window = usage?.contextWindow || ctx.model?.contextWindow || 4096;
-        const available = window - (usage?.tokens ?? 0) - Math.min(4096, Math.floor(window / 2));
+        let tokens = usage?.tokens ?? 0;
+        if (usage?.tokens == null && entries.length) {
+          // Pi cannot report usage immediately after compaction. Count the active summary
+          // and retained messages using its own estimator, never the discarded history.
+          const { estimateTokens, sessionEntryToContextMessages } = await import("@earendil-works/pi-coding-agent");
+          tokens = entries.flatMap(sessionEntryToContextMessages).reduce((n, message) => n + estimateTokens(message), 0);
+        }
+        const available = window - tokens - Math.min(4096, Math.floor(window / 2));
         if (available < 160) return notify("请在新会话接续 · Resume in a new session.");
         const size = Math.min(window, available * 2);
         const content = renderHandoff(handoff, size) + clip(note, Math.min(480, Math.floor(size / 12)));

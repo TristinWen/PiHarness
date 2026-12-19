@@ -3,7 +3,24 @@ import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildHandoff, renderHandoff } from "../pi-extensions/handoff.ts";
+import { buildHandoff, registerHandoff, renderHandoff } from "../pi-extensions/handoff.ts";
+
+test("an empty target session needs no usage estimate to resume", async t => {
+  const root = mkdtempSync(join(tmpdir(), "piharness-empty-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let run, message;
+  registerHandoff({
+    registerCommand: (_, command) => { run = command.handler; },
+    sendMessage: value => { message = value; },
+  }, root);
+  const ctx = {
+    cwd: root, ui: { notify() {} }, waitForIdle: async () => {}, getContextUsage: () => null,
+    sessionManager: { buildContextEntries: () => [] },
+  };
+  await run("save Verify the build", ctx);
+  await run("resume", ctx);
+  assert.match(message.content, /Verify the build/);
+});
 
 test("credentials are removed before saving handoff fields, including old compacted text", () => {
   for (const value of [
@@ -124,6 +141,22 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
   assert.match(preview, /model-one/);
   assert.doesNotMatch(preview, /Changed since save/);
   assert.equal(second.session.messages.length, 0);
+  // Before the first post-compaction reply, Pi reports unknown usage even with retained turns.
+  for (const [length, fits] of [[60, true], [12000, false]]) {
+    const compacted = pi.SessionManager.inMemory(cwd);
+    const retained = compacted.appendMessage({ role: "user", content: "x".repeat(length) });
+    compacted.appendCompaction("Goal: Test limits", retained, 16000);
+    const target = await open("compacted", compacted);
+    assert.equal(target.session.getContextUsage().tokens, null);
+    const previous = compacted.getLeafId();
+    const notice = await target.run("resume");
+    if (fits) {
+      assert.equal(compacted.getLeafEntry().type, "custom_message", notice);
+    } else {
+      assert.match(notice, /Resume in a new session/);
+      assert.equal(compacted.getLeafId(), previous);
+    }
+  }
   writeFileSync(join(cwd, "页面.ts"), "different file");
   assert.match(await second.run("show"), /Changed since save\n页面.ts/);
   await second.run("resume");
