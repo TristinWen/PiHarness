@@ -1,16 +1,8 @@
 # Manual downloads
 
-Files in this directory are ignored by Git. PiHarness checks these locations
-before downloading anything:
+Place optional GGUF files in `models/` for staging into `models/source/`.
+Place the official `node-v24.20.0-win-x64.zip` in `node/` for offline Node installation.
+The installer checks the archive SHA-256 before extraction.
 
-```text
-.local/downloads/
-  opencode/  # opencode.exe or opencode-windows-x64.zip
-  llama.cpp/ # official Windows CUDA llama.cpp ZIP archives
-  models/    # optional GGUF staging area; models/source is preferred
-  node/      # optional official Node.js Windows x64 ZIP
-```
-
-Archives may also be placed directly in `.local/downloads/` for compatibility.
-Run `one_click_deploy.bat` again after copying a file. Valid cached files are
-reused; invalid or incomplete archives are reported instead of silently used.
+Extract the complete PrismML CUDA runtime into the repository's `llama-prism/` directory.
+Run `deploy.cmd` from the repository root. Pi and Pi Web use separate npm installers.
