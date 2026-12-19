@@ -36,6 +36,7 @@ class _Summary(Future):
 
 _model_alias = ContextVar("model_alias", default="")
 _tokenizer = ContextVar("tokenizer", default="")
+_tokenizer_failed = ContextVar("tokenizer_failed", default=None)
 _disconnected = ContextVar("disconnected", default=lambda: False)
 _summary_lock = Lock()
 _pending_summaries: dict[str, _Summary] = {}
@@ -47,12 +48,18 @@ def _check_client():
 
 
 def tokens(text: str) -> int:
+    if _tokenizer_failed.get():
+        return len(text.encode("utf-8"))
     try:
         identity = _tokenizer.get()
         if not identity or len(text) > 16384:
             return _count(text)
         return _cached_count(identity, text)
-    except (OSError, KeyError, ValueError, TypeError):
+    except (OSError, HTTPException, KeyError, ValueError, TypeError):
+        # One unavailable endpoint must not cost a timeout for every turn.
+        # Keep the fallback outside the shared LRU and scoped to this request.
+        if _tokenizer_failed.get() is not None:
+            _tokenizer_failed.set(True)
         return len(text.encode("utf-8"))
 
 
@@ -66,7 +73,10 @@ def _count(text):
     request = urllib.request.Request(UPSTREAM + "/tokenize", json.dumps({"content": text}).encode(),
                                      {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=3) as response:
-        return len(json.load(response)["tokens"])
+        ids = json.load(response)["tokens"]
+        if not isinstance(ids, list) or (text and not ids):
+            raise ValueError("Invalid tokenizer response")
+        return len(ids)
 
 
 def estimate(content, *, upper=False) -> int:
@@ -289,9 +299,11 @@ def _prepare(messages, *requests):
     output = _output_limit(context, *requests)
     alias = _model_alias.set(model)
     marker = _tokenizer.set(cache_key)
+    failure = _tokenizer_failed.set(False)
     try:
         return _compact(messages, output, cache_key, context), output
     finally:
+        _tokenizer_failed.reset(failure)
         _tokenizer.reset(marker)
         _model_alias.reset(alias)
 
