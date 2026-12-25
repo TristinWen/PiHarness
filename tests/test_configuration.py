@@ -92,6 +92,17 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertEqual(metadata["_attention_layers"], (1,))
         self.assertEqual(metadata["_recurrent_layers"], (0,))
 
+    def test_temporary_session_is_opt_in_for_both_pi_cli_providers(self):
+        for provider in ("piharness", "openai"):
+            for flag in ("0", "1"):
+                with patch.dict(launch_pi.os.environ, PIHARNESS_TEMP_SESSION=flag), \
+                        patch.object(api, "find_node_runtime", return_value=(ROOT / "node.exe", None)), \
+                        patch.object(api, "native_command", side_effect=lambda args: args), \
+                        patch.object(launch_pi.subprocess, "call", return_value=0) as run:
+                    launch_pi.run_cli(config.MODELS, provider, "test")
+                    self.assertEqual("--no-session" in run.call_args.args[0], flag == "1")
+                    self.assertNotIn("PIHARNESS_TEMP_SESSION", run.call_args.kwargs["env"])
+
     def test_shared_launcher_dispatch(self):
         model = config.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
         projector = config.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"

@@ -1,5 +1,6 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
+    "临时会话（仅 Pi CLI，不保存历史）": "Temporary session (Pi CLI only, no history)",
     "保留收藏会话": "Keep pinned sessions", "清空历史会话": "Clear session history",
     "没有可清理的会话。": "No sessions to clear.",
     "请先关闭正在使用的会话。将永久删除 {} 个会话，含归档，不受搜索条件限制。":

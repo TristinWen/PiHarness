@@ -258,7 +258,11 @@ def run_cli(data: Path, provider: str, model_id: str) -> int:
     print(f"[OK] Pi Agent: {pi}")
     print(f"[OK] Node.js: {node}")
     print("Project handoff · /handoff save [next step] | /handoff show | /handoff resume | /handoff clear")
-    return subprocess.call(platform.native_command([pi, "--provider", provider, "--model", model_id]),
+    args = [pi, "--provider", provider, "--model", model_id]
+    if env.pop("PIHARNESS_TEMP_SESSION", None) == "1":
+        args.append("--no-session")
+        print("[OK] Temporary Pi session. Chat history will not be saved.")
+    return subprocess.call(platform.native_command(args),
                            cwd=platform.pi_workspace(), env=env)
 
 

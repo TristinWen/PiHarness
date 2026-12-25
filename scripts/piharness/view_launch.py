@@ -34,7 +34,13 @@ class LaunchPage:
         self.vision = field(a, self.tr("视觉投影"), [])
         button(line, self.tr("指定投影"), lambda: self.browse(True)).pack(side="right", anchor="s", padx=(10, 0))
         opts = card(page, fill="x", pady=(14, 0))
-        label(opts, self.tr("运行设置"), 13, bold=True).pack(fill="x")
+        heading = row(opts)
+        label(heading, self.tr("运行设置"), 13, bold=True).pack(side="left")
+        if not hasattr(self, "temporary_session"):
+            self.temporary_session = tk.BooleanVar(self)
+        temporary = tk.Checkbutton(heading, text=self.tr("临时会话（仅 Pi CLI，不保存历史）"),
+                                   variable=self.temporary_session, bg=WHITE)
+        temporary.pack(side="right")
         options = row(opts, pady=(10, 12))
         columns = []
         for i in range(3):
@@ -47,6 +53,15 @@ class LaunchPage:
         self.mode.current(0)
         if self.prefs.get("mode") in self.mode["values"]:
             self.mode.set(self.prefs["mode"])
+
+        def update_session_option(event=None):
+            cli = self.mode.current() == 0
+            if not cli:
+                self.temporary_session.set(False)
+            temporary.configure(state="normal" if cli else "disabled")
+
+        self.mode.bind("<<ComboboxSelected>>", update_session_option)
+        update_session_option()
         previous = self.prefs.get("profile", "balanced")
         # v0.1.0 stored the Chinese label. Persist the stable profile ID going forward.
         selected = backend.PROFILES.get(previous, previous)
@@ -84,6 +99,9 @@ class LaunchPage:
         entry.configure(show="*", exportselection=False, width=46)
         hint = label(body, size=9, color=MUTED)
         hint.pack(anchor="w", pady=8)
+        temporary = tk.BooleanVar(dialog, value=self.temporary_session.get())
+        tk.Checkbutton(body, text=self.tr("临时会话（仅 Pi CLI，不保存历史）"),
+                       variable=temporary, bg=WHITE).pack(anchor="w", pady=(0, 8))
         actions = row(body)
 
         def clear():
@@ -98,6 +116,7 @@ class LaunchPage:
                 env = dict(os.environ, **config.launch_options(self.workspace, "balanced", ""),
                            PIHARNESS_MODE="openai", PIHARNESS_LIBRARY=self.library.name)
                 env["PIHARNESS_OPENAI_ENV"] = "1" if use_env.get() else "0"
+                env["PIHARNESS_TEMP_SESSION"] = "1" if temporary.get() else "0"
                 if use_env.get():
                     if not env.get("OPENAI_API_KEY", "").strip():
                         raise ValueError("未检测到 OPENAI_API_KEY，请设置后重启控制中心。")
@@ -222,6 +241,7 @@ class LaunchPage:
             plan = LaunchPlan(model, projection, mode)
             env = backend.launch_environment(plan, self.workspace, self.profile_id(), self.ctx.get().strip())
             env["PIHARNESS_LIBRARY"] = self.library.name
+            env["PIHARNESS_TEMP_SESSION"] = "1" if mode == "1" and self.temporary_session.get() else "0"
             if benchmark and backend.runtime.port_open(config.LLAMA_PORT):
                 return messagebox.showinfo(self.tr("性能测试"), self.tr("请先到服务与诊断页停止当前模型，避免影响已有会话。"))
             self.remember()
