@@ -301,7 +301,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
                         f"and see {log_path}."
                     )
                 detail = "all model layers on GPU" if fit_target is None else f"{fit_target} MiB safety margin"
-                print(f"\n[OK] llama-server: {SERVER_URL} ({detail})")
+                print(f"\n[OK] llama-server: {SERVER_URL} ({detail}, {ctx} tokens, KV {precision})")
                 if not check_listener(server_process.pid, projector):
                     raise RuntimeError("Unexpected llama-server process or vision projector.")
                 if not benchmark_context:
@@ -314,7 +314,7 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
                         except OSError:
                             print("[WARN] Could not save load profile")
                     write_json(state, {"pid": server_process.pid, "identity": identity,
-                                       **asdict(policy), "requested": requested,
+                                       **asdict(policy), "requested": requested, "active_kv": precision,
                                        "actual": ctx, "model": str(model),
                                        "projector": str(projector) if projector else None})
                 server_log.close()

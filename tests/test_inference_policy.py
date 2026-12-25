@@ -48,6 +48,9 @@ class InferencePolicyTests(unittest.TestCase):
             self.assertEqual(gguf._kv_bytes_per_token(metadata, "m."), 25 * 18 * 1.25)
 
     def test_auto_kv_keeps_compute_reserve_and_distinguishes_zero_from_unknown_vram(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(planning.InferencePolicy.current().kv, "auto")
+            self.assertEqual(planning.InferencePolicy.saved({}).kv, "q4_0")
         # 512 MiB weights + 1088 MiB Q8 KV + 768 MiB compute reserve.
         for free, expected in ((2368, "q8_0"), (2367, "q4_0"), (0, "q4_0")):
             with self.subTest(free=free):

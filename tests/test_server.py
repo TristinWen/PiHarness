@@ -130,7 +130,7 @@ class ServerTests(unittest.TestCase):
 
     def test_fast_profile_reuses_warm_window_despite_lower_free_vram(self):
         state = self.folder / "listener.json"
-        state.write_text('{"pid":41, "requested":8192, "actual":8192, "plan":"fast"}')
+        state.write_text('{"pid":41, "requested":8192, "actual":8192, "plan":"fast", "kv":"auto"}')
         with patch.object(server, "healthy", return_value=True), \
                 patch.object(server, "active_state", return_value=(self.model, (False, 8192))), \
                 patch.object(server, "check_listener", return_value=True), \

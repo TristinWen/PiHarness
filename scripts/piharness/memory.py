@@ -12,7 +12,7 @@ _KV_BLOCK_BYTES = {"q4_0": 18, "q8_0": 34, "f16": 64}
 
 
 def kv_mode(value=None):
-    mode = os.getenv("PIHARNESS_KV_CACHE", "q4_0") if value is None else value
+    mode = os.getenv("PIHARNESS_KV_CACHE", "auto") if value is None else value
     if not isinstance(mode, str) or mode.lower() not in (*_KV_BLOCK_BYTES, "auto"):
         raise ValueError("PIHARNESS_KV_CACHE must be q4_0, q8_0, f16 or auto")
     return mode.lower()

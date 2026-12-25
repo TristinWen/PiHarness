@@ -102,7 +102,7 @@ class InferencePolicy:
     low: bool
     ubatch: str | None
     cache_ram: str | None
-    kv: str = "q4_0"
+    kv: str = "auto"
     speculative: str = "off"
 
     def __post_init__(self):
