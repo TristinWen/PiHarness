@@ -1,5 +1,11 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
+    "请输入有效的 OpenAI API Key": "Enter a valid OpenAI API key",
+    "无法加密 API Key": "Could not encrypt the API key",
+    "对话和工具结果将发送给 OpenAI，按 API 用量计费。": "Chats and tool results go to OpenAI. API usage charges apply.",
+    "已保存 · 留空沿用，输入新 Key 可替换": "Key saved · Leave blank to reuse or enter a replacement",
+    "由当前 Windows 用户加密保存，所有工作区共用。": "Encrypted for this Windows user and shared across workspaces.",
+    "清除密钥": "Clear key", "保存并启动": "Save and launch",
     "峰值 MiB": "Peak MiB", "长文 t/s": "Long t/s", "首字 {} 秒": "First token in {} s",
     "每分钟检查已导入文件": "Check indexed files every minute",
     "启动时检查 GitHub 更新": "Check GitHub for updates at startup", "任务已取消": "Task cancelled",

@@ -1,8 +1,10 @@
 """Desktop launch page."""
+import os
+import subprocess
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from . import config, desktop_runtime as backend, gguf, models
+from . import config, desktop_runtime as backend, gguf, models, openai_login
 from .launcher import LaunchPlan, MODES
 from .widgets import MUTED, WHITE, TEAL, label, button, row, card, field
 
@@ -23,6 +25,7 @@ class LaunchPage:
         button(title, self.tr("浏览 GGUF"), self.browse).pack(side="right")
         button(title, self.tr("刷新"), self.scan).pack(side="right", padx=7)
         button(title, self.tr("模型详情"), self.model_info).pack(side="right")
+        button(title, "OpenAI API", self.openai_dialog, True).pack(side="right", padx=7)
         self.model = field(main, self.tr("主模型"), [])
         self.model.bind("<<ComboboxSelected>>", self.projectors)
         line = row(main, pady=(12, 0))
@@ -56,6 +59,49 @@ class LaunchPage:
         self.weight = label(actions, size=10, color=MUTED)
         self.weight.pack(side="left")
         self.scan()
+
+    def openai_dialog(self):
+        dialog = tk.Toplevel(self)
+        dialog.title("OpenAI API · Pi Agent CLI")
+        dialog.transient(self)
+        dialog.grab_set()
+        body = card(dialog)
+        label(body, f"OpenAI  /  {openai_login.MODEL}", 13, bold=True).pack(anchor="w")
+        label(body, self.tr("对话和工具结果将发送给 OpenAI，按 API 用量计费。"), 10, MUTED).pack(pady=10)
+        saved = openai_login.location().is_file()
+        entry = field(body, self.tr("已保存 · 留空沿用，输入新 Key 可替换") if saved else "OpenAI API Key")
+        entry.configure(show="*", exportselection=False, width=46)
+        label(body, self.tr("由当前 Windows 用户加密保存，所有工作区共用。"), 9, MUTED).pack(anchor="w", pady=8)
+        actions = row(body)
+
+        def clear():
+            try:
+                openai_login.location().unlink(missing_ok=True)
+                dialog.destroy()
+            except OSError as exc:
+                messagebox.showerror("OpenAI", str(exc), parent=dialog)
+
+        def start(event=None):
+            try:
+                env = dict(os.environ, **config.launch_options(self.workspace, "balanced", ""),
+                           PIHARNESS_MODE="openai", PIHARNESS_LIBRARY=self.library.name)
+                key = entry.get().strip()
+                if key or not openai_login.location().is_file():
+                    openai_login.save(key)
+                entry.delete(0, "end")
+                child = backend.start_console(env)
+                self.children_running.append((child, "1"))
+                self.status.set(self.tr("已打开独立终端，加载进度和错误信息会在终端中显示。"))
+                dialog.destroy()
+            except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                messagebox.showerror(self.tr("启动失败"), self.tr(str(exc)), parent=dialog)
+
+        if saved:
+            button(actions, self.tr("清除密钥"), clear).pack(side="left")
+        button(actions, self.tr("保存并启动"), start, True).pack(side="right")
+        dialog.bind("<Return>", start)
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        entry.focus_set()
 
     def model_info(self):
         model = self.selected_path(self.model, self.models)
