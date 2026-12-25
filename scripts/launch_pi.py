@@ -186,6 +186,29 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     return data
 
 
+def run_openai() -> int:
+    from piharness import openai_login
+
+    if not openai_login.location().is_file():
+        raise RuntimeError("Set your OpenAI API key in Control Center first.")
+    data = platform.pi_data_dir() / "openai"
+    data.mkdir(parents=True, exist_ok=True)
+    auth = read_object(data / "auth.json")
+    auth["openai"] = openai_login.credential()
+    atomic_write(data / "auth.json", json.dumps(auth, indent=2).encode())
+    settings = read_object(data / "settings.json")
+    defaults = {
+        "shellPath": str(git_bash()),
+        "extensions": [str(ROOT / "pi-extensions" / "piharness-tools.ts")],
+        "skills": [str(ROOT / "pi-skills")],
+        "defaultTools": ["read", "powershell", "edit", "write", "grep", "find", "ls"],
+        "enableInstallTelemetry": False,
+    }
+    save_config(data / "settings.json", defaults | settings)
+    print(f"[OK] OpenAI / {openai_login.MODEL}  (/model to switch)")
+    return run_cli(data, "openai", openai_login.MODEL)
+
+
 def main() -> None:
     pi = platform.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
     if not pi.is_file():
@@ -198,7 +221,17 @@ def main() -> None:
     except BaseException:
         cleanup()
         raise
+    print(f"[OK] Local model: {model.name} ({context_window} token context)")
+    print("Pi runs in the current PiHarness workspace. Use /model to verify the local model.")
+    raise SystemExit(run_cli(data, "piharness", platform.model_id(model)))
+
+
+def run_cli(data: Path, provider: str, model_id: str) -> int:
+    pi = platform.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
     env = os.environ.copy()
+    if provider == "openai":
+        for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "PIHARNESS_MODE"):
+            env.pop(key, None)
     env["PI_CODING_AGENT_DIR"] = str(data)
     env["PIHARNESS_ROOT"] = str(platform.pi_workspace())
     node_runtime = platform.find_node_runtime()
@@ -209,10 +242,9 @@ def main() -> None:
     env[path_key] = os.pathsep.join([str(node.parent), env.get(path_key, "")])
     print(f"[OK] Pi Agent: {pi}")
     print(f"[OK] Node.js: {node}")
-    print(f"[OK] Local model: {model.name} ({context_window} token context)")
-    print("Pi runs in the current PiHarness workspace. Use /model to verify the local model.")
     print("Project handoff · /handoff save [next step] | /handoff show | /handoff resume | /handoff clear")
-    raise SystemExit(subprocess.call(platform.native_command([pi, "--provider", "piharness", "--model", platform.model_id(model)]), cwd=platform.pi_workspace(), env=env))
+    return subprocess.call(platform.native_command([pi, "--provider", provider, "--model", model_id]),
+                           cwd=platform.pi_workspace(), env=env)
 
 
 if __name__ == "__main__":

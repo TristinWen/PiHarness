@@ -60,6 +60,14 @@ def choose_projector(model: Path) -> Path | None:
 
 def main() -> None:
     if sys.argv[1:] == ["--configured"]:
+        if os.environ.get("PIHARNESS_MODE") == "openai":
+            from piharness.launcher import ensure_runtime
+            import launch_pi
+            ensure_runtime("1")
+            status = launch_pi.run_openai()
+            if status:
+                input("Press Enter to close...")
+            raise SystemExit(status)
         model, projector = api.resolve_models()
         mode = os.environ["PIHARNESS_MODE"]
     elif not sys.argv[1:]:
