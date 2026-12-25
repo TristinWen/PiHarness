@@ -235,6 +235,15 @@ export default function (pi: ExtensionAPI) {
     failedTargets.clear();
   });
 
+  pi.on("before_provider_request", (event, ctx) => {
+    if (ctx.model?.provider !== "piharness" || ctx.model.id !== "bonsai-2-27b") return;
+    const body = event.payload as Record<string, unknown>;
+    const template = body?.chat_template_kwargs as Record<string, unknown> | undefined;
+    if (template?.enable_thinking !== true) return;
+    return { ...body, temperature: 1, top_p: 0.95, top_k: 20, min_p: 0.05,
+      presence_penalty: 0, repeat_penalty: 1 };
+  });
+
   pi.on("session_before_compact", (event, ctx) => durableCompaction(event, ctx.model?.contextWindow));
 
   pi.on("tool_call", event => {

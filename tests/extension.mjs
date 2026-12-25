@@ -14,6 +14,15 @@ const hooks = {};
 const tools = new Map();
 extension({ registerTool(tool) { tools.set(tool.name, tool); }, on(name, callback) { hooks[name] = callback; } });
 
+test("apply thinking sampling only to the local Bonsai provider", () => {
+  const payload = { temperature: 0.7, chat_template_kwargs: { enable_thinking: true } };
+  const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
+  assert.equal(hooks.before_provider_request({ payload }, ctx).min_p, 0.05);
+  assert.equal(payload.temperature, 0.7);
+  ctx.model.provider = "openai";
+  assert.equal(hooks.before_provider_request({ payload }, ctx), undefined);
+});
+
 test("aggregate nested edits and reset failure guards after reading", () => {
   const edit = { toolName: "edit", input: { path: "demo", edits: [{ newText: "x".repeat(6001) }, { oldText: "x".repeat(6000) }] } };
   assert.ok(hooks.tool_call(edit).block);

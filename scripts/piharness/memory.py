@@ -75,7 +75,8 @@ def recommended_max_tokens(model: Path, context_window: int) -> int:
 def llama_model_args(model: Path) -> list[str]:
     args = ["--reasoning", "off"]
     if models.is_bonsai_2_27b(model):
-        args[:0] = ["--temp", "1.0", "--top-p", "0.95", "--top-k", "20",
+        args[:0] = ["--temp", "0.7", "--top-p", "0.8", "--top-k", "20",
+                    "--presence-penalty", "1.5", "--repeat-penalty", "1.0",
                     "--min-p", "0.0", "--image-min-tokens", "1024"]
     return args
 
