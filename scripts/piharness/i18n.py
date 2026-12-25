@@ -1,5 +1,11 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
+    "保留收藏会话": "Keep pinned sessions", "清空历史会话": "Clear session history",
+    "没有可清理的会话。": "No sessions to clear.",
+    "请先关闭正在使用的会话。将永久删除 {} 个会话，含归档，不受搜索条件限制。":
+        "Close active sessions first. Permanently delete {} sessions, including archives, regardless of search filters?",
+    "收藏会话也将删除。": "Pinned sessions will also be deleted.",
+    "已删除 {} 个会话，跳过 {} 个。": "Deleted {} sessions. Skipped {}.",
     "使用环境变量 OPENAI_API_KEY": "Use environment variable OPENAI_API_KEY",
     "未检测到 OPENAI_API_KEY，请设置后重启控制中心。": "Set OPENAI_API_KEY and restart Control Center.",
     "仅读取环境变量，不保存密钥。": "Read from the environment without saving the key.",

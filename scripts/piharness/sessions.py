@@ -27,6 +27,58 @@ def find(root, query=""):
                 continue
 
 
+def history_roots(root):
+    yield root
+    yield root / "openai"
+    if root == config.PI_DATA:
+        yield config.LOCAL / "pi-data"
+
+
+def snapshot(root, path):
+    checked(root, path)
+    if path.relative_to(root).parts[0] not in ("sessions", "session-archive") or not path.is_file():
+        raise ValueError("Invalid session")
+    stat = path.stat()
+    marker = path.with_suffix(".pin")
+    if marker.is_symlink() or (marker.exists() and (not marker.is_file() or marker.stat().st_size)):
+        raise ValueError("Unexpected pin marker")
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns, marker.exists()
+
+
+def history_plan(root, keep_pinned):
+    plan = []
+    for folder in history_roots(root):
+        for path, _, pinned in find(folder):
+            if keep_pinned and pinned:
+                continue
+            try:
+                state = snapshot(folder, path)
+                if keep_pinned and state[-1]:
+                    continue
+                with path.open(encoding="utf-8-sig") as stream:
+                    header = json.loads(stream.readline(65536))
+                if isinstance(header, dict) and header.get("type") == "session":
+                    plan.append((folder, path, state))
+            except (ValueError, OSError, RuntimeError):
+                continue
+    return plan
+
+
+def clear_history(plan):
+    removed = 0
+    for folder, path, state in plan:
+        try:
+            if snapshot(folder, path) != state:
+                continue
+            path.unlink()
+            removed += 1
+            if state[-1]:
+                path.with_suffix(".pin").unlink(missing_ok=True)
+        except (ValueError, OSError, RuntimeError):
+            continue
+    return removed
+
+
 def move(root, path):
     rel = checked(root, path).relative_to(root)
     folder = {"sessions": "session-archive", "session-archive": "sessions"}[rel.parts[0]]
@@ -85,6 +137,10 @@ def open_manager(app):
     bar.pack(fill="x")
     query = ttk.Entry(bar)
     query.pack(side="left", expand=True, fill="x")
+    controls = ttk.Frame(win, padding=(10, 0, 10, 8))
+    controls.pack(fill="x")
+    keep = tk.BooleanVar(win, value=True)
+    ttk.Checkbutton(controls, text=tr("保留收藏会话"), variable=keep).pack(side="left")
     status = ttk.Label(win)
     status.pack(side="bottom")
     items = tk.Listbox(win, height=10, exportselection=False)
@@ -132,6 +188,24 @@ def open_manager(app):
         except (ValueError, OSError) as error:
             messagebox.showerror(tr("操作失败"), str(error), parent=win)
 
+    def clear():
+        title = tr("清空历史会话")
+        plan = history_plan(root, keep.get())
+        if not plan:
+            return messagebox.showinfo(title, tr("没有可清理的会话。"), parent=win)
+        scope = "\n".join(f"{folder}  ({count})" for folder in history_roots(root)
+                          if (count := sum(base == folder for base, _, _ in plan)))
+        prompt = tr("请先关闭正在使用的会话。将永久删除 {} 个会话，含归档，不受搜索条件限制。", len(plan))
+        if not keep.get():
+            prompt += "\n" + tr("收藏会话也将删除。")
+        if not messagebox.askyesno(title, prompt + "\n\n" + scope, parent=win, icon="warning", default="no"):
+            return
+        removed = clear_history(plan)
+        query.delete(0, "end")
+        refresh()
+        messagebox.showinfo(title, tr("已删除 {} 个会话，跳过 {} 个。", removed, len(plan) - removed), parent=win)
+
+    ttk.Button(controls, text=tr("清空历史会话"), command=clear).pack(side="right")
     items.bind("<<ListboxSelect>>", lambda _: action("preview"))
     query.bind("<Return>", lambda _: refresh())
     for title, command in [("搜索", refresh), ("收藏", lambda: action("pin")),

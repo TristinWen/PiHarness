@@ -29,6 +29,36 @@ class ArchiveTests(unittest.TestCase):
 
 
 class ManagerTests(unittest.TestCase):
+    def test_clear_only_confirmed_unchanged_sessions(self):
+        from piharness import sessions
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            root = base / "pi-data-bonsai"
+            with patch.multiple(sessions.config, LOCAL=base, PI_DATA=root):
+                def create(name):
+                    path = base / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text('{"type":"session"}\n')
+                    return path
+
+                pinned = create("pi-data-bonsai/sessions/a.jsonl")
+                sessions.pin(root, pinned)
+                changing = create("pi-data-bonsai/session-archive/b.jsonl")
+                cloud = create("pi-data-bonsai/openai/sessions/c.jsonl")
+                legacy = create("pi-data/sessions/d.jsonl")
+                other = create("other/sessions/e.jsonl")
+                unrelated = create("pi-data-bonsai/sessions/log.jsonl")
+                unrelated.write_text('{"type":"log"}')
+                plan = sessions.history_plan(root, True)
+                self.assertEqual(len(plan), 3)
+                changing.write_text('{"type":"session","id":"new"}')
+                self.assertEqual(sessions.clear_history(plan), 2)
+                self.assertFalse(cloud.exists() or legacy.exists())
+                self.assertTrue(all(p.exists() for p in (pinned, changing, other, unrelated)))
+                self.assertEqual(sessions.clear_history(sessions.history_plan(root, False)), 2)
+                self.assertFalse(pinned.with_suffix(".pin").exists())
+
     def test_pin_search_export_and_archive(self):
         from piharness import sessions
         with tempfile.TemporaryDirectory() as temp:
