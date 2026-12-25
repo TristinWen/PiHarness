@@ -103,14 +103,14 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     if "npm:pi-mcp-extension" not in installed_packages:
         installed_packages.append("npm:pi-mcp-extension")
     max_tokens = platform.recommended_max_tokens(model, context_window)
-    reserve_tokens = min(4096, context_window // 2)
+    reserve_tokens = min(context_window // 2, max(4096, max_tokens + 2048))
     keep_recent_tokens = min(4096, max(1, (context_window - reserve_tokens) // 2))
     settings = {
         "defaultProvider": "piharness",
         "defaultModel": selected_model_id,
         "defaultThinkingLevel": "off",
         # Keep the levels genuinely distinct while reserving at least 1024 of
-        # the model's 2048 output tokens for the final answer.
+        # a 2048-token baseline for the final answer.
         "thinkingBudgets": {
             "minimal": 128,
             "low": 256,

@@ -69,7 +69,7 @@ def recommended_context_size(model: Path | None = None, projector: Path | None =
 
 
 def recommended_max_tokens(model: Path, context_window: int) -> int:
-    return min(max(1, context_window // 4), 2048, max(1024, context_window // 8))
+    return max(1, min(context_window // 4, 16384))
 
 
 def llama_model_args(model: Path) -> list[str]:

@@ -313,9 +313,9 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
     def test_bonsai_output_budget_scales_with_context(self) -> None:
         model = config.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
-        self.assertEqual(restore.recommended_max_tokens(model, 49152), 2048)
-        self.assertEqual(restore.recommended_max_tokens(model, 16384), 2048)
-        self.assertEqual(restore.recommended_max_tokens(model, 8192), 1024)
+        self.assertEqual(restore.recommended_max_tokens(model, 49152), 12288)
+        self.assertEqual(restore.recommended_max_tokens(model, 16384), 4096)
+        self.assertEqual(restore.recommended_max_tokens(model, 8192), 2048)
         self.assertEqual(restore.recommended_max_tokens(model, 4096), 1024)
 
     def test_gpu_offload_uses_runtime_memory_fitting(self) -> None:
@@ -365,7 +365,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
 
     def test_small_context_keeps_room_for_answers(self):
         with patch.object(config, "PI_DATA", config.MODELS), patch.object(launch_pi, "git_bash", return_value="bash"):
-            for ctx, budget in [(4096, 512), (49152, 1024)]:
+            for ctx, budget in [(4096, 512), (49152, 6144)]:
                 data = launch_pi.configure(Path("demo.gguf"), None, ctx)
                 settings = json.loads((data / "settings.json").read_text())
                 self.assertEqual(settings["thinkingBudgets"]["high"], budget)
@@ -383,13 +383,13 @@ class BonsaiConfigurationTests(unittest.TestCase):
             settings = json.loads((data / "settings.json").read_text(encoding="utf-8"))
             provider = json.loads((data / "models.json").read_text(encoding="utf-8"))
             agent_rules = (data / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertEqual(settings["compaction"]["reserveTokens"], 4096)
+        self.assertEqual(settings["compaction"]["reserveTokens"], 14336)
         self.assertEqual(settings["compaction"]["keepRecentTokens"], 4096)
         self.assertEqual(settings["tuiMode"], "regular")
         self.assertEqual(settings["defaultThinkingLevel"], "off")
         self.assertEqual(
             settings["thinkingBudgets"],
-            {"minimal": 128, "low": 256, "medium": 512, "high": 1024},
+            {"minimal": 768, "low": 1536, "medium": 3072, "high": 6144},
         )
         self.assertFalse(settings["hideThinkingBlock"])
         self.assertIn("npm:pi-mcp-extension", settings["packages"])

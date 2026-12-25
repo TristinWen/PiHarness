@@ -42,7 +42,8 @@ function contextBytes(ctx: ExtensionContext): number {
   const usage = ctx.getContextUsage();
   const window = usage?.contextWindow || ctx.model?.contextWindow || 4096;
   // Match launch_pi.py's compaction reserve. Usage can be unknown just after compaction.
-  const reserve = Math.min(4096, Math.floor(window / 2));
+  const output = ctx.model?.provider === "piharness" ? ctx.model.maxTokens ?? 0 : 0;
+  const reserve = Math.min(Math.max(4096, output + 2048), Math.floor(window / 2));
   const used = usage?.tokens ?? window / 4;
   // Leave room for metadata and another tool result. Keep a small readable chunk near the threshold.
   const minimum = Math.max(1, Math.min(256, Math.floor(window / 8)));
