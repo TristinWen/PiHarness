@@ -12,12 +12,18 @@ registerHooks({
 const { default: extension } = await import("../pi-extensions/piharness-tools.ts");
 const hooks = {};
 const tools = new Map();
-extension({ registerTool(tool) { tools.set(tool.name, tool); }, on(name, callback) { hooks[name] = callback; } });
+let level = "medium";
+extension({ getThinkingLevel: () => level, registerTool(tool) { tools.set(tool.name, tool); }, on(name, callback) { hooks[name] = callback; } });
 
 test("apply thinking sampling only to the local Bonsai provider", () => {
   const payload = { temperature: 0.7, chat_template_kwargs: { enable_thinking: true } };
   const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
   assert.equal(hooks.before_provider_request({ payload }, ctx).min_p, 0.05);
+  for (level of ["low", "medium", "high", "xhigh"]) {
+    const reply = hooks.before_provider_request({ payload }, ctx);
+    assert.equal(reply.chat_template_kwargs.reasoning_effort, level.endsWith("high") ? "xhigh" : "medium");
+  }
+  assert.equal(hooks.before_provider_request({ payload: { chat_template_kwargs: { enable_thinking: false } } }, ctx), undefined);
   assert.equal(payload.temperature, 0.7);
   ctx.model.provider = "openai";
   assert.equal(hooks.before_provider_request({ payload }, ctx), undefined);

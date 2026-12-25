@@ -241,7 +241,12 @@ export default function (pi: ExtensionAPI) {
     const body = event.payload as Record<string, unknown>;
     const template = body?.chat_template_kwargs as Record<string, unknown> | undefined;
     if (template?.enable_thinking !== true) return;
-    return { ...body, temperature: 1, top_p: 0.95, top_k: 20, min_p: 0.05,
+    // The Bonsai template treats missing effort as xhigh. Pi's smaller
+    // budgets should use medium rather than the unsupported low preset.
+    const level = pi.getThinkingLevel();
+    const effort = level === "high" || level === "xhigh" ? "xhigh" : "medium";
+    return { ...body, chat_template_kwargs: { ...template, reasoning_effort: effort },
+      temperature: 1, top_p: 0.95, top_k: 20, min_p: 0.05,
       presence_penalty: 0, repeat_penalty: 1 };
   });
 
