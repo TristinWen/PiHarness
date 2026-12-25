@@ -139,7 +139,7 @@ ENGLISH = {
     "均衡 · 自动估算": "Balanced · Auto",
     "快速 · 8K 以内": "Fast · Up to 8K",
     "低显存 · 4K": "Low VRAM · 4K",
-    "长上下文 · 最高 64K": "Long · Up to 64K",
+    "长上下文 · 最高 128K": "Long · Up to 128K",
     "实测推荐": "Measured",
     "请选择已有工作目录": "Choose an existing workspace folder.",
     "上下文请输入 512 到 262144 之间的整数，或留空自动选择": "Enter a context from 512 to 262144 or leave it blank for automatic sizing.",

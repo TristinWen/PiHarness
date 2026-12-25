@@ -47,6 +47,14 @@ class InferencePolicyTests(unittest.TestCase):
             metadata["_attention_layers"] = layers
             self.assertEqual(gguf._kv_bytes_per_token(metadata, "m."), 25 * 18 * 1.25)
 
+    def test_long_windows_above_64k_require_estimated_space(self):
+        with patch.dict(os.environ, PIHARNESS_PROFILE="long"), patch.object(
+            api, "_model_context_limit", return_value=(262144, 11520)
+        ):
+            for budget, target in ((32, 64), (67, 64), (100, 96), (164, 128)):
+                with patch.object(api, "recommended_context_size", return_value=budget * 1024):
+                    self.assertEqual(planning.automatic_context(self.model, None), target * 1024)
+
     def test_auto_kv_keeps_compute_reserve_and_distinguishes_zero_from_unknown_vram(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(planning.InferencePolicy.current().kv, "auto")

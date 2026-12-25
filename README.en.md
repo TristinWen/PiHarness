@@ -139,20 +139,20 @@ Each configuration ran one short prompt at each of three window sizes, generatin
 
 | Profile | `PIHARNESS_PROFILE` | Context selection |
 | --- | --- | --- |
-| Balanced | `balanced` | Estimate from GGUF metadata, weights, projector and available VRAM |
+| Balanced | `balanced` | Estimate from GGUF metadata, weights, projector and available VRAM, capped at 64K |
 | Fast | `fast` | Cap the estimate at 8,192 |
 | Low VRAM | `low` | Use 4,096 |
-| Long | `long` | When model limits are known, try twice the estimate up to 65,536. May offload layers to the CPU |
+| Long | `long` | Try up to twice the estimate through 64K. Allow 96K and 128K when budgeted. Step down on automatic load failures |
 | Measured | `measured` | Use the matching model, projector and runtime record within the current budget. Fall back to automatic sizing if missing |
 
-A manual desktop context overrides the profile. In a terminal, `CTX_SIZE` overrides the profile within 4,096–262,144 tokens and the detected model limit. This example affects only the current PowerShell session and its child processes.
+A manual desktop context overrides the profile. In a terminal, `CTX_SIZE` overrides the profile within 512–262,144 tokens and the detected model limit. This example affects only the current PowerShell session and its child processes.
 
 ```powershell
 $env:PIHARNESS_PROFILE = "measured"
 .\start.bat --terminal-host
 ```
 
-The VRAM budget reserves 768 MiB for the desktop and compute buffers. Without usable model metadata, the fallback is 49,152 tokens for Bonsai 2 27B and 24,576 for other models. PiHarness reuses successful fitting strategies for the same model, projector, runtime and context. When weights, projector and estimated KV memory exceed available VRAM, the server starts with automatic layer fitting. Otherwise it tries full GPU offload first. Both paths use one slot, a Q4 KV cache and Flash Attention. After a memory allocation failure, it retries with 512 MiB and then 2,560 MiB of headroom. Automatic balanced mode can also halve the window. Native Llama CLI uses automatic layer fitting directly.
+The VRAM budget reserves 768 MiB for the desktop and compute buffers. Without usable model metadata, the fallback is 49,152 tokens for Bonsai 2 27B and 24,576 for other models. PiHarness reuses successful fitting strategies for the same model, projector, runtime and context. When weights, projector and estimated KV memory exceed available VRAM, the server starts with automatic layer fitting. Otherwise it tries full GPU offload first. Both paths use one slot, automatic KV precision (Q8 when it fits, otherwise Q4) and Flash Attention. After a memory allocation failure, it retries with 512 MiB and then 2,560 MiB of headroom. Automatic profiles can also step down the window. Native Llama CLI uses automatic layer fitting directly.
 
 </details>
 
@@ -223,7 +223,7 @@ Use Pi’s `document_read` tool for a file at a known path and `knowledge_search
 
 Pi CLI and Pi Web share settings in the selected workspace. The launcher manages the default model, the `piharness` provider and context budgets. It keeps the previous JSON as a `.bak` file and preserves existing `AGENTS.md` files. Repair malformed JSON before launching.
 
-Thinking starts off. Use `/thinking` or `Shift+Tab` to adjust it. The output limit is 1,024–2,048 tokens, with up to half reserved for thinking by default. Pi reserves up to 4,096 tokens for compaction and keeps checkpoints with goals, progress, changed files and failed steps. Llama Web summarizes history in batches. Split individual messages that exceed the available window.
+Thinking starts off. Use `/thinking` or `Shift+Tab` to adjust it. Local output is capped at one quarter of the window up to 16,384 tokens, with up to half reserved for thinking by default. Pi scales the compaction reserve with the output budget and keeps checkpoints with goals, progress, changed files and failed steps. Llama Web summarizes history in batches. Split individual messages that exceed the available window.
 
 PiHarness merges checkpoints locally on the active branch and prioritizes user constraints and corrections. Pi keeps recent turns verbatim. When older details no longer fit the summary, you can look them up.
 

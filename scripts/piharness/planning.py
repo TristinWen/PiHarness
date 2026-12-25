@@ -59,10 +59,16 @@ def automatic_context(model, projector):
         return min(auto, 4096)
     elif mode == "long":
         limit = platform._model_context_limit(model)
-        return min(limit[0] if limit else auto, auto * 2, 65536)
+        # Beyond 64K require a matching cache budget. Doubling there can
+        # silently push most of a large model onto the CPU.
+        ceiling = min(limit[0] if limit else auto, 131072)
+        target = min(ceiling, max(auto, min(auto * 2, 65536)))
+        if target >= 65536:
+            return max(size for size in (65536, 98304, 131072) if size <= target)
+        return target
     elif mode != "balanced":
         raise ValueError("PIHARNESS_PROFILE must be balanced, fast, low, long or measured")
-    return auto
+    return min(auto, 65536)
 
 
 def fit_cache(identity, context, precision):
@@ -207,7 +213,10 @@ def load_attempts(context, automatic, headroom, preferred=None):
     start = next((index for index, (label, _) in enumerate(targets) if label == preferred), 0)
     targets = targets[start:]
     plans = [(label, target, context) for label, target in targets]
-    while automatic and context > 4096:
-        context = max(4096, context // 2048 * 1024)
+    # Keep nearby usable windows before dropping to the next power of two.
+    for kib in (128, 96, 80, 64, 56, 48, 40, 32, 24, 16, 8, 4):
+        if not automatic or kib * 1024 >= context:
+            continue
+        context = kib * 1024
         plans.append(("smaller context", platform.GPU_FIT_FALLBACK_TARGET_MB, context))
     return plans

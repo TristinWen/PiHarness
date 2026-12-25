@@ -12,7 +12,7 @@ from .i18n import translate
 
 PREFERENCES = config.LOCAL / "desktop.json"
 PROFILES = {"均衡 · 自动估算": "balanced", "快速 · 8K 以内": "fast", "低显存 · 4K": "low",
-            "长上下文 · 最高 64K": "long", "实测推荐": "measured"}
+            "长上下文 · 最高 128K": "long", "实测推荐": "measured"}
 PORTS = {18080: "llama-server", 18081: "Llama Web", 30141: "Pi Web"}
 
 

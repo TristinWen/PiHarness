@@ -266,7 +266,7 @@ class ServerTests(unittest.TestCase):
 
     def test_large_auto_windows_can_recover_down_to_4k(self):
         attempts = server.planning.load_attempts(65536, True, 800)
-        self.assertEqual([ctx for _, _, ctx in attempts], [65536] * 3 + [32768, 16384, 8192, 4096])
+        self.assertEqual([ctx for _, _, ctx in attempts], [65536] * 3 + [k * 1024 for k in (56, 48, 40, 32, 24, 16, 8, 4)])
         self.assertTrue(all(target == server.platform.GPU_FIT_FALLBACK_TARGET_MB
                             for _, target, _ in attempts[3:]))
         self.assertEqual([ctx for _, _, ctx in server.planning.load_attempts(5120, True, -20)], [5120, 5120, 4096])
