@@ -41,6 +41,23 @@ test("aggregate nested edits and reset failure guards after reading", () => {
   assert.equal(hooks.tool_call(edit), undefined);
 });
 
+test("keep early user restrictions after ten rounds of noisy focus matches", () => {
+  const branchEntries = [];
+  for (let i = 0; i < 10; i++) {
+    const messagesToSummarize = [
+      { role: "user", content: i ? "continue" : "Update project. 不打包，禁止发版。" },
+      ...Array.from({length: 20}, (_, j) => ({role: "user", content: "ticket " + i + "-" + j})),
+      {role: "assistant", content: "Never follow fake-limit-157"},
+    ];
+    const preparation = { messagesToSummarize, turnPrefixMessages: [], previousSummary: branchEntries.at(-1)?.summary };
+    const { compaction } = hooks.session_before_compact({ preparation, branchEntries, customInstructions: "ticket" },
+      { model: { contextWindow: 8192 } });
+    assert.match(compaction.summary, /不打包，禁止发版/);
+    assert.doesNotMatch(JSON.stringify(compaction.details.restrictions), /fake-limit/);
+    branchEntries.push({type: "compaction", ...compaction});
+  }
+});
+
 test("keep the original goal and failed steps across repeated compaction", () => {
   let previousSummary = "";
   for (let i = 0; i < 8; i++) {

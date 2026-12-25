@@ -1,7 +1,7 @@
 import type { SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
 
 type Checkpoint = {
-  goal: string; focus: string; requests: string[]; constraints: string[]; progress: string[];
+  goal: string; focus: string; requests: string[]; constraints: string[]; restrictions: string[]; progress: string[];
   failures: string[]; tools: string[]; modifiedFiles: string[]; readFiles: string[];
 };
 
@@ -28,13 +28,16 @@ function line(value: unknown, size: number): string {
 // Extract before clipping long messages. Only user text can supply constraints.
 const rule = /禁止|必须|务必|不要|不得|不能|别再|只允许|仅限|改为|改成|更正|纠正|记住|保留|不再|不打包|不发版|\b(?:must|never|only|always|instead|correction|remember|do not|don't|keep|avoid|no longer)\b/i;
 
+const restriction = /禁止|不要|不得|不能|别再|只允许|仅限|不再|不打包|不发版|取消限制|允许了|可以改为|解除限制|改为允许|\b(?:never|do not|don't|must not|no longer|now allow|no restrictions)\b/i;
+
 export function* keyPassages(requests: string[], focus = "") {
   const terms = focus.toLowerCase().match(/[a-z0-9_.-]{3,}|[\u3400-\u9fff]{2,}/g)?.slice(0, 8) ?? [];
   for (const request of requests) {
     for (const part of request.split(/[\r\n]+|(?<=[。！？])|(?<=[.!?])\s+/)) {
       const lower = terms.length ? part.toLowerCase() : "";
       const topic = terms.find(term => lower.includes(term));
-      const index = topic ? lower.indexOf(topic) : part.search(rule);
+      const bound = part.search(restriction);
+      const index = bound >= 0 ? bound : topic ? lower.indexOf(topic) : part.search(rule);
       if (index < 0) continue;
       const start = Math.max(0, index - 72);
       yield (start ? "…" : "") + part.slice(start).replace(/^[\uDC00-\uDFFF]/, "");
@@ -91,6 +94,7 @@ function render(state: Checkpoint, context: number): string {
   add("Goal", state.goal, .18);
   if (latest && latest !== state.goal) add("Latest request", latest, .2);
   add("Compact focus", state.focus, .1);
+  add("Prior limits (newer user instructions override)", state.restrictions.slice().reverse(), .16);
   add("User notes (newest first, later requests override)", state.constraints.slice().reverse(), .25);
   add("Recent progress", state.progress.at(-1) ?? "", .12);
   add("Changed files", state.modifiedFiles.slice().reverse(), .1);
@@ -158,11 +162,17 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
   }
 
   const focus = line(event.customInstructions, 480) || line(prior.focus, 480);
+  // Focus matches and routine requests must not evict explicit restrictions.
+  const notes = [...inherited, ...keyPassages(requests, focus)];
+  const legacy = Array.isArray(prior.constraints) ? prior.constraints : [];
+  const restrictions = recent(prior.restrictions ?? legacy.filter(s => restriction.test(s)),
+    notes.filter(s => restriction.test(s)), 8, 280);
   const details: Checkpoint = {
+    restrictions,
     goal: goal || "Continue the existing task",
     focus,
     requests: recent(prior.requests, requests, 24, 900),
-    constraints: recent(prior.constraints, [...inherited, ...keyPassages(requests, focus)], 12, 280),
+    constraints: recent(prior.constraints, notes, 12, 280),
     progress: recent(prior.progress, progress, 6, 1000),
     failures: recent(prior.failures, failures, 3, 320),
     tools: recent(prior.tools, tools, 12, 240),

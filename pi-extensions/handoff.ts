@@ -81,6 +81,7 @@ export function buildHandoff(entries: any[], next: string) {
       // PiHarness stores raw tool output in details.failures. Only use selected summary fields.
       goal ||= clean(details.goal) || clean(summary.match(/^(?:Goal: |## Goal\r?\n)(.+)$/m)?.[1]);
       addNotes(details.constraints);
+      addNotes(details.restrictions);
       if (Array.isArray(details.progress)) details.progress.slice(-3).forEach(addProgress);
       else addProgress(details.progress ?? summary.match(/^(?:Recent progress: |### Done\r?\n)(.+)$/m)?.[1]);
       if (Array.isArray(details.modifiedFiles)) details.modifiedFiles.slice(-16).forEach(addFile);
