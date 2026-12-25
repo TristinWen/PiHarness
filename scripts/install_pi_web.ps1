@@ -26,8 +26,8 @@ $null = New-Item -ItemType Directory -Path $stage
 $WebCommand = Join-Path $stage 'node_modules\.bin\pi-web.cmd'
 $registries = @('https://registry.npmmirror.com', 'https://registry.npmjs.org')
 foreach ($registry in $registries) {
-    Write-Host "Installing @agegr/pi-web@0.9.1 from $registry" -ForegroundColor Cyan
-    & $Npm install --prefix $stage --cache $CacheRoot --registry $registry --no-audit --no-fund '@agegr/pi-web@0.9.1'
+    Write-Host "Installing @agegr/pi-web@0.25.0 from $registry" -ForegroundColor Cyan
+    & $Npm install --prefix $stage --cache $CacheRoot --registry $registry --no-audit --no-fund '@agegr/pi-web@0.25.0'
     if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $WebCommand)) {
         & py.exe -3.11 (Join-Path $PSScriptRoot 'runtime_swap.py') pi-web $stage
         if ($LASTEXITCODE -ne 0) { throw 'Failed to activate staged runtime.' }

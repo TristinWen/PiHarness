@@ -189,7 +189,7 @@ $zip = "PiHarness-v0.1.0-windows-x64.zip"
 Get-Content -LiteralPath "$zip.sha256"
 ```
 
-`deploy.cmd` 用于初始化环境，会尝试启动模型和 Web 代理。安装脚本校验 Node.js 24.20.0 x64 压缩包，固定 Pi Agent 0.85.1 和 Pi Web 0.9.1。Pi Web 的工作区补丁依赖该版本。安装成功后，旧运行时保存在 `.local/`。
+`deploy.cmd` 用于初始化环境，会尝试启动模型和 Web 代理。安装脚本校验 Node.js 24.20.0 x64 压缩包，固定 Pi Agent 1.11.0 和 Pi Web 0.25.0。Pi Web 的工作区补丁依赖该版本。安装成功后，旧运行时保存在 `.local/`。
 
 回滚前先关闭相关服务，使用安装时输出的实际备份路径运行 `py -3.11 scripts/runtime_swap.py pi .local/pi.backup-实际编号`。Pi Web 对应 `pi-web` 和 `.local/pi-web.backup-实际编号`。
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -19,15 +20,24 @@ URL = f"http://127.0.0.1:{platform.PI_WEB_PORT}/"
 
 def pin_pi_web_workspace(folder: Path | None = None) -> None:
     """Keep stale browser state from recreating a previously renamed workspace."""
-    server = (folder or platform.PI_WEB_DIR) / "node_modules" / "@agegr" / "pi-web" / ".next" / "server" / "app" / "api"
+    package = (folder or platform.PI_WEB_DIR) / "node_modules" / "@agegr" / "pi-web"
+    server = package / ".next" / "server" / "app" / "api"
+    version = json.loads((package / "package.json").read_text("utf-8"))["version"]
+    # The previous build remains usable when restoring a runtime backup.
+    if version == "0.9.1":
+        parse = "let{cwd:d,...k}=await a.json();"
+        default = "b=(0,h.join)((0,g.homedir)(),`pi-cwd-${a}`);"
+    elif version == "0.25.0":
+        parse = 'let{cwd:d,...n}=await a.json().catch(()=>{throw(0,m.x5)("Request body must be JSON",400)});'
+        default = "a=function(a=new Date,b=(0,f.homedir)()){return h().join(b,i.mm,(0,i.rq)(a))}();"
+    else:
+        raise RuntimeError(f"Unsupported Pi Web workspace routes in {version}")
     patches = {
         server / "agent" / "new" / "route.js": (
-            "let{cwd:d,...k}=await a.json();",
-            "let{cwd:d,...k}=await a.json();d=process.env.PIHARNESS_ROOT||d;",
+            parse, parse + "d=process.env.PIHARNESS_ROOT||d;",
         ),
         server / "default-cwd" / "route.js": (
-            "b=(0,h.join)((0,g.homedir)(),`pi-cwd-${a}`);",
-            "b=process.env.PIHARNESS_ROOT||(0,h.join)((0,g.homedir)(),`pi-cwd-${a}`);",
+            default, default.replace("=", "=process.env.PIHARNESS_ROOT||", 1),
         ),
     }
     changes = {}
@@ -37,7 +47,7 @@ def pin_pi_web_workspace(folder: Path | None = None) -> None:
         content = path.read_text(encoding="utf-8")
         if replacement in content:
             continue
-        if original not in content:
+        if content.count(original) != 1:
             raise RuntimeError(f"Installed Pi Web version cannot be pinned safely: {path.name}")
         changes[path] = content.replace(original, replacement, 1)
     for path, content in changes.items():

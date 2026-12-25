@@ -189,7 +189,7 @@ $zip = "PiHarness-v0.1.0-windows-x64.zip"
 Get-Content -LiteralPath "$zip.sha256"
 ```
 
-`deploy.cmd` initializes the environment and attempts to start the model and Web proxy. The installers verify the Node.js 24.20.0 x64 ZIP and pin Pi Agent 0.85.1 and Pi Web 0.9.1. The Pi Web workspace patch depends on that version. Successful upgrades retain the previous runtime under `.local/`.
+`deploy.cmd` initializes the environment and attempts to start the model and Web proxy. The installers verify the Node.js 24.20.0 x64 ZIP and pin Pi Agent 1.11.0 and Pi Web 0.25.0. The Pi Web workspace patch depends on that version. Successful upgrades retain the previous runtime under `.local/`.
 
 Stop related services first. Run `py -3.11 scripts/runtime_swap.py pi .local/pi.backup-ID` with the actual backup path printed by the installer. For Pi Web, use `pi-web` and `.local/pi-web.backup-ID`.
 

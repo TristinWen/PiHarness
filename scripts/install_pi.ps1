@@ -10,7 +10,7 @@ $NodeRoot = Join-Path $Root 'node-bin'
 $PiRoot = Join-Path $Root '.local\pi'
 $CacheRoot = Join-Path $Root '.local\downloads\pi\npm-cache'
 $NodeDownloads = Join-Path $Root '.local\downloads\node'
-$Package = '@earendil-works/pi-coding-agent@0.85.1'
+$Package = '@earendil-works/pi-coding-agent@1.11.0'
 $NodeVersion = '24.20.0'
 $null = New-Item -ItemType Directory -Force -Path $PiRoot, $CacheRoot, $NodeDownloads, $NodeRoot
 
