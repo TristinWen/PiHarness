@@ -13,6 +13,26 @@ from piharness import openai_login as login
 
 @unittest.skipUnless(os.name == "nt", "Windows DPAPI")
 class OpenAILoginTests(unittest.TestCase):
+    def test_environment_overrides_managed_login_without_saving_key(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+            os.environ, LOCALAPPDATA=folder, OPENAI_API_KEY="sk-fake-only", PIHARNESS_OPENAI_ENV="1"
+        ):
+            root = Path(folder)
+            auth = root / "openai/auth.json"
+            login.config.write_json(auth, {"openai": login.credential(), "other": {}})
+            with patch.object(launch_pi.platform, "pi_data_dir", return_value=root), patch.object(
+                launch_pi, "git_bash", return_value=root
+            ), patch.object(launch_pi.platform, "find_node_runtime", return_value=(root, None)), patch.object(
+                subprocess, "call", return_value=0
+            ) as run:
+                self.assertEqual(launch_pi.run_openai(), 0)
+                self.assertEqual(run.call_args.kwargs["env"]["OPENAI_API_KEY"], "sk-fake-only")
+                self.assertEqual(launch_pi.read_object(auth), {"other": {}})
+                self.assertFalse(login.location().exists())
+                os.environ["OPENAI_API_KEY"] = ""
+                with self.assertRaises(RuntimeError):
+                    launch_pi.run_openai()
+
     def test_cloud_launch_without_local_model(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, LOCALAPPDATA=folder):
             root = Path(folder)

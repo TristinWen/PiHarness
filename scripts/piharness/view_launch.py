@@ -69,9 +69,21 @@ class LaunchPage:
         label(body, f"OpenAI  /  {openai_login.MODEL}", 13, bold=True).pack(anchor="w")
         label(body, self.tr("对话和工具结果将发送给 OpenAI，按 API 用量计费。"), 10, MUTED).pack(pady=10)
         saved = openai_login.location().is_file()
+        available = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+        use_env = tk.BooleanVar(dialog, value=available and not saved)
+
+        def toggle():
+            entry.configure(state="disabled" if use_env.get() else "normal")
+            launch.configure(text=self.tr("直接启动" if use_env.get() else "保存并启动"))
+            hint.configure(text=self.tr("仅读取环境变量，不保存密钥。" if use_env.get() else
+                                        "由当前 Windows 用户加密保存，所有工作区共用。"))
+
+        tk.Checkbutton(body, text=self.tr("使用环境变量 OPENAI_API_KEY"), variable=use_env,
+                       command=toggle, bg=WHITE).pack(anchor="w", pady=(0, 8))
         entry = field(body, self.tr("已保存 · 留空沿用，输入新 Key 可替换") if saved else "OpenAI API Key")
         entry.configure(show="*", exportselection=False, width=46)
-        label(body, self.tr("由当前 Windows 用户加密保存，所有工作区共用。"), 9, MUTED).pack(anchor="w", pady=8)
+        hint = label(body, size=9, color=MUTED)
+        hint.pack(anchor="w", pady=8)
         actions = row(body)
 
         def clear():
@@ -85,9 +97,15 @@ class LaunchPage:
             try:
                 env = dict(os.environ, **config.launch_options(self.workspace, "balanced", ""),
                            PIHARNESS_MODE="openai", PIHARNESS_LIBRARY=self.library.name)
-                key = entry.get().strip()
-                if key or not openai_login.location().is_file():
-                    openai_login.save(key)
+                env["PIHARNESS_OPENAI_ENV"] = "1" if use_env.get() else "0"
+                if use_env.get():
+                    if not env.get("OPENAI_API_KEY", "").strip():
+                        raise ValueError("未检测到 OPENAI_API_KEY，请设置后重启控制中心。")
+                else:
+                    env.pop("OPENAI_API_KEY", None)
+                    key = entry.get().strip()
+                    if key or not openai_login.location().is_file():
+                        openai_login.save(key)
                 entry.delete(0, "end")
                 child = backend.start_console(env)
                 self.children_running.append((child, "1"))
@@ -98,10 +116,12 @@ class LaunchPage:
 
         if saved:
             button(actions, self.tr("清除密钥"), clear).pack(side="left")
-        button(actions, self.tr("保存并启动"), start, True).pack(side="right")
+        launch = button(actions, "", start, True)
+        launch.pack(side="right")
+        toggle()
         dialog.bind("<Return>", start)
         dialog.bind("<Escape>", lambda _: dialog.destroy())
-        entry.focus_set()
+        (launch if use_env.get() else entry).focus_set()
 
     def model_info(self):
         model = self.selected_path(self.model, self.models)

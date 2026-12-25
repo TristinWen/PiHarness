@@ -189,13 +189,24 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
 def run_openai() -> int:
     from piharness import openai_login
 
-    if not openai_login.location().is_file():
+    use_env = os.environ.get("PIHARNESS_OPENAI_ENV") == "1"
+    if use_env and not os.environ.get("OPENAI_API_KEY", "").strip():
+        raise RuntimeError("OPENAI_API_KEY is missing. Restart Control Center after setting it.")
+    if not use_env and not openai_login.location().is_file():
         raise RuntimeError("Set your OpenAI API key in Control Center first.")
     data = platform.pi_data_dir() / "openai"
     data.mkdir(parents=True, exist_ok=True)
     auth = read_object(data / "auth.json")
-    auth["openai"] = openai_login.credential()
-    atomic_write(data / "auth.json", json.dumps(auth, indent=2).encode())
+    # A stored credential takes precedence over Pi's environment fallback.
+    if use_env:
+        if "openai" in auth:
+            if auth["openai"] != openai_login.credential():
+                raise RuntimeError("Existing Pi OpenAI login conflicts with environment authentication.")
+            del auth["openai"]
+            atomic_write(data / "auth.json", json.dumps(auth, indent=2).encode())
+    else:
+        auth["openai"] = openai_login.credential()
+        atomic_write(data / "auth.json", json.dumps(auth, indent=2).encode())
     settings = read_object(data / "settings.json")
     defaults = {
         "shellPath": str(git_bash()),
@@ -230,7 +241,9 @@ def run_cli(data: Path, provider: str, model_id: str) -> int:
     pi = platform.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
     env = os.environ.copy()
     if provider == "openai":
-        for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "PIHARNESS_MODE"):
+        if env.pop("PIHARNESS_OPENAI_ENV", None) != "1":
+            env.pop("OPENAI_API_KEY", None)
+        for key in ("OPENAI_BASE_URL", "PIHARNESS_MODE"):
             env.pop(key, None)
     env["PI_CODING_AGENT_DIR"] = str(data)
     env["PIHARNESS_ROOT"] = str(platform.pi_workspace())

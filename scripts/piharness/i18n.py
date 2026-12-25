@@ -1,5 +1,9 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
+    "使用环境变量 OPENAI_API_KEY": "Use environment variable OPENAI_API_KEY",
+    "未检测到 OPENAI_API_KEY，请设置后重启控制中心。": "Set OPENAI_API_KEY and restart Control Center.",
+    "仅读取环境变量，不保存密钥。": "Read from the environment without saving the key.",
+    "直接启动": "Launch",
     "请输入有效的 OpenAI API Key": "Enter a valid OpenAI API key",
     "无法加密 API Key": "Could not encrypt the API key",
     "对话和工具结果将发送给 OpenAI，按 API 用量计费。": "Chats and tool results go to OpenAI. API usage charges apply.",
