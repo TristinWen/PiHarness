@@ -138,6 +138,18 @@ py -3.11 scripts/check_context.py $model --windows 32 48 64 96 128
 py -3.11 scripts/check_context.py $model --windows 64 --fill
 ```
 
+### Runtime comparison
+
+Both builds used the same GGUF files, CUDA 12.4 dependencies and full GPU settings above. Thinking and prompt reuse were disabled, with temperature 0 and seed 42. Each trial used 35 input tokens and generated 64 tokens. Median generation rates over three runs exclude startup and prefill.
+
+| Model and window | b10685 | b12397 | Change |
+| --- | ---: | ---: | ---: |
+| Bonsai 32K | 29.53 | 36.28 | +22.9% |
+| Bonsai 64K | 29.44 | 36.28 | +23.2% |
+| Ornith 64K | 40.05 | 44.38 | +10.8% |
+
+On Windows x64 with an existing CUDA 12 installation in `llama-prism`, download the main `win-cuda-12.4-x64.zip` archive from [PrismML b12397](https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12397-30256a2). Close all llama processes and run `py -3.11 scripts/upgrade_prism.py "path-to-zip"`. The script verifies SHA-256, reuses the existing CUDA 12 DLLs and preserves the original directory at `.local/prism-before-b12397`. To roll back, stop the services, rename the active `llama-prism` directory and move the backup back to `llama-prism`.
+
 ### Earlier measurements including vision projectors
 
 On a **GeForce RTX 4070 Laptop GPU with 8 GB VRAM and 16 GB system RAM**, Ornith 9B generated about 39 tokens/s at a 40,960-token window. Bonsai 2 27B generated about 30 tokens/s at 16,384. The table shows **throughput at the suggested context size** for each configuration.

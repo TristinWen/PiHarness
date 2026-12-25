@@ -138,6 +138,18 @@ py -3.11 scripts/check_context.py $model --windows 32 48 64 96 128
 py -3.11 scripts/check_context.py $model --windows 64 --fill
 ```
 
+### 推理引擎对照
+
+同一台电脑使用相同 GGUF、CUDA 12.4 依赖和上面的全 GPU 参数。关闭思考和提示词复用，温度 0，种子 42。每次输入 35 tokens，生成 64 tokens。下表是三次生成速度的中位数（tokens/s），不包含加载和预填充时间。
+
+| 模型与窗口 | b10685 | b12397 | 变化 |
+| --- | ---: | ---: | ---: |
+| Bonsai 32K | 29.53 | 36.28 | +22.9% |
+| Bonsai 64K | 29.44 | 36.28 | +23.2% |
+| Ornith 64K | 40.05 | 44.38 | +10.8% |
+
+已有 CUDA 12 运行时的 Windows x64 用户可下载 [PrismML b12397](https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12397-30256a2) 的 `win-cuda-12.4-x64.zip` 主程序包。关闭所有 llama 进程后运行 `py -3.11 scripts/upgrade_prism.py "压缩包路径"`。脚本验证 SHA-256，沿用原有 CUDA 12 依赖，旧目录保留在 `.local/prism-before-b12397`。恢复时先关闭服务，把当前 `llama-prism` 改名，再将备份移回 `llama-prism`。
+
 ### 早期版本测试（含视觉投影）
 
 在一台 **GeForce RTX 4070 Laptop GPU（8 GB 显存，16 GB 内存）** 上，Ornith 9B 在 40,960 tokens 窗口下生成约 39 tokens/s，Bonsai 2 27B 在 16,384 窗口下生成约 30 tokens/s。下表列出每组**推荐窗口对应的速度**。
