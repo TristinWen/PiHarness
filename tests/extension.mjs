@@ -29,6 +29,32 @@ test("apply thinking sampling only to the local Bonsai provider", () => {
   assert.equal(hooks.before_provider_request({ payload }, ctx), undefined);
 });
 
+test("Bonsai medium bounds tool turns and exits repeated inspection thinking", () => {
+  level = "medium";
+  hooks.before_agent_start();
+  const ctx = {model: {provider: "piharness", id: "bonsai-2-27b"}};
+  const payload = {thinking_budget_tokens: 4096, chat_template_kwargs: {enable_thinking: true},
+    messages: [{role: "system", content: "rules"}, {role: "assistant", reasoning_content: "old", tool_calls: [1]}]};
+  const next = () => hooks.before_provider_request({payload}, ctx);
+  assert.equal(next().thinking_budget_tokens, 384);
+  assert.equal(next().chat_template_kwargs.preserve_thinking, false);
+  assert.deepEqual(next().messages[1], {role: "assistant", tool_calls: [1]});
+  assert.equal(payload.messages[1].reasoning_content, "old");
+  const search = () => hooks.tool_call({toolName: "grep", input: {pattern: "foo"}});
+  search();
+  assert.equal(next().thinking_budget_tokens, 128);
+  search();
+  search();
+  assert.equal(next().chat_template_kwargs.enable_thinking, false);
+  assert.match(next().messages[0].content, /Stop repeating/);
+  hooks.before_agent_start();
+  for (let i = 0; i < 6; i++) hooks.tool_call({toolName: "read", input: {path: String(i)}});
+  assert.equal(next().thinking_budget_tokens, 0);
+  hooks.before_agent_start();
+  payload.thinking_budget_tokens = 80;
+  assert.equal(next().thinking_budget_tokens, 80);
+});
+
 test("aggregate nested edits and reset failure guards after reading", () => {
   const edit = { toolName: "edit", input: { path: "demo", edits: [{ newText: "x".repeat(6001) }, { oldText: "x".repeat(6000) }] } };
   assert.ok(hooks.tool_call(edit).block);

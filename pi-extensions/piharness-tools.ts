@@ -226,11 +226,15 @@ export default function (pi: ExtensionAPI) {
   let lastFailed = "";
   let consecutiveFailures = 0;
   let toolCallsThisRequest = 0;
+  let inspections = 0;
+  const inspected = new Map<string, number>();
   const signature = (toolName: string, input: Record<string, unknown>) =>
     `${toolName}:${JSON.stringify(input)}`.replace(/\s+/g, " ").trim();
 
   pi.on("before_agent_start", () => {
     toolCallsThisRequest = 0;
+    inspections = 0;
+    inspected.clear();
     lastFailed = "";
     consecutiveFailures = 0;
     failedTargets.clear();
@@ -244,6 +248,31 @@ export default function (pi: ExtensionAPI) {
     // The Bonsai template treats missing effort as xhigh. Pi's smaller
     // budgets should use medium rather than the unsupported low preset.
     const level = pi.getThinkingLevel();
+    if (level === "medium") {
+      // Pi starts a new completion after each tool call. Do not grant a fresh
+      // quarter of the output window or replay old reasoning on every turn.
+      const limit = toolCallsThisRequest ? 128 : 384;
+      const requested = body.thinking_budget_tokens;
+      const budget = typeof requested === "number" && requested >= 0 ? Math.min(requested, limit) : limit;
+      const repeated = [...inspected.values()].some(count => count >= 3);
+      const stalled = inspections >= 6 || repeated;
+      const messages = Array.isArray(body.messages) ? body.messages.map(message => {
+        if (message.role === "assistant") {
+          const { reasoning_content, reasoning, ...visible } = message;
+          return visible;
+        }
+        if (stalled && message.role === "system" && typeof message.content === "string") {
+          return { ...message, content: message.content +
+            "\nUse the evidence already collected. Stop repeating searches. Complete the requested action if supported, or answer concisely and identify any specific missing information." };
+        }
+        return message;
+      }) : body.messages;
+      return { ...body, messages, thinking_budget_tokens: stalled ? 0 : budget,
+        chat_template_kwargs: { ...template, enable_thinking: !stalled && budget > 0,
+          preserve_thinking: false, reasoning_effort: "medium" },
+        temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.05,
+        presence_penalty: 0, repeat_penalty: 1 };
+    }
     const effort = level === "high" || level === "xhigh" ? "xhigh" : "medium";
     return { ...body, chat_template_kwargs: { ...template, reasoning_effort: effort },
       temperature: 1, top_p: 0.95, top_k: 20, min_p: 0.05,
@@ -254,6 +283,14 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", event => {
     toolCallsThisRequest++;
+    if (["read", "grep", "find", "ls", "knowledge_search", "document_read"].includes(event.toolName)) {
+      inspections++;
+      const key = signature(event.toolName, event.input);
+      inspected.set(key, (inspected.get(key) ?? 0) + 1);
+    } else {
+      inspections = 0;
+      inspected.clear();
+    }
     if (toolCallsThisRequest > MAX_TOOL_CALLS_PER_REQUEST) {
       return {
         block: true,
