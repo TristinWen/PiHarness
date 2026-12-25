@@ -167,6 +167,10 @@ class InferencePolicy:
                           benchmark=False, trial=None):
         """Apply only a measured reduction within the current memory policy."""
         fallback = self.microbatch_args(headroom)
+        # CUDA allocates additional attention scratch space at first prefill.
+        # A successful 64K load alone does not guarantee a full Pi prompt fits.
+        if context >= 65536 and not fallback and not self.ubatch:
+            fallback = ["--ubatch-size", "256"]
         if self.ubatch or self.low or headroom is None:
             return fallback
         baseline = fallback[-1] if fallback else "runtime default"

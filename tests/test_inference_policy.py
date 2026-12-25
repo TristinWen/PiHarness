@@ -47,6 +47,13 @@ class InferencePolicyTests(unittest.TestCase):
             metadata["_attention_layers"] = layers
             self.assertEqual(gguf._kv_bytes_per_token(metadata, "m."), 25 * 18 * 1.25)
 
+    def test_long_prefill_limits_scratch_space_without_overriding_user_batch(self):
+        args = (self.model, None, 65536, 900)
+        policy = planning.InferencePolicy(None, False, None, None)
+        self.assertEqual(policy.server_batch_args(*args, benchmark=True), ["--ubatch-size", "256"])
+        manual = planning.InferencePolicy(None, False, "64", None)
+        self.assertEqual(manual.server_batch_args(*args, benchmark=True), [])
+
     def test_long_windows_above_64k_require_estimated_space(self):
         with patch.dict(os.environ, PIHARNESS_PROFILE="long"), patch.object(
             api, "_model_context_limit", return_value=(262144, 11520)
