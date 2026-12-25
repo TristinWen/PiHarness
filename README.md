@@ -119,6 +119,27 @@ py -3.11 scripts/knowledge.py --library research duplicates
 
 ## 显存与实测速度
 
+### 长上下文实测 · PrismML b12397
+
+同一台 RTX 4070 Laptop 8 GB 上，纯文本、单并发、全 GPU、Q4_0 KV、Flash Attention、微批次 256。每格为短提示生成速度（tokens/s）。32K 和 64K 为三次中位数，其余各一次。
+
+| 模型 | 32K | 48K | 64K | 96K | 128K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bonsai 2 27B Abliterated PTQ1_0 | 36.28 | 34.38 | 36.28 | 34.47 | 19.51 |
+| Ornith 1.5 9B Heretic Q4_K_M | 43.08 | 43.19 | 44.38 | 43.05 | 40.32 |
+
+另用重复文本填充窗口，在结尾询问开头的六位数字。Bonsai 64K 输入 65,177 tokens，预填充 101 秒。Ornith 128K 输入 130,713 tokens，预填充 95 秒。两次均回答正确。此项仅检查单次回查能力，复杂任务和多轮速度需另测。Bonsai 128K 短提示后整卡占用约 7,941 MiB，建议优先使用 64K。
+
+复测前先关闭本地模型服务。下例先验证各窗口能否启动并回答，再对一个窗口做长文本回查。可用环境变量 `PIHARNESS_KV_CACHE=q4_0` 固定缓存精度。
+
+```powershell
+$model = "models/source/Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf"
+py -3.11 scripts/check_context.py $model --windows 32 48 64 96 128
+py -3.11 scripts/check_context.py $model --windows 64 --fill
+```
+
+### 早期版本测试（含视觉投影）
+
 在一台 **GeForce RTX 4070 Laptop GPU（8 GB 显存，16 GB 内存）** 上，Ornith 9B 在 40,960 tokens 窗口下生成约 39 tokens/s，Bonsai 2 27B 在 16,384 窗口下生成约 30 tokens/s。下表列出每组**推荐窗口对应的速度**。
 
 | 实测模型 | 视觉投影 | 推荐窗口（tokens） | 首 token 延迟 | 生成速度（tokens/s） |

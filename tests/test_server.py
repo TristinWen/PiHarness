@@ -264,6 +264,18 @@ class ServerTests(unittest.TestCase):
         self.assertIsNone(preferred(cached, None, "128"))
         self.assertIsNone(preferred({"profile": "safe fallback"}, 2048, None))
 
+    def test_context_probe_requires_both_retrieval_and_actual_fill(self):
+        import check_context
+        from contextlib import nullcontext
+        process = Mock(args=["llama-server.exe"])
+        for used, answer, passed in [(65177, "738291", True), (40, "738291", False), (65177, "999999", False)]:
+            replies = [{"tokens": [1]}, {"tokens": [2, 3]}, {"content": "padded"},
+                       {"usage": {"prompt_tokens": used}, "choices": [{"message": {"content": answer}}], "timings": {}}]
+            with patch.object(server, "benchmark_server", return_value=nullcontext((65536, process))), \
+                    patch.object(check_context, "post", side_effect=replies), \
+                    patch.object(check_context.random, "randrange", return_value=738291):
+                self.assertEqual(check_context.check(self.model, 65536, True), passed)
+
     def test_large_auto_windows_can_recover_down_to_4k(self):
         attempts = server.planning.load_attempts(65536, True, 800)
         self.assertEqual([ctx for _, _, ctx in attempts], [65536] * 3 + [k * 1024 for k in (56, 48, 40, 32, 24, 16, 8, 4)])

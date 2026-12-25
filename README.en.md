@@ -119,6 +119,27 @@ Set variables before launching the desktop. Default answers use a verified llama
 
 ## Benchmarks
 
+### Long contexts on PrismML b12397
+
+RTX 4070 Laptop 8 GB, text only, one slot, full GPU offload, Q4_0 KV, Flash Attention, microbatch 256. Short-prompt generation speeds in tokens/s are medians of three trials at 32K and 64K and single samples elsewhere.
+
+| Model | 32K | 48K | 64K | 96K | 128K |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bonsai 2 27B Abliterated PTQ1_0 | 36.28 | 34.38 | 36.28 | 34.47 | 19.51 |
+| Ornith 1.5 9B Heretic Q4_K_M | 43.08 | 43.19 | 44.38 | 43.05 | 40.32 |
+
+Both models retrieved a six-digit number placed before repeated padding. Bonsai at 64K processed 65,177 prompt tokens in 101 seconds. Ornith at 128K processed 130,713 in 95 seconds. Complex tasks and multi-turn sessions need separate evaluation. Bonsai at 128K used about 7,941 MiB across the GPU after a short prompt. Start with 64K.
+
+Stop the model service first. Check each window with a short prompt, then fill one window for retrieval. Set `PIHARNESS_KV_CACHE=q4_0` to force Q4 precision.
+
+```powershell
+$model = "models/source/Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf"
+py -3.11 scripts/check_context.py $model --windows 32 48 64 96 128
+py -3.11 scripts/check_context.py $model --windows 64 --fill
+```
+
+### Earlier measurements including vision projectors
+
 On a **GeForce RTX 4070 Laptop GPU with 8 GB VRAM and 16 GB system RAM**, Ornith 9B generated about 39 tokens/s at a 40,960-token window. Bonsai 2 27B generated about 30 tokens/s at 16,384. The table shows **throughput at the suggested context size** for each configuration.
 
 | Model tested | Projector | Suggested context (tokens) | Time to first token | Tokens/s |
