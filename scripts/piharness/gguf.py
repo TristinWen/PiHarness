@@ -190,7 +190,11 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> _Met
                         if number.isdecimal() and len(number) <= 4:
                             if tensor.startswith("ssm_"):
                                 recurrent.add(int(number))
-                            elif tensor in ("attn_k.weight", "attn_v.weight", "attn_qkv.weight"):
+                            # Qwen3.5 linear layers also use a fused QKV projection.
+                            # Only dense attention has independent K/V tensors here.
+                            elif tensor in ("attn_k.weight", "attn_v.weight") or (
+                                tensor == "attn_qkv.weight" and values.get("general.architecture") != "qwen35"
+                            ):
                                 attention.add(int(number))
                     rank, = struct.unpack("<I", stream.read(4))
                     if not 1 <= rank <= 4:

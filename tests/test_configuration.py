@@ -78,6 +78,20 @@ class BonsaiConfigurationTests(unittest.TestCase):
         ):
             (folder / name).write_bytes(b"GGUF")
 
+    def test_qwen35_linear_qkv_is_not_a_growing_kv_cache(self):
+        path = config.MODELS / "hybrid.gguf"
+        with path.open("wb") as stream:
+            stream.write(struct.pack("<4sIQQ", b"GGUF", 3, 3, 1))
+            _write_gguf_string(stream, "general.architecture")
+            stream.write(struct.pack("<I", 8))
+            _write_gguf_string(stream, "qwen35")
+            for name in ("blk.0.ssm_a", "blk.0.attn_qkv.weight", "blk.1.attn_k.weight"):
+                _write_gguf_string(stream, name)
+                stream.write(struct.pack("<IQIQ", 1, 32, 0, 0))
+        metadata = gguf.gguf_context_metadata(path)
+        self.assertEqual(metadata["_attention_layers"], (1,))
+        self.assertEqual(metadata["_recurrent_layers"], (0,))
+
     def test_shared_launcher_dispatch(self):
         model = config.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf"
         projector = config.MODELS / "mmproj-Ornith-1.5-9B-BF16.gguf"
