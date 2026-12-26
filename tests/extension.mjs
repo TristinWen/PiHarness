@@ -40,15 +40,20 @@ test("Bonsai medium bounds tool turns and exits repeated inspection thinking", (
   assert.equal(next().chat_template_kwargs.preserve_thinking, false);
   assert.deepEqual(next().messages[1], {role: "assistant", tool_calls: [1]});
   assert.equal(payload.messages[1].reasoning_content, "old");
-  const search = () => hooks.tool_call({toolName: "grep", input: {pattern: "foo"}});
+  const search = (text="same result") => {
+    hooks.tool_call({toolName: "grep", input: {pattern: "foo"}});
+    complete(ctx, ["grep", {pattern:"foo"}, text]);
+  };
   search();
   assert.equal(next().thinking_budget_tokens, 128);
-  search();
-  search();
+  search("new evidence");
+  search("another result");
+  assert.equal(next().thinking_budget_tokens, 128);
+  search("another result");
   assert.equal(next().chat_template_kwargs.enable_thinking, false);
   assert.match(next().messages[0].content, /Stop repeating/);
   hooks.before_agent_start();
-  for (let i = 0; i < 6; i++) hooks.tool_call({toolName: "read", input: {path: String(i)}});
+  for (let i = 0; i < 6; i++) complete(ctx, ["read", {path: String(i)}, "item"]);
   assert.equal(next().thinking_budget_tokens, 0);
   hooks.before_agent_start();
   payload.thinking_budget_tokens = 80;

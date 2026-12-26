@@ -66,6 +66,10 @@ export class ToolLoop {
     return `Tools / 调用 ${this.calls} · Errors / 失败 ${this.errors} · File edits / 写入 ${this.changes} · Consecutive inspections / 连续检查 ${this.inspected} · No new evidence / 无新增证据 ${this.stale}`;
   }
 
+  limitThinking() {
+    return this.inspected >= 6 || this.stale >= 3 || this.repeats > 0;
+  }
+
   reset() {
     this.calls = this.errors = this.changes = 0;
     this.resetEvidence();

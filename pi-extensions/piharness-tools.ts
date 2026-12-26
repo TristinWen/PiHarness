@@ -305,7 +305,6 @@ export default function (pi: ExtensionAPI) {
   let lastFailed = "";
   let consecutiveFailures = 0;
   let toolCallsThisRequest = 0;
-  let inspections = 0;
   let firstLookup = "";
   let simpleOverview = false;
   let briefReady = false;
@@ -328,7 +327,6 @@ export default function (pi: ExtensionAPI) {
       return "document_read";
     return "";
   }
-  const inspected = new Map<string, number>();
   const signature = (toolName: string, input: Record<string, unknown>) =>
     `${toolName}:${JSON.stringify(input)}`.replace(/\s+/g, " ").trim();
 
@@ -337,8 +335,6 @@ export default function (pi: ExtensionAPI) {
     firstLookup = "";
     simpleOverview = briefReady = false;
     toolCallsThisRequest = 0;
-    inspections = 0;
-    inspected.clear();
     lastFailed = "";
     consecutiveFailures = 0;
     failedTargets.clear();
@@ -437,16 +433,11 @@ export default function (pi: ExtensionAPI) {
       const limit = toolCallsThisRequest ? 128 : 384;
       const requested = body.thinking_budget_tokens;
       const budget = typeof requested === "number" && requested >= 0 ? Math.min(requested, limit) : limit;
-      const repeated = [...inspected.values()].some(count => count >= 3);
-      const stalled = inspections >= 6 || repeated;
+      const stalled = loop.limitThinking();
       const messages = Array.isArray(body.messages) ? body.messages.map(message => {
         if (message.role === "assistant") {
           const { reasoning_content, reasoning, ...visible } = message;
           return visible;
-        }
-        if (stalled && !recovery && message.role === "system" && typeof message.content === "string") {
-          return { ...message, content: message.content +
-            "\nUse the evidence already collected. Stop repeating searches. Complete the requested action if supported, or answer concisely and identify any specific missing information." };
         }
         return message;
       }) : body.messages;
@@ -466,14 +457,6 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_call", (event, ctx) => {
     toolCallsThisRequest++;
-    if (["read", "grep", "find", "ls", "knowledge_search", "document_read", "repo_map"].includes(event.toolName)) {
-      inspections++;
-      const key = signature(event.toolName, event.input);
-      inspected.set(key, (inspected.get(key) ?? 0) + 1);
-    } else {
-      inspections = 0;
-      inspected.clear();
-    }
     if (toolCallsThisRequest > MAX_TOOL_CALLS_PER_REQUEST) {
       return {
         block: true,
