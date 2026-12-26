@@ -3,6 +3,8 @@ export const webIntent = /联网|上网|网上|全网|搜索引擎|搜一下|查
 export const localOnly = /(?:不(?:要|能|可|用|许)?|无需|禁止|别)\s*(?:联网|上网|搜索网络|使用网络)|(?:完全|保持|仅限)离线|仅(?:用|查)本地|\b(?:offline only|fully offline|no (?:network|internet|web) access|do not (?:browse|search online)|without (?:internet|network))\b/i;
 
 export class Research {
+  private sources=new Set<string>();
+  private missedDiscovery=false;
   private seen=new Set<string>();
   private failed=new Set<string>();
   private deniedHosts=new Set<string>();
@@ -13,6 +15,8 @@ export class Research {
   localFirst=false;
   attempted=false;
   start(prompt=""){
+    this.sources.clear();
+    this.missedDiscovery=false;
     this.seen.clear();
     this.failed.clear();
     this.deniedHosts.clear();
@@ -27,6 +31,15 @@ export class Research {
     this.localFirst=this.active && /本地|当前目录|本机|先读|先看|先检查|结合.{0,15}文件|\b(?:local files?|installed version|read first|workspace)\b|\.(?:txt|json|ini|toml|log|md)\b/i.test(prompt) &&
       !/先(?:联网|上网|搜索)|search first/i.test(prompt);
     this.attempted=false;
+  }
+  review(answer:string){
+    if(!this.active && !this.attempted)return;
+    const cited=answer.match(/https?:\/\/[^\s<>"\x60，。；）]+/gi)??[];
+    const unsupported=cited.some(link=>!this.sources.has(link.replace(/[.,;)\]]+$/,"")));
+    if(unsupported || (!this.sources.size && (this.missedDiscovery||this.attempted) &&
+      /已(?:找到|查到|确认)|搜索结果显示|证实|官方支持|found a|verified that|according to/i.test(answer))){
+      return "Correct the answer using only evidence already returned. Omit unobserved URLs and unsupported claims. Tool discovery is not web evidence. State what remains unknown. No more calls.";
+    }
   }
   policy(){
     return "Use websearch for online facts. tool_search only discovers callable tools. " +
@@ -61,8 +74,21 @@ export class Research {
   }
   result(name:string,input:Record<string,unknown>,error:boolean,text:string){
     this.observe(name);
+    if(name==="tool_search" && this.active && (error||/No matching tools/i.test(text))){
+      this.missedDiscovery=true;
+      return "No capability matched. This was NOT an internet search. Use websearch for public facts, never infer availability from tool_search.";
+    }
     if(name!=="websearch" && name!=="webfetch")return;
-    if(!error && !/^No (web results|complete citation)/i.test(text)){this.errors=0;return}
+    if(!error && !/^No (web results|complete citation)/i.test(text)){
+      this.errors=0;
+      if(name==="webfetch"){
+        this.sources.add(String(input.url));
+      }else{
+        for(const m of text.matchAll(/^\[\d+\] URL: (https?:\/\/\S+)/gm))this.sources.add(m[1]);
+        return "Search excerpts only. Check product, version and platform. Do not infer field support or task completion from a title. Cite only returned URLs.";
+      }
+      return;
+    }
     this.errors++;
     if(name==="webfetch"){
       const {url,host}=this.page(input);

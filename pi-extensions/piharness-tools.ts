@@ -284,7 +284,8 @@ export default function (pi: ExtensionAPI) {
   registerSemantic(pi, ROOT, python);
   registerBrowser(pi, python);
   const checkpoint = registerCheckpoint(pi);
-  const directRecovery = registerRecovery(pi, checkpoint.readReview);
+  const research = new Research();
+  const directRecovery = registerRecovery(pi, checkpoint.readReview, answer=>research.review(answer));
   const entry = fileURLToPath(import.meta.url);
   const discovery = taskDiscovery(pi, entry);
   // Register once before Pi applies CLI filters and restores the branch. SDK
@@ -393,7 +394,6 @@ export default function (pi: ExtensionAPI) {
   const signature = (toolName: string, input: Record<string, unknown>) =>
     `${toolName}:${JSON.stringify(input)}`.replace(/\s+/g, " ").trim();
 
-  const research = new Research();
   const failures = new FailureRoute();
   function resetRequest() {
     failures.reset();
@@ -661,7 +661,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("tool_result", (event, ctx) => {
     if(ctx?.model?.provider==="piharness"){
-      const web=event.toolName==="websearch" || event.toolName==="webfetch";
+      const web=["websearch","webfetch","tool_search"].includes(event.toolName);
       const advice=research.result(event.toolName,event.input,!!event.isError,web?messageText(event.content??[]):"");
       if(advice) return {content:[...event.content,{type:"text" as const,text:advice}]};
     }

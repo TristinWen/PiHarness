@@ -29,7 +29,8 @@ function review(event: AgentBeforeSettleEvent) {
 
 // Pi has already handled retries, overflow and queued steering at this boundary.
 // Never schedule a separate prompt or repeat a tool call on behalf of the model.
-export function registerRecovery(pi: ExtensionAPI, readReview?: () => string | undefined) {
+export function registerRecovery(pi: ExtensionAPI, readReview?: () => string | undefined,
+    sourceReview?: (answer:string)=>string|undefined) {
   let continued = false;
   let direct = false;
   const task = new TaskChecks();
@@ -82,7 +83,7 @@ export function registerRecovery(pi: ExtensionAPI, readReview?: () => string | u
     const usage = ctx.getContextUsage();
     if (usage?.tokens != null && usage.tokens + 512 >= usage.contextWindow) return;
     const reminder = last.stopReason === "stop"
-      ? [task.review(), !task.hasFiles && review(event), readReview?.()].filter(Boolean).join(" ") || undefined
+      ? [task.review(), !task.hasFiles && review(event), readReview?.(), sourceReview?.(messageText(last.content))].filter(Boolean).join(" ") || undefined
       : undefined;
     if (!reminder && last.stopReason !== "length") return;
     const visible = last.content.filter(c => c.type === "text").map(c => c.text).join(" ");

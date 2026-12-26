@@ -2,6 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {Research} from "../pi-extensions/research.ts";
 const payload={tools:["tool_search","read","websearch","webfetch"].map(name=>({function:{name}}))};
+test("tool discovery and failed fetches cannot establish a citation",()=>{
+  const r=new Research();
+  r.start("联网搜索");
+  assert.match(r.result("tool_search",{},false,"No matching tools found."),/NOT an internet/);
+  assert.ok(r.review("已找到一个工具"));
+  r.result("webfetch",{url:"https://example.com/a"},true,"403");
+  assert.ok(r.review("https://example.com/a"));
+  r.result("websearch",{},false,"[1] URL: https://example.com/b\nsummary");
+  assert.equal(r.review("[link](https://example.com/b)"),undefined);
+  assert.ok(r.review("https://example.com/fake"));
+  r.start("search online");
+  assert.ok(r.review("https://example.com/b"));
+});
 test("reserve parallel calls, honor separate limits and avoid failed hosts",()=>{
   const r=new Research();
   r.start("联网最多搜索三次、读两个页面");
