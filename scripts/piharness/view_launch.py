@@ -22,6 +22,8 @@ class LaunchPage:
         main = card(page, fill="x")
         title = row(main, pady=(0, 5))
         label(title, self.tr("模型与视觉"), 13, bold=True).pack(side="left")
+        self.pin = button(title, self.tr("设为默认"), self.pin_model)
+        self.pin.pack(side="left", padx=12)
         button(title, self.tr("浏览 GGUF"), self.browse).pack(side="right")
         button(title, self.tr("刷新"), self.scan).pack(side="right", padx=7)
         button(title, self.tr("模型详情"), self.model_info).pack(side="right")
@@ -62,17 +64,14 @@ class LaunchPage:
 
         self.mode.bind("<<ComboboxSelected>>", update_session_option)
         update_session_option()
-        previous = self.prefs.get("profile", "balanced")
-        # v0.1.0 stored the Chinese label. Persist the stable profile ID going forward.
-        selected = backend.PROFILES.get(previous, previous)
-        self.profile.current(next((i for i, key in enumerate(backend.PROFILES.values()) if key == selected), 0))
-        self.ctx.insert(0, self.prefs.get("context", ""))
+        self.profile.current(0)
         label(opts, self.tr("手动上下文优先于性能模式。切换共享模型会影响正在使用它的会话。"), 9, MUTED).pack(fill="x")
         actions = row(page, pady=17)
         button(actions, self.tr("  启动会话  →  "), lambda: self.launch(False), True).pack(side="right")
         button(actions, self.tr("运行测速"), lambda: self.launch(True)).pack(side="right", padx=10)
         self.weight = label(actions, size=10, color=MUTED)
         self.weight.pack(side="left")
+        self.current_model = None
         self.scan()
 
     def openai_dialog(self):
@@ -152,19 +151,21 @@ class LaunchPage:
             self.submit("model", lambda: models.inspect_model(model, projector), show, self.tr("检测中…"))
 
     def scan(self):
-        previous = self.selected_path(self.model, getattr(self, "models", []))
-        wanted = str(previous or self.prefs.get("model", ""))
+        previous = self.current_model
+        self.store_options()
+        pinned = self.prefs.get("default_model", "")
+        last = self.prefs.get("model", "")
+        self.current_model = None
         self.models = models.available_models()
-        if wanted and models.valid_gguf(Path(wanted), projector=False) and Path(wanted) not in self.models:
-            self.models.append(Path(wanted))
-        self.fill_models(wanted)
-        if self.prefs.get("vision") and wanted and wanted == self.prefs.get("model"):
-            path = Path(self.prefs["vision"])
-            if path not in self.projector_paths and models.valid_gguf(path, projector=True):
-                self.projector_paths.append(path)
-                self.vision.configure(values=[*self.vision["values"], str(path)])
-            if path in self.projector_paths:
-                self.vision.current(self.projector_paths.index(path))
+        for item in (previous, pinned, last):
+            if item and Path(item) not in self.models and models.valid_gguf(Path(item), projector=False):
+                self.models.append(Path(item))
+        # Keep the in-progress selection on refresh or a language change. Only
+        # use the pin on startup, never as a reason to replace a running model.
+        selected = getattr(self, "rebuild_model", None)
+        self.rebuild_model = None
+        wanted = next((Path(p) for p in (previous, selected, pinned, last) if p and Path(p) in self.models), None)
+        self.fill_models(str(wanted or ""))
 
     @staticmethod
     def selected_path(widget, paths):
@@ -179,18 +180,41 @@ class LaunchPage:
             self.model.set("")
         self.projectors()
 
+    def store_options(self):
+        if self.current_model:
+            key = str(self.current_model)
+            self.prefs["ctx:" + key] = self.ctx.get().strip()
+            self.prefs["profile:" + key] = self.profile_id()
+            self.prefs["vision:" + key] = str(self.selected_path(self.vision, self.projector_paths) or "")
+
     def projectors(self, event=None):
+        self.store_options()
         model = self.selected_path(self.model, self.models)
+        self.current_model = model
         self.projector_paths = [None] + (models.matching_projectors(model) if model else [])
-        self.vision.configure(values=[self.tr("关闭 · 纯文本")] + [p.name for p in self.projector_paths[1:]])
-        self.vision.current(0)
-        if event and model:
+        vision = None
+        if model:
             key = str(model)
+            same = key == self.prefs.get("model")
+            source = self.prefs if same or not self.prefs.get("model") else {}
+            context = self.prefs.get("ctx:" + key, source.get("context", ""))
+            profile = self.prefs.get("profile:" + key, source.get("profile", "balanced"))
+            # Older releases stored the translated profile label.
+            profile = backend.PROFILES.get(profile, profile)
             self.ctx.delete(0, "end")
-            self.ctx.insert(0, self.prefs.get("ctx:" + key, ""))
-            profile = self.prefs.get("profile:" + key, "balanced")
-            if profile in backend.PROFILES.values():
-                self.profile.current(list(backend.PROFILES.values()).index(profile))
+            self.ctx.insert(0, context)
+            self.profile.current(next((i for i, v in enumerate(backend.PROFILES.values()) if v == profile), 0))
+            saved = self.prefs.get("vision:" + key, self.prefs.get("vision", "") if same else "")
+            if saved and models.valid_gguf(Path(saved), projector=True):
+                path = Path(saved)
+                if not models.cross_generation(model, path):
+                    vision = path
+                    if path not in self.projector_paths:
+                        self.projector_paths.append(path)
+        self.vision.configure(values=[self.tr("关闭 · 纯文本")] + [p.name if p.parent == config.MODELS else str(p)
+                                                               for p in self.projector_paths[1:]])
+        self.vision.current(self.projector_paths.index(vision))
+        self.pin.configure(state="normal" if model else "disabled")
         try:
             size = gguf.weight_bytes(model)
         except (OSError, ValueError):
@@ -206,6 +230,8 @@ class LaunchPage:
         if not models.valid_gguf(path, projector=vision):
             return messagebox.showwarning(self.tr("文件类型不符"), self.tr("投影文件名需要独立的 mmproj 标记，主模型不能包含这个标记。"))
         if vision:
+            if self.current_model and models.cross_generation(self.current_model, path):
+                return messagebox.showwarning(self.tr("文件类型不符"), self.tr("请选择与当前 Bonsai 版本匹配的视觉投影。"))
             if path not in self.projector_paths:
                 self.projector_paths.append(path)
                 self.vision.configure(values=[*self.vision["values"], str(path)])
@@ -214,22 +240,30 @@ class LaunchPage:
             if path not in self.models:
                 self.models.append(path)
             self.fill_models(str(path))
-            self.projectors(True)
+
+    def pin_model(self):
+        if not self.current_model:
+            return
+        try:
+            config.launch_options(self.workspace, self.profile_id(), self.ctx.get().strip())
+            self.remember(pin=True)
+        except (OSError, ValueError) as exc:
+            return messagebox.showerror(self.tr("操作失败"), self.tr(str(exc)), parent=self)
+        self.status.set(self.tr("已保存默认模型，下次打开控制中心时生效。"))
 
     def profile_id(self):
         return list(backend.PROFILES.values())[self.profile.current()]
 
-    def remember(self):
-        history = {k: v for k, v in self.prefs.items() if k.startswith(("ctx:", "profile:"))}
-        self.prefs = dict(workspace=str(self.workspace), model=str(self.selected_path(self.model, self.models) or ""),
-                          vision=str(self.selected_path(self.vision, self.projector_paths) or ""), mode=self.mode.get(),
-                          language=self.language, profile=self.profile_id(), context=self.ctx.get().strip())
-        self.prefs.update(auto_refresh=str(int(self.auto_refresh.get())), auto_update=str(int(self.auto_update.get())))
-        self.prefs.update(history)
-        if self.prefs["model"]:
-            self.prefs["ctx:" + self.prefs["model"]] = self.prefs["context"]
-            self.prefs["profile:" + self.prefs["model"]] = self.prefs["profile"]
-        backend.save(self.prefs)
+    def remember(self, *, pin=False):
+        self.store_options()
+        settings = dict(self.prefs, workspace=str(self.workspace), model=str(self.current_model or ""),
+                        vision=str(self.selected_path(self.vision, self.projector_paths) or ""), mode=self.mode.get(),
+                        language=self.language, profile=self.profile_id(), context=self.ctx.get().strip())
+        settings.update(auto_refresh=str(int(self.auto_refresh.get())), auto_update=str(int(self.auto_update.get())))
+        if pin:
+            settings["default_model"] = settings["model"]
+        backend.save(settings)
+        self.prefs = settings
 
     def launch(self, benchmark):
         model = self.selected_path(self.model, self.models)

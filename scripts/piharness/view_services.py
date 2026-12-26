@@ -74,7 +74,14 @@ class ServicesPage:
         if not path:
             return
         try:
-            prefs = maintenance.restore(Path(path), self.prefs)
+            prefs = maintenance.restore(Path(path), dict(self.prefs, profile=self.profile_id(),
+                                                         context=self.ctx.get().strip(), mode=self.mode.get()))
+            if self.current_model:
+                prefs["model"] = str(self.current_model)
+                prefs["vision"] = str(self.selected_path(self.vision, self.projector_paths) or "")
+                for key, field in (("ctx:", "context"), ("profile:", "profile")):
+                    prefs[key + str(self.current_model)] = prefs[field]
+                self.rebuild_model = self.current_model
             backend.save(prefs)
         except (ValueError, OSError) as error:
             return messagebox.showerror(self.tr("操作失败"), str(error))

@@ -76,6 +76,7 @@ class Center(LaunchPage, LibraryPage, ServicesPage, RecordsPage, TextViews, tk.T
             self.language = old
             messagebox.showerror(self.tr("操作失败"), str(exc), parent=self)
             return
+        self.rebuild_model = self.current_model
         for widget in (self.sidebar, self.content):
             widget.destroy()
         self.build_views(self.current)

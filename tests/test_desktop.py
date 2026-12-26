@@ -68,6 +68,66 @@ class DesktopTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             backend.launch_environment(plan, self.folder, profile, "-1")
 
+    def test_pinned_model_survives_switches_refresh_and_other_launches(self):
+        import launch
+        from piharness import desktop, models
+        old = self.folder / "Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf"
+        new = self.folder / "Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf"
+        projection = self.folder / "Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf"
+        for file in (old, new, projection):
+            file.touch()
+        backend.PREFERENCES = config.LOCAL / "desktop.json"
+        backend.save({"model": str(old), "vision": str(projection), "profile": "long", "context": "32768"})
+        try:
+            app = desktop.Center(False)
+        except desktop.tk.TclError as exc:
+            if "display" in str(exc):
+                self.skipTest(str(exc))
+            raise
+        app.withdraw()
+        self.addCleanup(app.destroy)
+
+        def select(model):
+            app.model.current(app.models.index(model))
+            app.model.event_generate("<<ComboboxSelected>>")
+            app.update()
+            self.assertEqual(app.current_model, model)
+
+        select(new)
+        self.assertEqual(app.projector_paths, [None])
+        self.assertEqual(app.ctx.get(), "")
+        app.ctx.insert(0, "65536")
+        app.pin_model()
+        self.assertEqual(models.launch_default(), (new, "65536"))
+        with patch("builtins.input", return_value=""):
+            self.assertEqual(launch.choose_model(new), new)
+        select(old)
+        app.scan()
+        app.toggle_language()
+        self.assertEqual(app.current_model, old)
+        self.assertEqual(app.ctx.get(), "32768")
+        self.assertEqual(app.profile_id(), "long")
+        self.assertEqual(app.vision.current(), 1)
+        with patch.object(backend, "start_console") as start:
+            app.launch(False)
+            self.assertEqual(start.call_args.args[0]["PIHARNESS_MMPROJ"], str(projection))
+        reopened = desktop.Center(False)
+        reopened.withdraw()
+        self.addCleanup(reopened.destroy)
+        self.assertEqual(reopened.current_model, new)
+        self.assertEqual(reopened.ctx.get(), "65536")
+        self.assertEqual(reopened.vision.current(), 0)
+        with patch.object(backend, "start_console") as start:
+            reopened.launch(False)
+            env = start.call_args.args[0]
+            self.assertEqual(env["CTX_SIZE"], "65536")
+            self.assertEqual(env["PIHARNESS_MODEL"], str(new))
+            self.assertEqual(env["PIHARNESS_MMPROJ"], "")
+        new.unlink()
+        self.assertEqual(models.launch_default(), (None, ""))
+        app.scan()
+        self.assertEqual(app.current_model, old)
+
     def test_settings_and_workspaces(self):
         backend.save({"workspace": str(self.folder)})
         self.assertEqual(backend.settings()["workspace"], str(self.folder))

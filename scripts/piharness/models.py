@@ -55,6 +55,25 @@ def available_models() -> list[Path]:
     )
 
 
+def launch_default() -> tuple[Path | None, str]:
+    """Read the local pin without importing Tk or overriding explicit launcher options."""
+    try:
+        settings = config.read_settings(config.LOCAL / "desktop.json")
+    except (OSError, ValueError):
+        return None, ""
+    saved = settings.get("default_model")
+    if not isinstance(saved, str) or not saved or not Path(saved).is_absolute():
+        return None, ""
+    model = Path(saved)
+    if not valid_gguf(model, projector=False):
+        return None, ""
+    context = settings.get("ctx:" + saved, "")
+    if not (isinstance(context, str) and context.isdecimal() and len(context) <= 6
+            and config.MIN_CONTEXT_SIZE <= int(context) <= config.MAX_CONTEXT_SIZE):
+        context = ""
+    return model, context
+
+
 def choose_gguf(title: str, initial: Path) -> Path | None:
     try:
         import tkinter as tk
@@ -99,6 +118,11 @@ def valid_gguf(path: Path | None, *, projector: bool) -> bool:
 
 
 _GENERIC_PROJECTOR = re.compile(r"^mmproj[-_. ]*model(?:[-_. ]|$)", re.IGNORECASE)
+
+
+def cross_generation(model: Path, projector: Path) -> bool:
+    """Reject known cross-generation pairs while still allowing custom projectors."""
+    return is_bonsai_27b(model) and is_bonsai_27b(projector) and model_family(model) != model_family(projector)
 
 
 def projector_matches(model: Path, projector: Path) -> bool:
@@ -184,6 +208,8 @@ def resolve_models() -> tuple[Path, Path | None]:
     selected = os.getenv("PIHARNESS_MODEL")
     if selected:
         model = Path(selected).resolve()
+    elif pinned := launch_default()[0]:
+        model = pinned
     else:
         models = available_models()
         if not models:
