@@ -5,6 +5,7 @@ import path from "node:path";
 export class Evidence {
   private prompt = "";
   private remaining?: Set<string>;
+  private consulted = new Set<string>();
   private ready = false;
   private documents = 0;
   private seeking = "";
@@ -13,6 +14,7 @@ export class Evidence {
 
   start(prompt = "") {
     this.prompt = prompt;
+    this.consulted.clear();
     this.remaining = undefined;
     this.ready = false;
     this.documents = prompt.match(/\.(?:docx|pdf|xlsx|pptx|epub|ipynb)\b/gi)?.length ?? 0;
@@ -66,17 +68,35 @@ export class Evidence {
         !/(?:以及|同时|结合其他|[和与].*(?:文件|文档|资料)|\band\b)/i.test(this.prompt) &&
         !input.offset && !input.startPage && !input.endPage && details?.nextOffset === null &&
         !details.needsVisionOcr && !details.truncated && details.text?.trim()) this.ready = true;
-    if (first !== "repo_map" || this.needsSpecification) return;
+    if (first !== "repo_map") return;
     if (tool === first && !this.paths.length && typeof input.path === "string" &&
         path.resolve(cwd, input.path) === path.resolve(cwd) &&
         /(?:当前|本地|\b(?:this|current)\b)/i.test(this.prompt) &&
         !/(?:结合|文档|资料|配置|清单|表格|路径|目录|[\\/]|readme|\b(?:docs?|documentation|config|manifest|folder|directory)\b)/i.test(this.prompt) &&
         Array.isArray(details?.sourceFiles) && details.sourceFiles.length) {
+      this.consulted.clear();
       this.remaining = new Set(details.sourceFiles);
+      if (this.needsSpecification) this.remaining.add(path.resolve(cwd, "README.md"));
     } else if (tool === "read" && this.remaining && typeof input.path === "string"
         && (input.offset == null || input.offset === 1) && !details?.truncation
         && text && !text.includes("more lines in file. Use offset=")) {
-      this.remaining.delete(path.resolve(cwd, input.path));
+      const file = path.resolve(cwd, input.path);
+      this.consulted.add(file);
+      if (this.needsSpecification && file === path.resolve(cwd, "README.md")) {
+        // Only a short, normative README with concrete local references
+        // can close a specification review. Never fetch links from its text.
+        const refs = text.match(/[\w./-]+\.(?:json|toml|ya?ml|ini|cfg|md|txt|pdf|docx|xlsx|pptx)\b/gi);
+        if (!refs || text.length > 4096 || /https?:\/\/|[\\/]/i.test(text) ||
+            !/必须|应当|要求|规则|使用|\b(?:must|should|use|apply|require)\b/i.test(text)) {
+          this.remaining = undefined;
+          return;
+        }
+        for (const ref of refs) {
+          const target = path.resolve(cwd, ref);
+          if (!this.consulted.has(target)) this.remaining.add(target);
+        }
+      }
+      this.remaining.delete(file);
       this.ready = this.remaining.size === 0;
     }
   }
@@ -88,7 +108,8 @@ export class Evidence {
     // tool-free evidence packet so the model won't emit literal tool XML.
     const messages = [...body.messages];
     const batches = [];
-    const allowed = missing ? ["find","ls"] : overview ? ["project_brief"] : this.namedDocument ? ["document_read"] : ["repo_map","read"];
+    const allowed = missing ? ["find","ls"] : overview ? ["project_brief"] : this.namedDocument ? ["document_read"] :
+      this.needsSpecification ? ["repo_map","read","ls"] : ["repo_map","read"];
     while (messages.at(-1)?.role === "tool") {
       const results = [];
       while (messages.at(-1)?.role === "tool") results.unshift(messages.pop());
@@ -123,6 +144,12 @@ export function hostQuestion(text: string) {
   if (text.length > 120 || !/(?:^|[^a-z0-9])(?:pi(?:\s*agent)?|node(?:\.js)?)(?![a-z0-9])/i.test(text)) return false;
   if (!/(?:版本|version)/i.test(text) ||
       !/(?:当前|本机|现在|已安装|多少|告诉我|如何|怎么|current|installed|which|what|how)/i.test(text)) return false;
+  // A read-only host query cannot establish remote release freshness. Keep
+  // local manifests, caches and user-supplied release sources investigable.
+  if (/完全离线|不联网|\b(?:offline only|fully offline)\b/i.test(text) &&
+      /不安装|不要安装|\b(?:no install|do not install)\b/i.test(text) &&
+      /最新版|可用更新|\b(?:latest|available updates?)\b/i.test(text) &&
+      !/[\\/]|目录|文件|缓存|清单|项目|依赖|仓库|下载|写入|修改|对比|\b(?:file|cache|manifest|project|repo|compare|write|download)\b/i.test(text)) return true;
   const rest = text.replace(/(?:如何|怎么)(?:升级|更新)|how (?:do I |to )(?:upgrade|update)|(?:暂时)?不(?:要)?(?:联网|安装|升级|更新)/gi, "");
   return !/(?:[\\/]|更新|升级|安装(?!的?版本)|联网|从|检查文件|对比|比较|最新|修复|修改|测试|然后|项目|依赖|代码|写|查找|latest|upgrade|update|compare|change|write|project|package|file|test|required|minimum|recommended|compatible|需要|支持|最低|要求|推荐|install\b)/i.test(rest);
 }

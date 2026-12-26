@@ -35,7 +35,19 @@ test("reading every source file does not prove a specification comparison", () =
     e.observe("repo_map",{path:"."},{sourceFiles:[resolve("main.py")]},process.cwd(),"repo_map","");
     e.observe("read",{path:"main.py"},{},process.cwd(),"repo_map","code");
     assert.equal(e.answer(request("repo_map","read"),false),undefined);
+    const body = request("repo_map","ls","read","read","read");
+    e.observe("read",{path:"README.md"},{},process.cwd(),"repo_map","Use rules.json for discount thresholds.");
+    assert.equal(e.answer(body,false),undefined);
+    e.observe("read",{path:"rules.json"},{},process.cwd(),"repo_map","{}");
+    assert.equal(e.answer(body,false)?.tools,undefined);
+    assert.ok(e.answer(body,false));
   }
+});
+
+test("offline host questions skip shell probes without hiding explicit release sources", () => {
+  const question = "完全离线，检查本机Pi当前版本和可用更新，不安装";
+  assert.ok(hostQuestion(question));
+  assert.equal(hostQuestion(question + "，从本地缓存文件核对"),false);
 });
 
 function request(...names) {
