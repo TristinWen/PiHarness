@@ -8,14 +8,32 @@ import shutil
 from . import config, gguf
 
 
+_BONSAI_2 = "ternarybonsai227b"
+_BONSAI_25 = "ternarybonsai2527b"
+_BONSAI_IDS = {_BONSAI_2: config.MODEL_ID, _BONSAI_25: "bonsai-2.5-27b"}
+
+
+def model_family(path: Path) -> str:
+    normalized = re.sub(r"[^a-z0-9]", "", path.name.lower())
+    return next((family for family in (*_BONSAI_IDS, "ornith159b") if family in normalized), "")
+
+
 def is_bonsai_2_27b(model: Path) -> bool:
-    normalized = re.sub(r"[^a-z0-9]", "", model.name.lower())
-    return "ternarybonsai227b" in normalized
+    return model_family(model) == _BONSAI_2
+
+
+def is_bonsai_25_27b(model: Path) -> bool:
+    return model_family(model) == _BONSAI_25
+
+
+def is_bonsai_27b(model: Path) -> bool:
+    return model_family(model) in _BONSAI_IDS
 
 
 def model_id(model: Path) -> str:
-    if is_bonsai_2_27b(model):
-        return config.MODEL_ID
+    family = model_family(model)
+    if family in _BONSAI_IDS:
+        return _BONSAI_IDS[family]
     stem = re.sub(r"[^a-z0-9]+", "-", model.stem.lower()).strip("-")
     return stem or "local-gguf"
 
@@ -80,21 +98,16 @@ def valid_gguf(path: Path | None, *, projector: bool) -> bool:
         return False
 
 
-def model_family(path: Path) -> str:
-    normalized = re.sub(r"[^a-z0-9]", "", path.name.lower())
-    if is_bonsai_2_27b(path):
-        return "ternarybonsai227b"
-    if "ornith159b" in normalized:
-        return "ornith159b"
-    return ""
-
-
 _GENERIC_PROJECTOR = re.compile(r"^mmproj[-_. ]*model(?:[-_. ]|$)", re.IGNORECASE)
 
 
 def projector_matches(model: Path, projector: Path) -> bool:
     family = model_family(model)
     projector_name = re.sub(r"[^a-z0-9]", "", projector.name.lower())
+    if family in _BONSAI_IDS:
+        # "Bonsai-2" alone is also a prefix of "Bonsai-2.5". Require the
+        # complete generation and size before pairing a named projector.
+        return family.removeprefix("ternary") in projector_name
     if family and family in projector_name:
         return True
 

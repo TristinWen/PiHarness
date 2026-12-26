@@ -100,7 +100,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
             }
         }
     }
-    if platform.is_bonsai_2_27b(model):
+    if platform.is_bonsai_27b(model):
         sampling_params.update(temperature=0.7, top_p=0.8, presence_penalty=1.5, repeat_penalty=1.0)
     installed_packages = [
         package for package in previous_settings.get("packages", [])

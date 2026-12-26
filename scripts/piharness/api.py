@@ -38,6 +38,8 @@ from .gguf import (
 )
 from .models import (
     is_bonsai_2_27b,
+    is_bonsai_25_27b,
+    is_bonsai_27b,
     model_id,
     ensure_default_models,
     available_models,

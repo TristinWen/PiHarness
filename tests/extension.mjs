@@ -12,27 +12,35 @@ registerHooks({
 const { default: extension } = await import("../pi-extensions/piharness-tools.ts");
 const hooks = {};
 const tools = new Map();
+const bonsaiIds = ["bonsai-2-27b", "bonsai-2.5-27b"];
 let level = "medium";
 extension({ getThinkingLevel: () => level, registerTool(tool) { tools.set(tool.name, tool); }, on(name, callback) { hooks[name] = callback; } });
 
 test("apply thinking sampling only to the local Bonsai provider", () => {
   const payload = { temperature: 0.7, chat_template_kwargs: { enable_thinking: true } };
-  const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
-  assert.equal(hooks.before_provider_request({ payload }, ctx).min_p, 0.05);
-  for (level of ["low", "medium", "high", "xhigh"]) {
-    const reply = hooks.before_provider_request({ payload }, ctx);
-    assert.equal(reply.chat_template_kwargs.reasoning_effort, level.endsWith("high") ? "xhigh" : "medium");
+  for (const id of bonsaiIds) {
+    const ctx = { model: { provider: "piharness", id } };
+    for (level of ["low", "medium", "high", "xhigh"]) {
+      const reply = hooks.before_provider_request({ payload }, ctx);
+      assert.equal(reply?.min_p, 0.05, id);
+      assert.equal(reply.chat_template_kwargs.reasoning_effort, level.endsWith("high") ? "xhigh" : "medium");
+    }
+    assert.equal(hooks.before_provider_request({ payload: { chat_template_kwargs: { enable_thinking: false } } }, ctx), undefined);
+    assert.equal(hooks.before_provider_request({ payload }, { model: { provider: "openai", id } }), undefined);
   }
-  assert.equal(hooks.before_provider_request({ payload: { chat_template_kwargs: { enable_thinking: false } } }, ctx), undefined);
+  const other = { model: { provider: "piharness", id: "bonsai-2.5-9b" } };
+  assert.equal(hooks.before_provider_request({ payload }, other), undefined);
   assert.equal(payload.temperature, 0.7);
-  ctx.model.provider = "openai";
-  assert.equal(hooks.before_provider_request({ payload }, ctx), undefined);
 });
 
-test("Bonsai medium bounds tool turns and exits repeated inspection thinking", () => {
+for (const id of bonsaiIds) {
+  test(`${id} medium bounds tool turns and exits repeated inspection thinking`, () => checkMedium(id));
+}
+
+function checkMedium(id) {
   level = "medium";
   hooks.before_agent_start();
-  const ctx = {model: {provider: "piharness", id: "bonsai-2-27b"}};
+  const ctx = {model: {provider: "piharness", id}};
   const payload = {thinking_budget_tokens: 4096, chat_template_kwargs: {enable_thinking: true},
     messages: [{role: "system", content: "rules"}, {role: "assistant", reasoning_content: "old", tool_calls: [1]}]};
   const next = () => hooks.before_provider_request({payload}, ctx);
@@ -58,7 +66,7 @@ test("Bonsai medium bounds tool turns and exits repeated inspection thinking", (
   hooks.before_agent_start();
   payload.thinking_budget_tokens = 80;
   assert.equal(next().thinking_budget_tokens, 80);
-});
+}
 
 test("aggregate nested edits and reset failure guards after reading", () => {
   const edit = { toolName: "edit", input: { path: "demo", edits: [{ newText: "x".repeat(6001) }, { oldText: "x".repeat(6000) }] } };

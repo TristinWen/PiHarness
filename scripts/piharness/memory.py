@@ -63,7 +63,7 @@ def recommended_context_size(model: Path | None = None, projector: Path | None =
                 return 4096
             return selected // 1024 * 1024
         return min(context_limit, config.DEFAULT_CONTEXT_SIZE)
-    if model and models.is_bonsai_2_27b(model):
+    if model and models.is_bonsai_27b(model):
         return min(config.MAX_CONTEXT_SIZE, 49152)
     return config.DEFAULT_CONTEXT_SIZE
 
@@ -74,7 +74,7 @@ def recommended_max_tokens(model: Path, context_window: int) -> int:
 
 def llama_model_args(model: Path) -> list[str]:
     args = ["--reasoning", "off"]
-    if models.is_bonsai_2_27b(model):
+    if models.is_bonsai_27b(model):
         args[:0] = ["--temp", "0.7", "--top-p", "0.8", "--top-k", "20",
                     "--presence-penalty", "1.5", "--repeat-penalty", "1.0",
                     "--min-p", "0.0", "--image-min-tokens", "1024"]

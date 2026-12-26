@@ -7,10 +7,14 @@ import { fileURLToPath } from "node:url";
 
 const packages = new URL("../.local/pi/node_modules/@earendil-works/", import.meta.url);
 const sdk = new URL("pi-coding-agent/dist/index.js", packages);
-test("Pi settles after one local length recovery and resets the budget for the next request", {
-  skip: !existsSync(sdk) && "Install the local Pi runtime to run the integration test",
-  timeout: 15000,
-}, async t => {
+for (const id of ["bonsai-2-27b", "bonsai-2.5-27b"]) {
+  test(`Pi settles after one local length recovery and resets the next request budget for ${id}`, {
+    skip: !existsSync(sdk) && "Install the local Pi runtime to run the integration test",
+    timeout: 15000,
+  }, t => checkRecovery(t, id));
+}
+
+async function checkRecovery(t, id) {
   const root = mkdtempSync(join(tmpdir(), "piharness-boundary-"));
   const agentDir = join(root, "agent");
   const cwd = join(root, "workspace");
@@ -70,7 +74,7 @@ test("Pi settles after one local length recovery and resets the budget for the n
   const manager = pi.SessionManager.inMemory(cwd);
   ({ session } = await pi.createAgentSession({
     cwd, agentDir, settingsManager, resourceLoader, sessionManager: manager, modelRuntime, tools: [],
-    model: { id: "bonsai-2-27b", name: "Offline", provider: "piharness", api: "openai-completions",
+    model: { id, name: "Offline", provider: "piharness", api: "openai-completions",
       contextWindow: 65536, input: ["text"], reasoning: true, maxTokens: 512 },
   }));
   await session.bindExtensions({ uiContext: { notify() {} } });
@@ -93,4 +97,4 @@ test("Pi settles after one local length recovery and resets the budget for the n
     assert.equal(retry.chat_template_kwargs.enable_thinking, false);
     assert.equal(retry.thinking_budget_tokens, 0);
   }
-});
+}

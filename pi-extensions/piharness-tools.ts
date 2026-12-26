@@ -386,7 +386,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_provider_request", (event, ctx) => {
     if (ctx.model?.provider !== "piharness") return;
     const original = event.payload as Record<string, unknown>;
-    if (directRecovery() && ctx.model.id === "bonsai-2-27b") {
+    const bonsai = ctx.model.id === "bonsai-2-27b" || ctx.model.id === "bonsai-2.5-27b";
+    if (bonsai && directRecovery()) {
       return { ...original, thinking_budget_tokens: 0,
         chat_template_kwargs: { ...(original.chat_template_kwargs ?? {}), enable_thinking: false } };
     }
@@ -421,7 +422,7 @@ export default function (pi: ExtensionAPI) {
       const available = original.tools.filter(tool => tool?.function?.name === firstLookup);
       if (available.length) recovery = { ...original, tools: available };
     }
-    if (ctx.model.id !== "bonsai-2-27b") return recovery;
+    if (!bonsai) return recovery;
     const body = (recovery ?? event.payload) as Record<string, unknown>;
     const template = body?.chat_template_kwargs as Record<string, unknown> | undefined;
     if (template?.enable_thinking !== true) return recovery;
