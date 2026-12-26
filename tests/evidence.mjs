@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { Evidence } from "../pi-extensions/evidence.ts";
+import { Evidence, hostQuestion } from "../pi-extensions/evidence.ts";
 
 function request(...names) {
   return {tools:["read"], messages:[{role:"user",content:"original request"},
@@ -68,4 +68,12 @@ test("only a complete read-only source map and all full reads can finish a small
   assert.match(answer.messages.at(-1).content,/read result/);
   scope.observe("repo_map",{path:"."},{sourceFiles:[]},".","repo_map","");
   assert.equal(scope.answer(request("read"),false),undefined);
+});
+
+test("host version hints are confined to local informational prompts", () => {
+  for (const prompt of ["告诉我当前 Pi 版本及如何升级，暂时不安装，不联网。", "What version of Pi is installed?",
+    "当前 Pi Agent 版本是多少", "当前 Node.js 版本"]) assert.ok(hostQuestion(prompt),prompt);
+  for (const prompt of ["更新当前Pi版本", "当前 Pi 版本与最新版本对比", "Update installed Pi version", "What version of pip?",
+    "修改项目依赖里的 Node 版本", "current project node version", "What Pi version should I install?"])
+    assert.equal(hostQuestion(prompt),false,prompt);
 });

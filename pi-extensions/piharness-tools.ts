@@ -3,15 +3,14 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
-import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { VERSION, defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { durableCompaction, messageText } from "./compaction.ts";
 import { redactHistory, registerHandoff } from "./handoff.ts";
 import { projectRoot, registerUnity, unityBridge } from "./unity.ts";
-import { hostQuestion, registerPiVersion, runtimeHint } from "./pi-version.ts";
 import { registerFileChecks } from "./file-checks.ts";
 import { ToolLoop, compactLookups } from "./tool-loop.ts";
 import { registerRecovery } from "./recovery.ts";
-import { Evidence } from "./evidence.ts";
+import { Evidence, hostQuestion } from "./evidence.ts";
 import { installWriteGuard } from "./write.ts";
 import { registerActivity } from "./activity.ts";
 import { registerPlanMode } from "./plan.ts";
@@ -263,7 +262,6 @@ export default function (pi: ExtensionAPI) {
   registerHandoff(pi, ROOT);
   const pendingReport = registerFileChecks(pi, python);
   registerUnity(pi, ROOT);
-  registerPiVersion(pi, ROOT);
   const directRecovery = registerRecovery(pi);
   pi.on("session_start", (_event, ctx) => {
     installWriteGuard(pi, ctx.cwd);
@@ -393,8 +391,10 @@ export default function (pi: ExtensionAPI) {
     }
     if (firstLookup === "host_status" && !toolCallsThisRequest && Array.isArray(original.messages) &&
         (!original.tool_choice || original.tool_choice === "auto")) {
-      const facts = runtimeHint(ROOT);
-      if (!facts.includes("unverified")) {
+      if (VERSION && VERSION !== "0.0.0") {
+        const facts = `Pi Agent ${VERSION}, Node ${process.version} (${process.platform} / ${process.arch}). ` +
+          "The portable Pi CLI supports pi.cmd --version and pi.cmd update via the configured installer. " +
+          "Updating requires explicit user approval and restarting Pi.";
         const { tools, tool_choice, parallel_tool_calls, ...rest } = original;
         const messages = [...original.messages, { role: "user",
           content: "Verified host facts: " + facts + " Answer the question directly. No tools or network needed. Do not assume a latest version." }];

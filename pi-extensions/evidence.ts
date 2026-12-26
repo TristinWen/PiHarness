@@ -80,3 +80,14 @@ export class Evidence {
       chat_template_kwargs: { ...(body.chat_template_kwargs ?? {}), enable_thinking: false } };
   }
 }
+
+// Restrict the shortcut to short, informational questions about the installed
+// host. Actions, investigations, package comparisons and remote queries retain
+// all of their original tools.
+export function hostQuestion(text: string) {
+  if (text.length > 120 || !/(?:^|[^a-z0-9])(?:pi(?:\s*agent)?|node(?:\.js)?)(?![a-z0-9])/i.test(text)) return false;
+  if (!/(?:版本|version)/i.test(text) ||
+      !/(?:当前|本机|现在|已安装|多少|告诉我|如何|怎么|current|installed|which|what|how)/i.test(text)) return false;
+  const rest = text.replace(/(?:如何|怎么)(?:升级|更新)|how (?:do I |to )(?:upgrade|update)|(?:暂时)?不(?:要)?(?:联网|安装|升级|更新)/gi, "");
+  return !/(?:[\\/]|更新|升级|安装(?!的?版本)|联网|从|检查文件|对比|比较|最新|修复|修改|测试|然后|项目|依赖|代码|写|查找|latest|upgrade|update|compare|change|write|project|package|file|test|required|minimum|recommended|compatible|需要|支持|最低|要求|推荐|install\b)/i.test(rest);
+}

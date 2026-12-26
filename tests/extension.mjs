@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 registerHooks({
   resolve(name, context, next) {
     if (!name.startsWith("@earendil-works/pi-")) return next(name, context);
-    const stub = "export const Type = new Proxy({}, { get: () => () => ({}) }); export const defineTool = t => t;";
+    const stub = "export const Type = new Proxy({}, { get: () => () => ({}) }); export const defineTool = t => t; export const VERSION = \"1.12.0\";";
     return { url: "data:text/javascript," + encodeURIComponent(stub), shortCircuit: true };
   },
 });
@@ -15,6 +15,16 @@ const tools = new Map();
 const bonsaiIds = ["bonsai-2-27b", "bonsai-2.5-27b"];
 let level = "medium";
 extension({ getThinkingLevel: () => level, registerTool(tool) { tools.set(tool.name, tool); }, on(name, callback) { hooks[name] = callback; } });
+
+test("offline version questions use the loaded Pi runtime and its native update command", () => {
+  const ctx = { model: { provider: "piharness", id: bonsaiIds[1] } };
+  hooks.before_agent_start({ systemPrompt: "Pi", prompt: "当前 Pi 版本是多少？" }, ctx);
+  const payload = { messages: [], tools: [{}] };
+  const answer = hooks.before_provider_request({ payload }, ctx);
+  assert.equal(answer.tools, undefined);
+  assert.match(answer.messages.at(-1).content, /Pi Agent 1\.12\.0.*pi\.cmd update/);
+  hooks.before_agent_start();
+});
 
 test("apply thinking sampling only to the local Bonsai provider", () => {
   const payload = { temperature: 0.7, chat_template_kwargs: { enable_thinking: true } };
