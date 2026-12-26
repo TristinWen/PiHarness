@@ -72,6 +72,23 @@ export function failedCall({ toolName, isError, details }: Omit<Result, "content
     (job?.found === false || job?.killed === false || job?.status === "too_late");
 }
 
+// Small overlapping searches often return the same evidence in different
+// orders. Keep bounded hashes of the actual rows, not queries or file contents.
+// For long or non-text results retain the conservative full-result identity.
+function evidenceRows(name: string, input: Record<string, unknown>, text: string | undefined) {
+  if (!text || text.length > 8192) return;
+  if (!["ls", "find", "grep", "read", "document_read", "repo_map", "project_brief", "unity_index"].includes(name)) return;
+  const page = name === "read" || name === "document_read";
+  const scope = JSON.stringify([String(input.path ?? ".").replaceAll("\\", "/").replace(/^\.\//, "") || ".",
+    ...(page ? [input.offset ?? (name === "read" ? 1 : 0), input.startPage, input.endPage] : [])]);
+  const lines = text.split(/\r?\n/).filter(row => (page || row.trim()) &&
+    !(name === "document_read" && row.startsWith("[cache=")));
+  if (!lines.length || lines.length > 40) return;
+  // Preserve positions and whitespace for source code and paginated reads.
+  return (page ? [lines.join("\n")] : lines).map(row =>
+    createHash("sha256").update(scope).update("\0").update(row).digest("hex"));
+}
+
 // Its chunk ids, clocks, log paths and supervision timers change on every poll.
 function observation(name: string, input: Record<string, unknown>, result: Result) {
   const job = result.details as Job | undefined;
@@ -111,8 +128,12 @@ function observation(name: string, input: Record<string, unknown>, result: Resul
   const args = Object.keys(input).sort().map(key => [key, input[key]]);
   const key = createHash("sha256").update(JSON.stringify([name, args, failed])).update(digest).digest("hex");
   // A requested page or another source can legitimately have the same content.
-  const evidence = failed ? undefined : ["read", "document_read"].includes(name) ? key : empty ? undefined : digest;
-  return { name, key, evidence, failed, poll };
+  const text = result.content.length === 1 && result.content[0].type === "text" ? result.content[0].text : undefined;
+  const plan = name === "update_plan" && !failed && Array.isArray(input.plan) ? input.plan : undefined;
+  const completed = plan?.filter(s => s?.status === "completed").length;
+  const evidence = failed || empty || plan ? [] : evidenceRows(name, input, text) ??
+    [["read", "document_read"].includes(name) ? key : digest];
+  return { name, key, evidence, failed, poll, completed };
 }
 
 // Count complete turns, not individual calls. A single parallel batch cannot
@@ -150,7 +171,8 @@ function fingerprint({ message, toolResults }: TurnEndEvent, nested: Map<string,
     if (!sample) return;
     samples.push(sample);
   }
-  return { catalogOnly, key: samples.map(s => s.key).sort().join(""), evidence: catalogOnly ? [] : samples.flatMap(s => s.evidence ? [s.evidence] : []),
+  return { catalogOnly, key: samples.map(s => s.key).sort().join(""), evidence: catalogOnly ? [] : samples.flatMap(s => s.evidence),
+    completed: Math.max(-1, ...samples.map(s => s.completed ?? -1)),
     tools: new Set(samples.map(s => s.name)), allFailed: samples.every(s => s.failed), polling: samples.some(s => s.poll) };
 }
 
@@ -167,6 +189,8 @@ export class ToolLoop {
   private changes = 0;
   private polling = false;
   private catalogTurns = 0;
+  private completed = -1;
+  private stalledTools = new Set<string>();
   private nestedCalls = new Map<string, ReturnType<typeof observation>>();
 
   nested(event: ToolResultEvent) {
@@ -191,6 +215,7 @@ export class ToolLoop {
 
   reset() {
     this.calls = this.errors = this.changes = 0;
+    this.completed = -1;
     this.resetEvidence();
   }
 
@@ -200,6 +225,7 @@ export class ToolLoop {
     this.polling = false;
     this.catalogTurns = 0;
     this.seen.clear();
+    this.stalledTools.clear();
     this.lastTools.clear();
     this.stale = this.inspected = this.failures = 0;
     this.repeats = 0;
@@ -215,11 +241,15 @@ export class ToolLoop {
     this.catalogTurns = turn.catalogOnly ? this.catalogTurns + 1 : 0;
     this.inspected++;
     this.lastTools = turn.tools;
-    this.stale = turn.evidence.some(digest => !this.seen.has(digest)) ? 0 : this.stale + 1;
+    const advanced = turn.completed > this.completed || turn.evidence.some(digest => !this.seen.has(digest));
+    this.completed = Math.max(this.completed, turn.completed);
+    if (advanced) this.stalledTools.clear();
+    else for (const name of turn.tools) this.stalledTools.add(name);
+    this.stale = advanced ? 0 : this.stale + 1;
     this.failures = turn.allFailed ? this.failures + 1 : 0;
     for (const digest of turn.evidence) {
       this.seen.add(digest);
-      if (this.seen.size > 128) this.seen.delete(this.seen.values().next().value!);
+      if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value!);
     }
     this.turns.push(turn.key);
     if (this.turns.length > 3 * MAX_PERIOD) this.turns.shift();
@@ -240,6 +270,8 @@ export class ToolLoop {
     if (this.polling) return "Session status is unchanged. Collect required output with an empty write_stdin using a positive yield_time_ms. Avoid immediate polls or restarting jobs. A running process is unfinished.";
     if (this.failures >= 3) return "Multiple tools failed. Identify the common cause (path, permissions, missing dependency or invalid input). Do not repeat the failing action. Use a supported alternative or report the blocker.";
     if (this.repeats && this.lastTools.has("update_plan")) return "The plan is unchanged. Work on the next authorized step or report what blocks it. Update the plan only when progress changes.";
+    if (this.stale >= 3 && this.stalledTools.size > 1)
+      return "Switching tools has left the evidence unchanged. Use the verified facts for the next unfinished step. If blocked, state the specific missing fact. Do not rescan the same files or rewrite the plan.";
     if (this.repeats || this.stale >= 3) return "Results are unchanged or empty. Stop repeating searches. Switch method, use the evidence to complete the authorized task, or report what is missing.";
     return "Review the evidence collected. Identify the remaining gap, then take the smallest permitted step that resolves it. If complete, answer now.";
   }

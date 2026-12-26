@@ -139,6 +139,28 @@ test("catalog guard ignores calculations and real tool batches and bounds repeat
   assert.equal(lookup("return api('edit');").tools,undefined);
 });
 
+test("rotating overlapping lookups and reworded plans cannot manufacture progress", () => {
+  const {turn,loop} = fixture();
+  const plan = (step,status = "in_progress") => turn("update_plan", {plan:[{step,status}]}, {}, "ok");
+  plan("Find files");
+  turn("ls", {path:"."}, {}, "a.js\nb.js\nc.js");
+  turn("find", {pattern:"*.js"}, {}, "c.js\nb.js");
+  plan("Still looking");
+  const warning = turn("ls", {path:"./",limit:2}, {}, "b.js\na.js");
+  assert.match(warning.messages[0].content, /Switching tools/);
+  assert.equal(loop.limitThinking(), true);
+  assert.match(plan("Looked", "completed").messages[0].content, /0 turns without new evidence/);
+  turn("find", {pattern:"a*"}, {}, "a.js");
+  turn("ls", {limit:1}, {}, "a.js");
+  assert.equal(turn("grep", {pattern:"new"}, {}, "c.js:42: new fact"), undefined);
+  turn("read", {path:"c.js"}, {}, "new fact");
+  turn("read", {path:"./c.js",limit:5}, {}, "new fact");
+  turn("read", {path:"c.js",offset:1,limit:7}, {}, "new fact");
+  assert.equal(turn("read", {path:"c.js",offset:8}, {}, "new fact"), undefined);
+  loop.reset();
+  assert.equal(turn("ls", {}, {}, "a.js"), undefined);
+});
+
 test("a changed plan advances work but repeated identical plans cannot reset the guard", () => {
   const {turn} = fixture();
   const update = status => turn("update_plan", {plan:[{step:"Check code",status}]}, {}, "Plan updated.");
