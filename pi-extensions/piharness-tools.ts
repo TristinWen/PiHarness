@@ -411,7 +411,13 @@ export default function (pi: ExtensionAPI) {
     ];
     const active = pi.getActiveTools?.() ?? [];
     if (noShell) policy.push("The user forbids command execution. Do not search for command tools. Verify edits using read, reason through the example manually, and explicitly report that runtime verification was skipped.");
-    if (offline) policy.push("Keep this task offline. Use local evidence only and report what cannot be verified.");
+    if (offline) {
+      policy.push("Keep this task offline. Use local evidence only and report what cannot be verified.");
+      if (VERSION && VERSION !== "0.0.0" && /(?:^|[^a-z0-9])pi(?![a-z0-9])/i.test(event.prompt) &&
+          /版本|更新|升级|\b(?:version|update|upgrade)\b/i.test(event.prompt))
+        policy.push("The running Pi SDK reports Pi Agent version " + VERSION +
+          ". This establishes the current host version only. Do not probe host paths or run installers for it. Without a trusted local release source, state that the latest release is unknown.");
+    }
     if (!noShell && active.includes("tool_search") && !guardPlan("tool_search")) {
       policy.push("For missing capabilities use tool_search once with an English tool name or task. Use the loaded tool next. Prefer direct file tools for simple work.");
     }

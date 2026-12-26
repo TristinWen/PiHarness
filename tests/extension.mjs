@@ -108,6 +108,15 @@ test("explicit offline and no-command requests restrict the local turn including
   assert.equal(hooks.before_provider_request({payload},ctx),undefined);
 });
 
+test("offline update investigations receive the actual installed Pi version without a latest claim", () => {
+  const ctx = {model:{provider:"piharness",id:bonsaiIds[0]}};
+  const request = prompt=>hooks.before_agent_start({systemPrompt:"base",prompt},ctx).systemPrompt;
+  assert.match(request("完全离线检查本机Pi当前版本及更新"), /Pi Agent version 1\.12\.0.*latest release is unknown/);
+  assert.doesNotMatch(request("完全离线检查 pip 版本"),/Pi Agent version/);
+  assert.doesNotMatch(request("请检查项目版本"),/Pi Agent version/);
+  hooks.before_agent_start();
+});
+
 function checkMedium(id) {
   level = "medium";
   hooks.before_agent_start();
