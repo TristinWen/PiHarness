@@ -390,6 +390,17 @@ test("explicit local code inspections keep a bounded tool prefix and release it 
   }
 });
 
+test("Pi's tool hook enforces approval before nested commands or outside edits", async () => {
+  hooks.before_agent_start();
+  const ctx = { cwd:process.cwd(), hasUI:false };
+  const cmd = {toolName:"exec_command",parentToolCallId:"batch",input:{cmd:"git reset --hard"}};
+  assert.equal((await hooks.tool_call(cmd,ctx)).block,true);
+  const edit = {toolName:"edit",input:{path:"../outside.txt",oldText:"a",newText:"b"}};
+  assert.equal((await hooks.tool_call(edit,ctx)).block,true);
+  assert.equal(await hooks.tool_call(edit,{...ctx,hasUI:true,ui:{confirm:async()=>true}}),undefined);
+  assert.equal(hooks.tool_call({toolName:"exec_command",input:{cmd:"git status"}},ctx),undefined);
+});
+
 test("short overviews finish on adequate evidence while mixed or partial tasks keep tools", () => {
   const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
   const tools = [{function:{ name:"project_brief" }},{function:{ name:"read" }}];

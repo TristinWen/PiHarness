@@ -20,6 +20,7 @@ import { registerBrowser } from "./browser.ts";
 import { registerCheckpoint } from "./checkpoint.ts";
 import { registerFallback } from "./fallback.ts";
 import { registerProject } from "./project.ts";
+import { confirmRisk } from "./permissions.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -574,7 +575,7 @@ export default function (pi: ExtensionAPI) {
         reason: "The identical tool call already failed twice. Do not execute it again: inspect the error, change the tool or parameters, or report the concrete blocker.",
       };
     }
-    return checkpoint(event, ctx);
+    return confirmRisk(event, ctx, () => checkpoint(event, ctx));
   });
 
   pi.on("tool_result", (event, ctx) => {
