@@ -294,9 +294,10 @@ test("distinct evidence gets a checkpoint without losing tools and steering rese
 
 test("prefer a batch lookup once, only for supported local summaries with permission", () => {
   const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
-  const payload = { messages: [], tools: ["project_brief", "ls", "read", "document_read"].map(name => ({ function: { name } })) };
+  const payload = { messages: [], tools: ["project_brief", "repo_map", "ls", "read", "document_read"].map(name => ({ function: { name } })) };
   for (const [prompt, expected] of [["读取d盘下类似3dna midterm的文件夹，总结是什么内容", "project_brief"],
-    ["Summarize this project", "project_brief"], ["读取报告.docx", "document_read"]]) {
+    ["Summarize this project", "project_brief"], ["读取报告.docx", "document_read"],
+    ["请分析当前项目的代码结构", "repo_map"], ["Explain this codebase architecture", "repo_map"]]) {
     hooks.before_agent_start({prompt, systemPrompt:"existing"}, ctx);
     hooks.message_start({message: {role:"user", content: [{type:"text",text:prompt}]}});
     const next = data => hooks.before_provider_request({payload:data}, ctx);
@@ -309,7 +310,7 @@ test("prefer a batch lookup once, only for supported local summaries with permis
   }
   hooks.message_start({message:{role:"user",content:"提取这段文字里的日期"}});
   assert.equal(hooks.before_provider_request({payload}, ctx), undefined);
-  assert.equal(payload.tools.length,4);
+  assert.equal(payload.tools.length,5);
 });
 
 test("short overviews finish on adequate evidence while mixed or partial tasks keep tools", () => {

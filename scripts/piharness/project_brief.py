@@ -36,7 +36,7 @@ _CREDENTIAL = re.compile(
     r"|密码|密钥|令牌)['\"]?\s*[:=：]\s*\S", re.I)
 _CODE = set("""
 .py .cs .js .ts .jsx .tsx .vue .svelte .go .rs .dart .kt .java .scala .c .cpp .h .hpp .swift .m
-.rb .php .r .lua .gd .sql .sh .ps1 .html
+.rb .php .r .lua .gd .sql .sh .ps1 .html .mjs .cjs .mts .cts .sol .css
 """.split())
 _DOCS = {".docx", ".pdf", ".xlsx", ".md", ".txt", ".rst", ".adoc", ".tex", ".csv"}
 _MANIFEST = {"package.json", "pyproject.toml", "cargo.toml", "go.mod", "projectversion.txt",

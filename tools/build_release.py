@@ -20,6 +20,7 @@ SCREENSHOTS = {
     for page in ("launch", "knowledge", "services", "benchmarks")
 }
 OPTIONAL = {"CHANGELOG.md", "CONTRIBUTING.md", "requirements-optional.txt"}
+OPTIONAL.update(f"tools/repo-map/{name}" for name in ("compress.mjs", "package.json", "package-lock.json"))
 SUFFIXES = {"scripts": {".py", ".ps1", ".bat"}, "pi-extensions": {".ts"}, "pi-skills": {".md"}}
 
 
