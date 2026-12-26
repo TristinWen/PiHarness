@@ -1,6 +1,6 @@
 # Browser checks on Windows
 
-The [browser-check skill](../pi-skills/browser-check/SKILL.md) uses [Microsoft Playwright CLI](https://github.com/microsoft/playwright-cli) through Pi's PowerShell tool. Use it to verify rendered content, form behavior and controls. For a static source use `webfetch`. No extra provider, browser MCP server or model is needed.
+The [browser-check skill](../pi-skills/browser-check/SKILL.md) uses [Microsoft Playwright CLI](https://github.com/microsoft/playwright-cli) through PowerShell. For `exec_command` select `shell: "powershell"`. Use the skill to verify rendered content, form behavior and controls. For a static source use `webfetch`. No extra provider, browser MCP server or model is needed.
 
 ## Install once
 
