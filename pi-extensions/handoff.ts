@@ -2,40 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { checkedSave, keyPassages } from "./compaction.ts";
-
-// Project only small, plain-text fields. Never serialize a session entry, tool arguments or results.
-function clip(value: string, limit: number): string {
-  if (value.length <= limit) return value;
-  if (limit <= 1) return limit > 0 ? "…" : "";
-  return value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
-}
-
-const secretName = "(?:(?:api|access|private|secret)[ _-]?key|token|password|secret|passwd)";
-const credential = new RegExp(
-  String.raw`(?:(?:\b[\w-]{0,64}${secretName}|密钥|密码|令牌)["']?\s*[:=：]\s*|--${secretName}\s+)` +
-  String.raw`(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)`, "gi");
-
-export function redactHistory(value: string): string {
-  return value
-    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, "[redacted]")
-    .replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, "[code omitted]")
-    .replace(/(https?:\/\/)[^\s/]+@/gi, "$1[redacted]@")
-    .replace(/\b(?:bearer\s+|authorization["']?\s*[:=]\s*["']?(?:(?:basic|bearer|token)\s+)?)[^\s,;]+/gi, "[redacted]")
-    .replace(credential, "[redacted]")
-    .replace(/\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA)[\w-]{6,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]")
-    .replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
-}
-
-function clean(value: unknown, limit = 600): string {
-  return typeof value === "string" ? clip(redactHistory(value.slice(0, 16000)), limit) : "";
-}
-
-function messageText(content: any, limit = 600): string {
-  if (!Array.isArray(content)) return clean(content, limit);
-  return clean(content.filter(block => block?.type === "text" && typeof block.text === "string")
-    .map(block => block.text).join("\n"), limit);
-}
+import { keyPassages, messageText, restriction } from "./compaction.ts";
+import { BranchWork, clean, clip, continuation, redactHistory, workNotes } from "./continuity.ts";
+export { redactHistory };
 
 function remember(list: string[], value: string, max: number) {
   if (!value) return;
@@ -48,11 +17,16 @@ function remember(list: string[], value: string, max: number) {
 export function buildHandoff(entries: any[], next: string) {
   let goal = "", pending = "";
   const progress: string[] = [], files: string[] = [], failures: string[] = [];
-  const constraints: string[] = [];
+  const constraints: string[] = [], limits: string[] = [];
   const addNotes = (values: unknown) => {
-    if (Array.isArray(values)) for (const value of values.slice(-6)) remember(constraints, clean(value, 240), 6);
+    if (!Array.isArray(values)) return;
+    for (const value of values) {
+      const text = clean(value, 240);
+      if (restriction.test(text)) remember(limits, text, 8);
+      remember(constraints, text, 6);
+    }
   };
-  const calls = new Map<string, { name: string; path: string }>();
+  const work = new BranchWork();
   const addProgress = (value: unknown) => remember(progress, clean(value, 360), 3);
   const addFile = (value: unknown) => remember(files, clean(value, 240), 16);
 
@@ -62,6 +36,7 @@ export function buildHandoff(entries: any[], next: string) {
     if (entry?.type === "custom_message" && entry.customType === "piharness-handoff") {
       const data = entry.details?.handoff ?? entry.details;
       if (!data) continue;
+      work.restore(data.work);
       goal ||= clean(data.goal);
       pending = clean(data.next) || pending;
       addNotes(data.constraints);
@@ -77,8 +52,9 @@ export function buildHandoff(entries: any[], next: string) {
     }
     if (entry?.type === "compaction" || entry?.type === "branch_summary") {
       const details = entry.details ?? {};
+      work.restore(details.work);
       const summary = typeof entry.summary === "string" ? entry.summary : "";
-      // PiHarness stores raw tool output in details.failures. Only use selected summary fields.
+      // Older summaries may store raw tool output in details.failures. Use selected fields only.
       goal ||= clean(details.goal) || clean(summary.match(/^(?:Goal: |## Goal\r?\n)(.+)$/m)?.[1]);
       addNotes(details.constraints);
       addNotes(details.restrictions);
@@ -86,44 +62,35 @@ export function buildHandoff(entries: any[], next: string) {
       else addProgress(details.progress ?? summary.match(/^(?:Recent progress: |### Done\r?\n)(.+)$/m)?.[1]);
       if (Array.isArray(details.modifiedFiles)) details.modifiedFiles.slice(-16).forEach(addFile);
       const request = Array.isArray(details.requests) ? details.requests.at(-1) : undefined;
-      pending = clean(request) || clean(summary.match(/^(?:Latest requests?: |## Next Steps\r?\n)(.+)$/m)?.[1]) || pending;
+      const latest = clean(request) || clean(summary.match(/^(?:Latest requests?: |## Next Steps\r?\n)(.+)$/m)?.[1]);
+      if (latest && !continuation.test(latest)) pending = latest;
       continue;
     }
     if (entry?.type !== "message" || !entry.message) continue;
     const message = entry.message;
     if (message.role === "user") {
       // Extract requirements before shortening a long request for the visible goal.
-      const request = messageText(message.content, 16000);
+      const request = redactHistory(messageText(message.content), true);
       addNotes([...keyPassages([request])]);
-      const text = clip(request, 600);
+      const text = clean(request);
       if (!goal) goal = text;
-      else if (text && text !== goal) pending = text;
+      else if (text && text !== goal && !continuation.test(text)) pending = text;
     } else if (message.role === "assistant") {
       addProgress(messageText(message.content));
       if (!Array.isArray(message.content)) continue;
       for (const block of message.content) {
-        if (block?.type !== "toolCall" || typeof block.id !== "string") continue;
-        const name = block.name;
-        if (typeof name !== "string" || !/^[\w.-]{1,64}$/.test(name)) continue;
-        const path = ["read", "edit", "write"].includes(name) ? clean(block.arguments?.path, 240) : "";
-        calls.set(block.id, { name, path });
+        if (block?.type === "toolCall") work.start(block);
       }
     } else if (message.role === "toolResult") {
-      const call = calls.get(message.toolCallId);
-      calls.delete(message.toolCallId);
-      if (message.isError) {
-        const name = call?.name ?? message.toolName;
-        const tool = typeof name === "string" && /^[\w.-]{1,64}$/.test(name) ? clean(name) : "tool";
-        remember(failures, call?.path ? tool + " · " + call.path : tool, 5);
-      } else if (call && (call.name === "edit" || call.name === "write")) {
-        addFile(call.path);
-        const note = checkedSave(message.details, call.path);
-        if (note) addProgress(note);
-      }
+      const { saves, notes, failure } = work.finish(message);
+      if (failure) remember(failures, failure, 5);
+      for (const row of saves) addFile(row.path);
+      notes.forEach(addProgress);
     }
   }
   return { goal, progress: progress.join("\n"), files, failures, next: clean(next) || (pending !== goal ? pending : ""),
-    ...(constraints.length ? { constraints } : {}) };
+    ...work.snapshot(),
+    ...(constraints.length ? { constraints: [...new Set([...limits, ...constraints])] } : {}) };
 }
 
 export function renderHandoff(data: ReturnType<typeof buildHandoff>, contextWindow: number): string {
@@ -133,10 +100,16 @@ export function renderHandoff(data: ReturnType<typeof buildHandoff>, contextWind
     ? (zh ? "项目接力 · 仅供历史参考" : "Project handoff · reference only")
     : (zh ? "项目接力 · 仅供历史参考，以当前请求和实际文件为准。"
       : "Project handoff. Historical reference only. Follow the current request and verify the files.");
+  const { unresolved, checked } = workNotes(data.work);
   const fields = [
     [zh ? "目标" : "Goal", clean(data.goal), 26],
     [zh ? "下一步" : "Next", clean(data.next), 30],
-    [zh ? "历史要求" : "Earlier requests", clean([...(data.constraints ?? [])].reverse().join(" · ")), 24],
+    [zh ? "历史要求" : "Earlier requests", clean([...(data.constraints ?? [])].reverse()
+      .sort((a,b) => Number(restriction.test(b)) - Number(restriction.test(a))).join(" · ")), 24],
+    [zh ? "未完成" : "Unfinished", clean(data.work?.open.join(" · ")), 22],
+    [zh ? "未确认，先核实" : "Inspect before retry", clean(data.work?.uncertain.join(" · ")), 14],
+    [zh ? "待复查" : "Recheck", clean(unresolved.join(" · ")), 14],
+    [zh ? "保存时检查" : "Checks at save", clean(checked.join(" · ")), 14],
     [zh ? "进展" : "Progress", clean(data.progress.split("\n").reverse().join(" · "), 1080), 22],
     [zh ? "涉及文件" : "Files", clean([...data.files].reverse().join(" · "), 1200), 14],
     [zh ? "历史失败" : "Failed tools", clean([...data.failures].reverse().join(" · ")), 8],
@@ -151,6 +124,32 @@ export function renderHandoff(data: ReturnType<typeof buildHandoff>, contextWind
 }
 
 export type Handoff = ReturnType<typeof buildHandoff>;
+
+// Give a bare "continue" a small reminder beside the current request. Carry
+// whole items only, and never read a saved /handoff without a manual resume.
+function resumeHint(data: Handoff, bytes: number) {
+  const { unresolved } = workNotes(data.work);
+  const { open = [], uncertain = [] } = data.work ?? {};
+  if (!open.length && !uncertain.length && !unresolved.length) return;
+  const zh = /[\u3400-\u9fff]/.test(data.goal + data.next + open.join(""));
+  let text = zh ? "仅供历史参考。先核实当前状态，勿自动重放操作，以当前请求为准。"
+    : "Historical reference only. Inspect current state before continuing. Never replay actions automatically.";
+  const initial = text.length;
+  for (const [label, items] of [
+    [zh ? "未确认" : "Unconfirmed", uncertain],
+    [zh ? "待复查" : "Recheck", unresolved],
+    [zh ? "未完成" : "Unfinished", open],
+    [zh ? "历史限制" : "Prior limit", [...(data.constraints ?? [])].reverse().filter(s => restriction.test(s))],
+    [zh ? "上次请求" : "Last request", [data.next || data.goal]],
+  ] as const) {
+    for (const item of items) {
+      const next = text + "\n" + label + " · " + item;
+      if (item && Buffer.byteLength(next) <= bytes) text = next;
+    }
+  }
+  return text.length > initial ? text : undefined;
+}
+
 type RecordV1 = {
   schema: 1; id: string; workspace: string; saved: string; model: string;
   handoff: Handoff; stamps: (string | null)[];
@@ -281,7 +280,10 @@ function registerMemory(pi: ExtensionAPI, root: string) {
     try {
       const { workspace } = projectIdentity(ctx.cwd);
       const notes = readMemory(fileFor(workspace), workspace).filter(n => !stale(n));
-      if (!notes.length) return;
+      const last = event.messages.at(-1)!;
+      const resume = last.role === "user" && continuation.test(messageText(last.content).trim())
+        && !!ctx.sessionManager.buildContextEntries;
+      if (!notes.length && !resume) return;
       const usage = ctx.getContextUsage();
       const window = usage?.contextWindow || ctx.model?.contextWindow || 4096;
       let used = usage?.tokens;
@@ -300,9 +302,15 @@ function registerMemory(pi: ExtensionAPI, root: string) {
         text = next;
         included++;
       }
-      if (!included) return;
-      return { messages: [{ role: "custom", customType: "piharness-memory", content: text,
-        display: false, timestamp: notes[0].saved }, ...event.messages] };
+      const room = bytes - (included ? Buffer.byteLength(text) + 32 : 0);
+      const hint = resume && room >= 192 ? resumeHint(buildHandoff(ctx.sessionManager.buildContextEntries(), ""), room) : "";
+      if (!included && !hint) return;
+      const messages = event.messages.slice();
+      if (included) messages.unshift({ role: "custom", customType: "piharness-memory", content: text,
+        display: false, timestamp: notes[0].saved });
+      if (hint) messages.splice(-1, 0, { role: "custom", customType: "piharness-resume", content: hint,
+        display: false, timestamp: last.timestamp });
+      return { messages };
     } catch {
       // Missing SDK estimates or corrupt notes must never break a local inference request.
       return;

@@ -1,6 +1,7 @@
 import type { SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
+import { BranchWork, continuation, redactHistory, workNotes } from "./continuity.ts";
 
-type Checkpoint = {
+type Checkpoint = ReturnType<BranchWork["snapshot"]> & {
   goal: string; focus: string; requests: string[]; constraints: string[]; restrictions: string[]; progress: string[];
   failures: string[]; tools: string[]; modifiedFiles: string[]; readFiles: string[];
 };
@@ -10,14 +11,6 @@ export function messageText(content: unknown): string {
   if (!Array.isArray(content)) return "";
   return content.filter(block => block?.type === "text" && typeof block.text === "string")
     .map(block => block.text).join("\n");
-}
-
-// Persist a small fixed vocabulary, never free-form tool output or diagnostics.
-export function checkedSave(details: unknown, path: string) {
-  const status = (details as {piHarnessCheck?: unknown} | undefined)?.piHarnessCheck;
-  if (typeof status === "string" && ["syntax passed","syntax failed","Unity check failed",
-      "Unity compile passed","Unity EditMode passed","review table comparison","table comparison available"].includes(status))
-    return "At save (" + status + ") " + line(path, 240);
 }
 
 function clip(value: string, size: number): string {
@@ -30,13 +23,13 @@ function clip(value: string, size: number): string {
 }
 
 function line(value: unknown, size: number): string {
-  return typeof value === "string" ? clip(value.replace(/\s+/g, " ").trim(), size) : "";
+  return typeof value === "string" ? clip(redactHistory(value), size) : "";
 }
 
 // Extract before clipping long messages. Only user text can supply constraints.
 const rule = /禁止|必须|务必|不要|不得|不能|别再|只允许|仅限|改为|改成|更正|纠正|记住|保留|不再|不打包|不发版|\b(?:must|never|only|always|instead|correction|remember|do not|don't|keep|avoid|no longer)\b/i;
 
-const restriction = /禁止|不要|不得|不能|别再|只允许|仅限|不再|不打包|不发版|取消限制|允许了|可以改为|解除限制|改为允许|\b(?:never|do not|don't|must not|no longer|now allow|no restrictions)\b/i;
+export const restriction = /禁止|不要|不得|不能|别再|只允许|仅限|不再|不打包|不发版|取消限制|允许了|可以改为|解除限制|改为允许|\b(?:never|do not|don't|must not|no longer|now allow|no restrictions)\b/i;
 
 export function* keyPassages(requests: string[], focus = "") {
   const terms = focus.toLowerCase().match(/[a-z0-9_.-]{3,}|[\u3400-\u9fff]{2,}/g)?.slice(0, 8) ?? [];
@@ -99,10 +92,15 @@ function render(state: Checkpoint, context: number): string {
   }
 
   const latest = state.requests.at(-1);
+  const { unresolved, checked } = workNotes(state.work);
   add("Goal", state.goal, .18);
   if (latest && latest !== state.goal) add("Latest request", latest, .2);
-  add("Compact focus", state.focus, .1);
   add("Prior limits (newer user instructions override)", state.restrictions.slice().reverse(), .16);
+  add("Unfinished steps", state.work?.open ?? [], .16);
+  add("Unconfirmed (inspect before retry)", state.work?.uncertain ?? [], .08);
+  add("Recheck", unresolved, .1);
+  add("Checks at save", checked, .1);
+  add("Compact focus", state.focus, .1);
   add("User notes (newest first, later requests override)", state.constraints.slice().reverse(), .25);
   add("Recent progress", state.progress.at(-1) ?? "", .12);
   add("Changed files", state.modifiedFiles.slice().reverse(), .1);
@@ -124,7 +122,8 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
   // Pi's fileOps records attempted calls, including rejected edits. Keep legacy
   // file records but require a result for writes we can match by call ID.
   const reported = new Set([...(preparation.fileOps?.written ?? []), ...(preparation.fileOps?.edited ?? [])]);
-  const writes = new Map<string, string>();
+  const work = new BranchWork();
+  work.restore(prior.work);
   const files: string[] = [];
   let goal = line(prior.goal, 900) || line(previous.match(/^(?:Goal: |## Goal\r?\n)(.+)$/m)?.[1], 900);
   // Migrating a native Pi summary or a session that predates structured checkpoints.
@@ -135,41 +134,36 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
   // Only the discarded prefix belongs in the checkpoint. Pi retains the tail verbatim.
   for (const message of [...preparation.messagesToSummarize, ...preparation.turnPrefixMessages]) {
     if (message.role === "user") {
-      const request = messageText(message.content).trim();
+      const request = redactHistory(messageText(message.content), true);
       goal ||= line(request, 900);
-      requests.push(request);
+      if (!continuation.test(request)) requests.push(request);
     } else if (message.role === "assistant") {
       progress.push(messageText(message.content));
       if (!Array.isArray(message.content)) continue;
       for (const block of message.content) {
         if (block?.type !== "toolCall") continue;
+        work.start(block);
         const path = block.arguments?.path;
         tools.push(typeof path === "string" ? block.name + " path=" + path : block.name);
-        if ((block.name === "write" || block.name === "edit") && typeof path === "string" && block.id) {
-          reported.delete(path);
-          writes.set(block.id, path);
-        }
+        if ((block.name === "write" || block.name === "edit") && typeof path === "string") reported.delete(path);
       }
     } else if (message.role === "toolResult") {
-      const target = writes.get(message.toolCallId);
-      writes.delete(message.toolCallId);
-      if (message.isError) failures.push(messageText(message.content));
-      else if (target) {
-        files.push(target);
-        const note = checkedSave(message.details, target);
-        if (note) progress.push(note);
-      }
+      const { saves, notes, failure } = work.finish(message, reported);
+      for (const row of saves) files.push(row.path);
+      progress.push(...notes);
+      if (failure) failures.push(failure === "tool" ? messageText(message.content) : failure);
     } else if (message.role === "branchSummary") {
       progress.push(message.summary);
     } else if (message.role === "custom" && message.customType === "piharness-handoff") {
       // The visible note may have been shortened to fit a nearly full session.
       const data = (message.details as { handoff?: import("./handoff.ts").Handoff })?.handoff;
       if (!data) continue;
+      work.restore(data.work);
       goal ||= line(data.goal, 900);
       if (typeof data.next === "string") requests.push(data.next);
       if (typeof data.progress === "string") progress.push(...data.progress.split("\n").slice(-3));
       if (Array.isArray(data.files)) files.push(...data.files.slice(-16));
-      if (Array.isArray(data.constraints)) inherited.push(...data.constraints.slice(-6));
+      if (Array.isArray(data.constraints)) inherited.push(...data.constraints.slice(-14));
     }
   }
 
@@ -180,6 +174,7 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
   const restrictions = recent(prior.restrictions ?? legacy.filter(s => restriction.test(s)),
     notes.filter(s => restriction.test(s)), 8, 280);
   const details: Checkpoint = {
+    ...work.snapshot(),
     restrictions,
     goal: goal || "Continue the existing task",
     focus,
