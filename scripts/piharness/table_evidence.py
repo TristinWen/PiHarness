@@ -126,12 +126,20 @@ def _compare(left: _Table, right: _Table, draft: str | None = None):
         first, second = left.numbers[x], right.numbers[y]
         changes = [s for s in shared if first[a[s]] != second[b[s]]]
         exceptions.update(dict.fromkeys(changes))
-        delta = sum(first[a[s]] - second[b[s]] for s in shared)
+        equal_sum = sum(first[a[s]] for s in shared if first[a[s]] == second[b[s]])
+        changed_left = sum(first[a[s]] for s in changes)
+        changed_right = sum(second[b[s]] for s in changes)
+        delta = changed_left - changed_right
         if draft is not None:
             supported.update(abs(first[a[s]] - second[b[s]]) for s in changes)
-            supported.update((abs(delta), abs(sum(first)-sum(second)), Decimal(len(changes))))
+            supported.update((abs(delta), abs(sum(first)-sum(second)), Decimal(len(changes)),
+                              equal_sum, changed_left, changed_right, Decimal(len(shared)-len(changes))))
         out.append(f"left.{x} minus right.{y}: total delta={sum(first)-sum(second)}, "
                    f"shared delta={delta}, changed={len(changes)}")
+        if changes:
+            out.append(f"Equal rows sum={equal_sum}. Include changed rows in matched totals: "
+                       f"{x}={equal_sum}+{changed_left}={equal_sum+changed_left}, "
+                       f"{y}={equal_sum}+{changed_right}={equal_sum+changed_right}.")
         if only_a or only_b:
             for name, other, values, matched in [
                 ("Left", "right", first, sum(second[b[s]] for s in shared)),
@@ -140,7 +148,7 @@ def _compare(left: _Table, right: _Table, draft: str | None = None):
                 total = sum(values)
                 out.append(f"{name} total minus shared {other}: {total} - {matched}={total-matched};")
                 totals.append((total, matched, total-matched))
-            out.append("Matched totals include partial matches. Keep left-only, right-only and changed IDs separate.")
+            out.append("Keep left-only, right-only and changed IDs separate.")
         for s in changes[:6]:
             u, v = first[a[s]], second[b[s]]
             out.append(f"{_label(s)}: {x}={u}, {y}={v}, delta={u-v}")
