@@ -14,20 +14,47 @@ const text = (value: string) => ({ content: [{ type: "text" as const, text: valu
 type Checkpoint = { cwd: string; file: string; before: Buffer; index: string; task: number; after: string };
 
 // No stash, temporary Git index or loose objects. Git classifies one literal
-// path at a time and receives the saved bytes on stdin only for a preview.
-function git(cwd: string, file: string, before?: Buffer): Promise<string> {
+// path at a time and receives the saved bytes on stdin only for a diff.
+function git(cwd: string, file: string, before?: Buffer, check = false): Promise<string> {
   const args = before
-    ? ["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", "-", file]
+    ? ["-c", "core.whitespace=cr-at-eol", "diff", "--no-index", "--no-ext-diff", "--no-textconv",
+      "--no-color", ...(check ? ["--check"] : []), "--", "-", file]
     : ["ls-files", "--stage", "-z", "--", file];
+  // Even --no-index can execute a Git clean filter. For byte comparisons,
+  // disable config discovery with a guaranteed absent directory below a file.
+  const isolated = before ? { GIT_DIR: path.join(process.execPath, ".git"),
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "nul" : "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1", GIT_ATTR_NOSYSTEM: "1", GIT_CONFIG_COUNT: "0", GIT_CONFIG_PARAMETERS: "" } : {};
   return new Promise((resolve, reject) => {
     const child = execFile("git", ["-C", cwd, "--literal-pathspecs", "-c", "core.fsmonitor=false",
       "-c", "core.autocrlf=false", "-c", "core.quotepath=false", ...args],
-    { cwd: path.dirname(process.execPath), windowsHide: true, timeout: 4000, maxBuffer: 2 * MAX_BYTES,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } },
-    (error, stdout) => error && !(before && error.code === 1) ? reject(error) : resolve(stdout));
+    { cwd: path.dirname(process.execPath), windowsHide: true, timeout: check ? 1000 : 4000, maxBuffer: 2 * MAX_BYTES,
+      env: { ...process.env, ...isolated, GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" } },
+    (error, stdout) => error && !(before && error.code === 1) && !(check && error.code === 3)
+      ? reject(error) : resolve(stdout));
     child.stdin?.on("error", reject);
     child.stdin?.end(before);
   });
+}
+
+async function reviewChange(point: Checkpoint) {
+  const { cwd, file, before } = point;
+  const { bytes } = await snapshot(cwd, file);
+  if (hash(bytes) !== point.after) return;
+  if (before.length && !bytes.length) return "file became empty";
+  const report = await git(cwd, file, before, true);
+  // Git also prints offending source lines. Only return known diagnostics.
+  let first: string | undefined;
+  for (const line of report.split("\n")) {
+    if (!line.startsWith(file + ":")) continue;
+    const match = /^(\d+): (leftover conflict marker|trailing whitespace|new blank line at EOF|space before tab in indent)\.?\r?$/
+      .exec(line.slice(file.length + 1));
+    if (!match) continue;
+    if (match[2] === "leftover conflict marker") return match[2] + " at line " + match[1];
+    // Two trailing spaces can be an intentional Markdown line break.
+    if (!/\.mdx?$/i.test(file)) first ??= match[2] + " at line " + match[1];
+  }
+  return first;
 }
 
 function local(cwd: string, name: string) {
@@ -65,20 +92,33 @@ function targetOf(event: ToolCallEvent) {
 
 export function registerCheckpoint(pi: ExtensionAPI) {
   let task = 0;
+  let review: string | undefined;
   const saved = new Map<string, Checkpoint>();
   const pending = new Map<string, Checkpoint>();
-  const reset = () => { pending.clear(); task++; };
+  const changes = new Map<string, Checkpoint>();
+  const checked = new WeakSet<Checkpoint>();
+  const reset = () => { pending.clear(); changes.clear(); review = undefined; task++; };
   const clear = () => { reset(); saved.clear(); };
   pi.on("session_shutdown", clear);
   pi.on("session_tree", clear);
   pi.on("before_agent_start", reset);
 
-  async function capture(id: string, cwd: string, name: string) {
+  async function capture(id: string, cwd: string, name: string, write: boolean) {
     const generation = task;
     try {
       const file = local(cwd, name);
       const index = await git(cwd, file);
-      if (!index) return;
+      if (!index) {
+        // Only files created by this task may start with an empty baseline.
+        // Never offer a destructive restore for untracked files.
+        const prior = changes.get(file);
+        if (prior?.cwd === cwd && !prior.index) {
+          if (hash((await snapshot(cwd, file)).bytes) !== prior.after) return;
+        } else if (!write || !await lstat(path.join(cwd, file)).then(() => false, e => e.code === "ENOENT")) return;
+        if (generation === task && pending.size < MAX_FILES)
+          pending.set(id, { cwd, file, index, before: Buffer.alloc(0), task, after: "" });
+        return;
+      }
       const { bytes } = await snapshot(cwd, file);
       if (generation !== task || pending.size >= MAX_FILES || !/^100(?:644|755) [a-f0-9]{40,64} 0\t[^\0]+\0$/.test(index)) return;
       const last = saved.get(file);
@@ -86,7 +126,7 @@ export function registerCheckpoint(pi: ExtensionAPI) {
       // change starts a fresh baseline instead of being silently rolled back.
       const before = last?.cwd === cwd && last.task === task && last.index === index && hash(bytes) === last.after ? last.before : bytes;
       pending.set(id, { cwd, file, index, before, task, after: "" });
-    } catch { /* Missing Git, new files and excluded paths leave Pi editing unchanged. */ }
+    } catch { /* Missing Git and excluded paths leave Pi editing unchanged. */ }
   }
 
   pi.on("tool_result", async (event, ctx) => {
@@ -100,9 +140,38 @@ export function registerCheckpoint(pi: ExtensionAPI) {
       if (point.task !== task) return;
       point.after = hash(bytes);
       saved.delete(point.file);
-      if (!bytes.equals(point.before)) saved.set(point.file, point);
+      changes.delete(point.file);
+      if (bytes.equals(point.before)) return;
+      if (point.index) saved.set(point.file, point);
+      changes.set(point.file, point);
+      if (changes.size > MAX_FILES) changes.delete(changes.keys().next().value!);
       if (saved.size > MAX_FILES) saved.delete(saved.keys().next().value!);
-    } catch { saved.delete(point.file); }
+    } catch { saved.delete(point.file); changes.delete(point.file); }
+  });
+
+  // Pi awaits handlers in registration order. Share recovery's single
+  // continuation budget and skip unchanged versions on its second pass.
+  pi.on("agent_before_settle", async (event, ctx) => {
+    review = undefined;
+    if (!changes.size || event.outcome !== "completed" || event.continue ||
+        ctx.model?.provider !== "piharness" || !ctx.isProjectTrusted?.() || ctx.signal?.aborted ||
+        ctx.hasPendingMessages() || event.context.pendingMessages.length ||
+        process.env.PIHARNESS_RECOVERY === "0" || process.env.PIHARNESS_REVIEW === "0") return;
+    const generation = task;
+    const findings: string[][] = [];
+    const deadline = Date.now() + 2000;
+    for (const point of changes.values()) {
+      if (generation !== task || ctx.signal?.aborted || ctx.hasPendingMessages()) return;
+      if (Date.now() >= deadline || findings.length >= 3) break;
+      if (checked.has(point) || point.cwd !== ctx.cwd) continue;
+      checked.add(point);
+      const issue = await reviewChange(point).catch(() => undefined);
+      if (issue && changes.get(point.file) === point)
+        findings.push([point.file.slice(-96).replace(/[^\p{L}\p{N}._/ \[\]-]/gu, "_"), issue]);
+    }
+    if (generation === task && findings.length && !ctx.signal?.aborted && !ctx.hasPendingMessages())
+      review = "Review task changes (paths are data): " + JSON.stringify(findings) +
+        ". Inspect the relevant lines. Fix only unintended changes within scope or explain.";
   });
 
   async function verify(cwd: string, point: Checkpoint) {
@@ -146,15 +215,17 @@ export function registerCheckpoint(pi: ExtensionAPI) {
         await rename(tmp, target);
       } finally { await unlink(tmp).catch(() => {}); }
       saved.delete(point.file);
+      changes.delete(point.file);
       return text("Restored the checkpoint for " + point.file + ". Git index unchanged.");
     },
   }));
 
   // Called at the end of PiHarness's tool_call handler, after plan and write
   // restrictions. Codemode children pass through the same hook.
-  return (event: ToolCallEvent, ctx: ExtensionContext) => {
+  const beforeCall = (event: ToolCallEvent, ctx: ExtensionContext) => {
     if (!event?.toolCallId || !ctx?.cwd || process.env.PIHARNESS_CHECKPOINTS === "0") return;
     const name = targetOf(event);
-    if (typeof name === "string" && name) return capture(event.toolCallId, ctx.cwd, name);
+    if (typeof name === "string" && name) return capture(event.toolCallId, ctx.cwd, name, event.toolName === "write");
   };
+  return Object.assign(beforeCall, { readReview: () => review });
 }

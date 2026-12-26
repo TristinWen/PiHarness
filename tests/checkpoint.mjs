@@ -49,7 +49,12 @@ function fixture(t) {
     if (!params.isError) put(name, content);
     await hooks.tool_result(call, ctx);
   }
-  return { root, ctx, git, get, put, file, index, original, hooks, change, review };
+  async function settle(options = {}, context = {}) {
+    await hooks.agent_before_settle({ outcome: "completed", context: { pendingMessages: [] }, ...options },
+      { ...ctx, model: { provider: "piharness" }, isProjectTrusted: () => true, hasPendingMessages: () => false, ...context });
+    return before.readReview();
+  }
+  return { root, ctx, git, get, put, file, index, original, hooks, change, review, settle };
 }
 
 test("tracked edits and codemode children restore exact task bytes without touching the Git index or unrelated files", async t => {
@@ -150,4 +155,79 @@ test("direct shell targets are tracked while failures, redirected jobs and opaqu
   assert.equal(await review("list"), file);
   await change("other", "final", shell("echo final > other", { exit_code: 0 }));
   assert.match(await review("preview", "other"), /-script/);
+});
+
+test("review compares just task bytes, preserves CRLF, excludes previous whitespace and never returns source", async t => {
+  const { put, get, file, index, change, settle, hooks } = fixture(t);
+  const before = index();
+  put(file, "prior  \r\nline2\r\n");
+  put("other", "<<<<<<< preexisting\n");
+  await change(file, "prior  \r\nnew line\r\n");
+  assert.equal(await settle(), undefined);
+  await change(file, "prior  \r\nNEVER_INCLUDE_THIS  \r\n");
+  const warning = await settle();
+  assert.ok(warning.includes(file));
+  assert.match(warning, /trailing whitespace at line 2/);
+  assert.doesNotMatch(warning, /NEVER_INCLUDE_THIS|prior|other|conflict/);
+  assert.equal(await settle(), undefined);
+  await change(file, "prior  \r\nclean\r\n");
+  assert.equal(await settle(), undefined);
+  await change(file, "");
+  assert.match(await settle(), /became empty/);
+  assert.deepEqual(index(), before);
+  assert.equal(get("other"), "<<<<<<< preexisting\n");
+  await change(file, "stale  \n");
+  hooks.before_agent_start();
+  assert.equal(await settle(), undefined);
+});
+
+test("new files can be checked without offering a restore or claiming existing untracked edits", async t => {
+  const { put, change, review, settle } = fixture(t);
+  put("untracked", "before");
+  await change("untracked", "after \n", { toolName: "write" });
+  await change("notes.md", "hard break  \nnext line\n", { toolName: "write" });
+  await change("failed.txt", "error  \n", { toolName: "write", isError: true });
+  assert.equal(await settle(), undefined);
+  await change("new.txt", "content  \n", { toolName: "write" });
+  await change("new.txt", "content  \n<<<<<<< new\n");
+  const warning = await settle();
+  assert.match(warning, /new\.txt.*conflict marker at line 2/);
+  assert.doesNotMatch(warning, /untracked|failed|notes/);
+  assert.match(await review("list"), /No automatic/);
+});
+
+test("review honors abort, trust, pending work, external edits, restore and opt-out", async t => {
+  const { put, file, ctx, review, change, settle } = fixture(t);
+  await change(file, "trailing  \n");
+  assert.equal(await settle({ outcome: "error" }), undefined);
+  assert.equal(await settle({ continue: true }), undefined);
+  for (const context of [{ isProjectTrusted: () => false }, { signal: { aborted: true } },
+    { model: { provider: "other" } }, { hasPendingMessages: () => true }])
+    assert.equal(await settle({}, context), undefined);
+  const saved = process.env.PIHARNESS_REVIEW;
+  try {
+    process.env.PIHARNESS_REVIEW = "0";
+    assert.equal(await settle(), undefined);
+  } finally {
+    if (saved === undefined) delete process.env.PIHARNESS_REVIEW;
+    else process.env.PIHARNESS_REVIEW = saved;
+  }
+  assert.match(await settle(), /trailing whitespace/);
+  await change(file, "edit  \n");
+  put(file, "<<<<<<< external\n");
+  assert.equal(await settle(), undefined);
+  await change(file, "next  \n");
+  ctx.ui.confirm = async () => true;
+  await review("restore", file);
+  assert.equal(await settle(), undefined);
+});
+
+test("Git clean filters cannot execute during automatic checks or previews", async t => {
+  const { ctx, git, put, file, change, settle, review } = fixture(t);
+  put(".gitattributes", "*.txt filter=example\n");
+  git("config", "filter.example.clean", "echo ran > filter-ran.txt; cat");
+  await change(file, "changed \n");
+  assert.match(await settle(), /trailing whitespace/);
+  assert.match(await review("preview", file), /\+changed/);
+  assert.equal(existsSync(join(ctx.cwd, "filter-ran.txt")), false);
 });
