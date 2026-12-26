@@ -19,6 +19,7 @@ import { registerSemantic } from "./semantic.ts";
 import { registerBrowser } from "./browser.ts";
 import { registerCheckpoint } from "./checkpoint.ts";
 import { registerFallback } from "./fallback.ts";
+import { registerProject } from "./project.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -321,6 +322,7 @@ export default function (pi: ExtensionAPI) {
   registerActivity(pi, () => loop.status());
   const guardPlan = registerPlanMode(pi, entry);
   const checkpoint = registerCheckpoint(pi);
+  registerProject(pi, guardPlan);
   registerFallback(pi, guardPlan);
   const failedTargets = new Map<string, number>();
   const reads = new Map<string, number>();
