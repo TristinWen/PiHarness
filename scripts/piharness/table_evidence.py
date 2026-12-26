@@ -115,7 +115,8 @@ def _compare(left: _Table, right: _Table, draft: str | None = None):
                 supported.update((Decimal(t.rows), sum(nums), matched_sum, unmatched_sum))
         for s in missing[:6]:
             amounts = ", ".join(f"{c}={nums[index[s]]}" for c, nums in t.numbers.items())
-            out.append(f"{label}-only {_label(s)} {amounts}".rstrip())
+            other = right.name if label == "left" else left.name
+            out.append(f"{label}-only {_label(s)} {amounts} (in {t.name}, absent from {other})")
         if len(missing) > 6:
             out.append(f"… {len(missing)-6} more {label}-only")
     pairs = [(name, name) for name in left.numbers if name in right.numbers]
@@ -151,7 +152,7 @@ def _compare(left: _Table, right: _Table, draft: str | None = None):
             out.append("Keep left-only, right-only and changed IDs separate.")
         for s in changes[:6]:
             u, v = first[a[s]], second[b[s]]
-            out.append(f"{_label(s)}: {x}={u}, {y}={v}, delta={u-v}")
+            out.append(f"{_label(s)}: {x}={u}, {y}={v}, delta={u-v} (present in both files)")
         if len(changes) > 6:
             out.append(f"… {len(changes)-6} more changed")
     warnings = []
