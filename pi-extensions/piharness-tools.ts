@@ -259,7 +259,7 @@ export default function (pi: ExtensionAPI) {
     if (ctx.model?.provider === "piharness") return compactLookups(event.messages);
   });
   registerHandoff(pi, ROOT);
-  registerFileChecks(pi, python);
+  const pendingReport = registerFileChecks(pi, python);
   registerUnity(pi, ROOT);
   registerPiVersion(pi, ROOT);
   const directRecovery = registerRecovery(pi);
@@ -403,6 +403,14 @@ export default function (pi: ExtensionAPI) {
     const answer = evidence.answer(original, briefReady);
     if (answer) return answer;
     let recovery: Record<string, unknown> | undefined = loop.recover(original);
+    const report = pendingReport();
+    if (report && !recovery && !blockedWrite && Array.isArray(original.tools) &&
+        (!original.tool_choice || original.tool_choice === "auto")) {
+      recovery = { ...original, tools: original.tools.map(t => t?.function?.name !== "write" ? t : {
+        ...t, function: { ...t.function, description: t.function.description +
+          " The user requested " + report + ". Write the requested report directly using the computed source totals. No helper scripts." },
+      }) };
+    }
     if (blockedWrite && Array.isArray(original.tools) && !recovery &&
         (!original.tool_choice || original.tool_choice === "auto") &&
         original.tools.some(t => t?.function?.name === "edit")) {

@@ -2,6 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { messageText } from "./compaction.ts";
 import { checkChanges, isScannablePath } from "./completeness.ts";
 
 type Check = (script: string, args: string[], signal?: AbortSignal, timeout?: number) => Promise<string>;
@@ -19,15 +20,21 @@ function unchanged(source: Source) {
 export function registerFileChecks(pi: ExtensionAPI, check: Check) {
   let previous: Source | undefined;
   let pair: Source[] = [];
+  let deliverable = "";
+  let aligned = false;
   const drafts = new Map<string, number>();
-  function reset() {
+  function reset(prompt = "") {
     previous = undefined;
     pair = [];
+    aligned = false;
+    const reports = prompt.match(/(?:新建|生成|写入|保存到|保存为|\b(?:create|save as|write to))\s*["\x60]?([\w.-]+\.(?:md|txt|rst))\b/gi);
+    deliverable = reports?.length === 1 && !/(?:脚本|程序|代码|另外|然后|\.py\b|\b(?:script|code|then|also)\b)/i.test(prompt)
+      ? reports[0].match(/[\w.-]+\.(?:md|txt|rst)$/i)?.[0] ?? "" : "";
     drafts.clear();
   }
-  pi.on("before_agent_start", reset);
+  pi.on("before_agent_start", event => reset(event?.prompt));
   pi.on("message_start", event => {
-    if (event.message.role === "user") reset();
+    if (event.message.role === "user") reset(messageText(event.message.content));
   });
   pi.on("tool_result", async (event, ctx) => {
     if (ctx.model?.provider !== "piharness" || event.isError || process.env.PIHARNESS_FILE_CHECKS === "0") return;
@@ -65,6 +72,7 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
           const last = previous;
           previous = { path: target, stamp: info.mtimeMs, size: info.size };
           pair = [];
+          aligned = false;
           if (last && last.path !== target && path.dirname(last.path) === path.dirname(target) && unchanged(last)) {
             args.push(last.path);
             if (event.toolName === "read") pair = [previous, last];
@@ -76,6 +84,11 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
           if (report.startsWith("Syntax PASS")) verification = "syntax passed";
         }
         feedback.push(report.slice(0, 2300));
+        if (table && args.length === 2 && report.includes("shared=") && pair.length === 2) {
+          aligned = true;
+          if (deliverable) feedback.push("The two sources have been aligned. Use their exact sums now for " +
+            deliverable + ". Do not create auxiliary scripts or read unrelated files. Continue gathering data only for missing inputs.");
+        }
       } else if (reportFile && info.size <= 65536 && pair.every(unchanged) &&
           path.dirname(pair[0].path) === path.dirname(target)) {
         if (event.toolName !== "read") drafts.set(target, (drafts.get(target) ?? 0) + 1);
@@ -101,4 +114,7 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
       ...(verification ? { details: { ...(event.details ?? {}), piHarnessCheck: verification } } : {}),
     };
   });
+  // A soft prompt on the existing schema keeps the requested output visible
+  // without adding tools, forcing a write or guessing the target directory.
+  return () => aligned && !drafts.size && pair.every(unchanged) ? deliverable : "";
 }

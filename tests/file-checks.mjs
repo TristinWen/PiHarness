@@ -54,14 +54,21 @@ test("draft review rechecks the two unchanged sources on save and readback only"
   t.after(() => rmSync(cwd, {recursive:true,force:true}));
   for (const name of ["a.csv","b.csv","draft.md"]) writeFileSync(join(cwd,name),"test");
   const hooks = {};
-  registerFileChecks({on:(k,v) => hooks[k]=v},async (_,args)=> args.length===3 ? "Check draft. shared=2" : "data");
+  const pending = registerFileChecks({on:(k,v) => hooks[k]=v},async (_,args)=>
+    args.length===3 ? "Check draft. shared=2" : args.length===2 ? "By id: shared=2" : "data");
   const call = (path,toolName="read") => hooks.tool_result({toolName,input:{path},content:[]},
     {cwd,model:{provider:"piharness"}});
-  await call("a.csv");
-  await call("b.csv");
+  for (const [prompt, target] of [["Create draft.md then create code",""],["汇总",""],["新建 draft.md","draft.md"]]) {
+    hooks.message_start({message:{role:"user",content:prompt}});
+    await call("a.csv");
+    assert.equal(pending(),"");
+    await call("b.csv");
+    assert.equal(pending(),target);
+  }
   assert.equal(await call("draft.md"),undefined);
   for (const tool of ["write","read","edit"])
     assert.match((await call("draft.md",tool)).content.at(-1).text,/Source calculation/);
+  assert.equal(pending(),"");
   assert.equal((await call("draft.md")).details.piHarnessCheck,"review table comparison");
   assert.equal((await call("draft.md","edit")).details.piHarnessCheck,"table comparison available");
   writeFileSync(join(cwd,"a.csv"),"changed");
