@@ -296,6 +296,13 @@ Local sessions revisit the goal during extended lookups. Repeated read-only resu
 
 Git worktrees use a single local Git call to exclude ignored files. Sampling skips links, common dependency folders and sensitive filenames. It scans up to 12,000 entries and samples up to 12 files, using the first three pages of PDFs. Sampling and secret detection can miss information. Choose only directories you are willing to share with the model. Use `document_read` for resumable PDF, DOCX, XLSX and text excerpts cached in `.local/content-cache/`.
 
+#### Offline tasks
+
+- Use “fully offline” or “no network access” to suppress the bundled web tools on a local request. Add “do not execute scripts” to restrict shell tools and Codemode while retaining direct file tools. These per-request controls cannot replace a firewall or sandbox.
+- The running Pi SDK supplies its installed version. Verifying the latest version requires a trusted release source. Name your local release manifest if available.
+- A search for one named document starts with filenames. After four unsuccessful find or list calls, Pi requests a summary of the search. A parallel batch can exceed the limit. Supply a narrower directory or correct the filename if needed.
+- When checking an implementation against requirements, include the specification and configuration paths. The Python save check can flag simple wrappers that call themselves through a rebound name. Static checks cannot guarantee correct runtime behavior.
+
 #### Edits and verification
 
 - For explicit read-only code structure questions, Pi starts with a source map and follows complete inventories with targeted reads. Reference queries reuse a small set of tool definitions. Errors, incomplete maps and call limits release these restrictions. Set `PIHARNESS_STABLE_READS=0` to opt out.
