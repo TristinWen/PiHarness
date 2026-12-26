@@ -14,6 +14,7 @@ import { Evidence, hostQuestion } from "./evidence.ts";
 import { installWriteGuard } from "./write.ts";
 import { registerActivity } from "./activity.ts";
 import { registerPlanMode } from "./plan.ts";
+import { nativeDiscovery, taskDiscovery } from "./discovery.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -263,7 +264,14 @@ export default function (pi: ExtensionAPI) {
   const pendingReport = registerFileChecks(pi, python);
   registerUnity(pi, ROOT);
   const directRecovery = registerRecovery(pi);
+  const entry = fileURLToPath(import.meta.url);
+  const discovery = taskDiscovery(pi, entry);
   pi.on("session_start", (_event, ctx) => {
+    discovery.reset();
+    const exposure = nativeDiscovery(pi) ? "deferred" : "direct";
+    for (const tool of [sessionRecall, websearch, webfetch, documentRead, knowledgeSearch, repoMap]) {
+      pi.registerTool({ ...tool, exposure });
+    }
     installWriteGuard(pi, ctx.cwd);
     const project = projectRoot(ctx.cwd);
     if (!project) return;
@@ -278,19 +286,13 @@ export default function (pi: ExtensionAPI) {
       },
     }));
   });
-  pi.registerTool(sessionRecall);
   pi.registerCommand?.("recall", {
     description: "Find compacted turns · 回查已压缩的消息  /recall <keyword>",
     async handler(args, ctx) {
       ctx.ui.notify(recall(ctx, args).content[0].text, "info");
     },
   });
-  pi.registerTool(websearch);
-  pi.registerTool(webfetch);
-  pi.registerTool(documentRead);
-  pi.registerTool(knowledgeSearch);
   pi.registerTool(projectBrief);
-  pi.registerTool(repoMap);
   pi.registerCommand?.("brief", {
     description: "Preview local evidence · 预览目录证据  /brief [folder]",
     async handler(args, ctx) {
@@ -305,7 +307,7 @@ export default function (pi: ExtensionAPI) {
 
   const loop = new ToolLoop();
   registerActivity(pi, () => loop.status());
-  const guardPlan = registerPlanMode(pi, fileURLToPath(import.meta.url));
+  const guardPlan = registerPlanMode(pi, entry);
   const failedTargets = new Map<string, number>();
   const reads = new Map<string, number>();
   const saved = new Set<string>();
@@ -354,8 +356,13 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("before_agent_start", (event, ctx) => {
     resetRequest();
-    if (ctx?.model?.provider !== "piharness" || !event?.systemPrompt) return;
-    firstLookup = preferredLookup(event.prompt ?? "");
+    if (!event?.systemPrompt) return;
+    if (ctx?.model?.provider === "piharness") firstLookup = preferredLookup(event.prompt ?? "");
+    if (event.messageType !== "custom") {
+      const selected = discovery.select(event.prompt ?? "", guardPlan, firstLookup);
+      if (selected && event.systemPromptOptions) event.systemPromptOptions.selectedTools = selected;
+    }
+    if (ctx?.model?.provider !== "piharness") return;
     const policy = [
       "Track the requested outcome, scope and constraints. For multi-step work keep a short plan and update it from evidence.",
       "If the request is self-contained, answer directly. Otherwise use the cheapest relevant evidence, batch independent lookups, and narrow to the target before reading contents.",
@@ -364,6 +371,9 @@ export default function (pi: ExtensionAPI) {
       "If blocked, isolate the cause and switch method. Distinguish evidence, attempts and verified outcomes. Report any remaining blocker precisely.",
     ];
     const active = pi.getActiveTools?.() ?? [];
+    if (active.includes("tool_search") && !guardPlan("tool_search")) {
+      policy.push("For missing capabilities use tool_search once with an English tool name or task. Use the loaded tool next. Prefer direct file tools for simple work.");
+    }
     if (active.includes("exec_command")) {
       policy.push('For Windows commands pass shell: "powershell" to exec_command. The default may be Bash. Use pipes (tty: false).');
     }
@@ -533,6 +543,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", (event, ctx) => {
+    if (event.toolName === "tool_search" && Array.isArray(event.details?.loaded) && nativeDiscovery(pi))
+      discovery.loaded(event.details.loaded);
     if (ctx?.model?.provider === "piharness" && event.parentToolCallId) loop.nested(event);
     if (ctx?.model?.provider === "piharness" && !event.isError)
       evidence.observe(event.toolName, event.input, event.details, ctx.cwd, firstLookup,

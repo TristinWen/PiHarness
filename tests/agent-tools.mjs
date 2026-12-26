@@ -49,7 +49,7 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
   const settingsManager = pi.SettingsManager.inMemory({
     packages: extras,
     extensions: [fileURLToPath(new URL("../pi-extensions/piharness-tools.ts", import.meta.url))],
-    defaultTools: ["read", "powershell", "edit", "write", "grep", "find", "ls", "codemode"],
+    defaultTools: ["read", "powershell", "edit", "write", "grep", "find", "ls", "codemode", "tool_search"],
     compaction: { enabled: false }, retry: { enabled: false },
   });
   const resourceLoader = new pi.DefaultResourceLoader({
@@ -98,6 +98,22 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
     assert.equal(result.isError, blocked, result.content[0].text);
     return result;
   };
+
+  assert.ok(active.includes("tool_search"));
+  assert.ok(!active.includes("webfetch") && !active.includes("document_read"));
+  const found = await call("tool_search", { query: "knowledge_search", limit: 1 });
+  assert.deepEqual(found.details.loaded, ["knowledge_search"]);
+  assert.ok(session.getActiveToolNames().includes("knowledge_search"));
+  await session.prompt("请只读总结 report.pptx");
+  assert.deepEqual(requests.at(-1).tools.map(t => t.function.name), ["document_read"]);
+  assert.ok(!session.getActiveToolNames().includes("knowledge_search"));
+  await session.prompt("Read https://example.org/ for the public documentation");
+  assert.ok(session.getActiveToolNames().includes("webfetch"));
+  assert.ok(!session.getActiveToolNames().includes("document_read"));
+  await session.prompt("/plan on");
+  await session.prompt("联网查询 https://example.org/");
+  assert.ok(!requests.at(-1).tools.some(t => ["webfetch", "websearch", "tool_search"].includes(t.function.name)));
+  await session.prompt("/plan off");
 
   const job = await call("exec_command", { cmd: "Start-Sleep -Milliseconds 1200; Write-Output 'job-finished'",
     shell: "powershell", yield_time_ms: 250, timeout_seconds: 12 });

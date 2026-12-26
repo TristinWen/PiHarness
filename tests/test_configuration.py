@@ -391,13 +391,15 @@ class BonsaiConfigurationTests(unittest.TestCase):
         old = {"defaultTools": launch_pi.BASE_TOOLS, "packages": ["npm:pi-mcp-extension", *custom]}
         with tempfile.TemporaryDirectory() as tmp, patch.object(api, "PI_DIR", Path(tmp)):
             self.assertEqual(launch_pi.native_tools(old), old)
-            for name in ("codemode", "mcp"):
+            for name in ("codemode", "mcp", "tool-search"):
                 folder = Path(tmp) / "node_modules/@earendil-works/pi-coding-agent/dist/extensions" / name
                 folder.mkdir(parents=True)
                 (folder / "index.js").touch()
             new = launch_pi.native_tools(old)
             self.assertEqual(new["packages"], custom)
-            self.assertEqual(new["defaultTools"], [*launch_pi.BASE_TOOLS, "codemode"])
+            self.assertEqual(new["defaultTools"], [*launch_pi.BASE_TOOLS, "codemode", "tool_search"])
+            self.assertEqual(launch_pi.native_tools({"defaultTools": [*launch_pi.BASE_TOOLS, "codemode"]})["defaultTools"],
+                             new["defaultTools"])
             self.assertEqual(launch_pi.native_tools(new), new)
             for tools in ([], ["read"], ["-codemode"], ["ls", "grep"]):
                 self.assertEqual(launch_pi.native_tools({"defaultTools": tools})["defaultTools"], tools)

@@ -17,8 +17,12 @@ def native_tools(settings: dict) -> dict:
     """Migrate only PiHarness defaults. Never expand a user's tool selection."""
     builtins = platform.PI_DIR / "node_modules/@earendil-works/pi-coding-agent/dist/extensions"
     tools = settings.get("defaultTools", BASE_TOOLS)
-    if tools in (BASE_TOOLS, BASE_TOOLS + ["codemode"]):
-        tools = BASE_TOOLS + (["codemode"] if (builtins / "codemode/index.js").is_file() else [])
+    if tools in (BASE_TOOLS, BASE_TOOLS + ["codemode"], BASE_TOOLS + ["codemode", "tool_search"]):
+        tools = BASE_TOOLS.copy()
+        if (builtins / "codemode/index.js").is_file():
+            tools.append("codemode")
+            if (builtins / "tool-search/index.js").is_file():
+                tools.append("tool_search")
     obsolete = ["npm:@ygncode/pi-web@beta"]
     if (builtins / "mcp/index.js").is_file():
         obsolete.append("npm:pi-mcp-extension")
@@ -43,7 +47,8 @@ def agent_tools(data: Path, settings: dict) -> dict:
         packages[:] = [p for p in packages if p != source]
         if not (folder / "src/index.ts").is_file():
             continue
-        if name == "pi-shell-jobs" and result["defaultTools"] != [*BASE_TOOLS, "codemode"]:
+        if name == "pi-shell-jobs" and result["defaultTools"] not in (
+                [*BASE_TOOLS, "codemode"], [*BASE_TOOLS, "codemode", "tool_search"]):
             continue  # This extension exposes commands even with a read-only defaultTools list.
         sources = [p.get("source") if isinstance(p, dict) else p for p in packages]
         if any(s == source or str(s).split("@", 1)[0] == "npm:" + name for s in sources):
