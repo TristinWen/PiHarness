@@ -104,10 +104,15 @@ def _compare(left: _Table, right: _Table, draft: str | None = None):
     out = [f"By {key}: shared={len(shared)}, left-only={len(only_a)}, right-only={len(only_b)}"]
     exceptions = dict.fromkeys(only_a + only_b)
     totals = []
+    supported = {Decimal(0), Decimal(1), Decimal(len(shared)), Decimal(len(only_a)), Decimal(len(only_b))}
     for label, t, index, missing in [("left", left, a, only_a), ("right", right, b, only_b)]:
         for col, nums in t.numbers.items():
-            out.append(f"{label}.{col}: shared sum={sum(nums[index[s]] for s in shared)}, "
-                       f"{label}-only sum={sum(nums[index[s]] for s in missing)}")
+            matched_sum = sum(nums[index[s]] for s in shared)
+            unmatched_sum = sum(nums[index[s]] for s in missing)
+            out.append(f"{label}.{col}: shared sum={matched_sum}, {label}-only sum={unmatched_sum}")
+            if draft is not None:
+                supported.update(nums)
+                supported.update((Decimal(t.rows), sum(nums), matched_sum, unmatched_sum))
         for s in missing[:6]:
             amounts = ", ".join(f"{c}={nums[index[s]]}" for c, nums in t.numbers.items())
             out.append(f"{label}-only {_label(s)} {amounts}".rstrip())
@@ -122,6 +127,9 @@ def _compare(left: _Table, right: _Table, draft: str | None = None):
         changes = [s for s in shared if first[a[s]] != second[b[s]]]
         exceptions.update(dict.fromkeys(changes))
         delta = sum(first[a[s]] - second[b[s]] for s in shared)
+        if draft is not None:
+            supported.update(abs(first[a[s]] - second[b[s]]) for s in changes)
+            supported.update((abs(delta), abs(sum(first)-sum(second)), Decimal(len(changes))))
         out.append(f"left.{x} minus right.{y}: total delta={sum(first)-sum(second)}, "
                    f"shared delta={delta}, changed={len(changes)}")
         if only_a or only_b:
@@ -138,17 +146,32 @@ def _compare(left: _Table, right: _Table, draft: str | None = None):
             out.append(f"{_label(s)}: {x}={u}, {y}={v}, delta={u-v}")
         if len(changes) > 6:
             out.append(f"… {len(changes)-6} more changed")
+    warnings = []
     if draft is not None:
         # Hints only. A requested subset may legitimately omit some totals or IDs.
         tokens = set(re.findall(r"[\w.-]+", draft))
         missing = [s for s in exceptions if s not in tokens and _label(s) != "[hidden]"][:8]
-        values = {Decimal(s) for s in re.findall(r"\d+(?:\.\d+)?", draft.replace(",", "")) if len(s) <= 64}
+        normalized = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", draft)
+        values = {Decimal(s) for s in re.findall(r"(?<![a-zA-Z0-9_])\d+(?:\.\d+)?", normalized) if len(s) <= 64}
         absent = [str(n) for total, matched, difference in totals if difference > 0
                   for n in (matched, difference) if total in values and n > 0 and n not in values]
-        if missing or absent:
-            out.insert(0, "Review draft against source data. Absent exception IDs: " + (", ".join(missing) or "none")
-                       + ". Check relevant matched totals or differences absent from draft: "
-                       + (", ".join(absent[:8]) or "none") + ". Only include requested fields.")
+        if missing:
+            warnings.append("Absent exception IDs: " + ", ".join(missing))
+        if absent:
+            warnings.append("Missing matched sums or differences: " + ", ".join(absent[:8]))
+        # Even if a correct number appears elsewhere, flag conflicting figures
+        # in total lines. Unrelated calculations can legitimately produce others.
+        if len(pairs) == 1 and totals:
+            supported.update(abs(diff) for _, _, diff in totals)
+            stated = {Decimal(value) for line in normalized.splitlines()
+                      if re.search(r"合计|总[额计]|匹配|应收|实收|欠款|\b(?:total|matched|balance)\b", line, re.I)
+                      for value in re.findall(r"(?<![a-zA-Z0-9_])\d+(?:\.\d+)?", line) if len(value) <= 64}
+            unusual = sorted(stated - supported)
+            if unusual:
+                warnings.append("Totals not found in source values or computed sums: "
+                                + ", ".join(map(str, unusual[:6])))
+    if warnings:
+        out.insert(0, "Check draft. " + ". ".join(warnings) + ". Review only the requested fields.")
     return out
 
 
@@ -168,7 +191,10 @@ def profile(source: Path, previous: Path | None = None, draft: Path | None = Non
                         raw = stream.read(65537)
                     if len(raw) <= 65536:
                         text = raw.decode("utf-8-sig")
-                lines = ["Left " + _summary(left), "Right " + _summary(right), *_compare(left, right, text)]
+                comparison = _compare(left, right, text)
+                lines = ["Left " + _summary(left), "Right " + _summary(right), *comparison]
+                if comparison[0].startswith("Check draft."):
+                    lines.insert(0, lines.pop(2))
             result = "\n".join(lines)
             return result if len(result) <= 2000 else result[:1960] + "\n… partial profile, details omitted"
     except (OSError, ValueError, StopIteration, csv.Error):

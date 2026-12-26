@@ -61,7 +61,7 @@ test("draft review rechecks the two unchanged sources on save and readback only"
   await call("b.csv");
   assert.equal(await call("draft.md"),undefined);
   for (const tool of ["write","read","edit"])
-    assert.match((await call("draft.md",tool)).content.at(-1).text,/Rechecked source/);
+    assert.match((await call("draft.md",tool)).content.at(-1).text,/Source calculation/);
   writeFileSync(join(cwd,"a.csv"),"changed");
   assert.equal(await call("draft.md"),undefined);
   hooks.message_start({message:{role:"user"}});

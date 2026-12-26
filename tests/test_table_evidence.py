@@ -51,7 +51,10 @@ class TableEvidenceTests(unittest.TestCase):
             self.assertIn("135, 65", proof)
             self.assertNotIn("Confidential", proof)
         draft = self.write("result.md", "A02 A03 A06\n200 - 135.00 = 65")
-        self.assertNotIn("Absent", profile(left, right, draft))
+        self.assertNotIn("Check draft.", profile(left, right, draft))
+        draft = self.write("result.md", "A02 A03 A06\n200 - 135.00 = 65\n匹配实收总额 175，欠款合计 65")
+        self.assertTrue(profile(left, right, draft).startswith("Check draft. Totals not found"))
+        self.assertIn("175", profile(right, left, draft))
 
     def test_single_file_exact_and_quoted(self):
         source = self.write("库存.csv", '编号,金额,描述\nA,0.1,"x,y"\nB,0.2,"a\nb"\n', "gb18030")
