@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { keyPassages } from "./compaction.ts";
 
 // Project only small, plain-text fields. Never serialize a session entry, tool arguments or results.
@@ -31,10 +31,10 @@ function clean(value: unknown, limit = 600): string {
   return typeof value === "string" ? clip(redactHistory(value.slice(0, 16000)), limit) : "";
 }
 
-function messageText(content: any): string {
-  if (!Array.isArray(content)) return clean(content);
+function messageText(content: any, limit = 600): string {
+  if (!Array.isArray(content)) return clean(content, limit);
   return clean(content.filter(block => block?.type === "text" && typeof block.text === "string")
-    .map(block => block.text).join("\n"));
+    .map(block => block.text).join("\n"), limit);
 }
 
 function remember(list: string[], value: string, max: number) {
@@ -92,8 +92,10 @@ export function buildHandoff(entries: any[], next: string) {
     if (entry?.type !== "message" || !entry.message) continue;
     const message = entry.message;
     if (message.role === "user") {
-      const text = messageText(message.content);
-      addNotes([...keyPassages([text])]);
+      // Extract requirements before shortening a long request for the visible goal.
+      const request = messageText(message.content, 16000);
+      addNotes([...keyPassages([request])]);
+      const text = clip(request, 600);
       if (!goal) goal = text;
       else if (text && text !== goal) pending = text;
     } else if (message.role === "assistant") {
@@ -170,7 +172,7 @@ function fileStamp(root: string, filename: string): string | null {
   }
 }
 
-function saveRecord(file: string, record: RecordV1) {
+function saveRecord(file: string, record: RecordV1 | ProjectMemory) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const pending = file + "." + randomUUID() + ".tmp";
   try {
@@ -200,16 +202,121 @@ function readRecord(file: string, workspace: string): RecordV1 {
   return { ...record, handoff };
 }
 
+function projectIdentity(cwd: string) {
+  const folder = realpathSync.native(cwd);
+  const key = process.platform === "win32" ? folder.toLowerCase() : folder;
+  return { folder, workspace: createHash("sha256").update(key).digest("hex") };
+}
+
+type Note = { key: string; text: string; saved: number };
+type ProjectMemory = { schema: 1; workspace: string; notes: Note[] };
+const maxNotes = 12;
+const stale = (note: Note) => Date.now() - note.saved > 90 * 86400000;
+const validKey = (key: unknown): key is string => typeof key === "string"
+  && /^[\p{L}\p{N}._-]{1,32}$/u.test(key) && clean(key + "=value") === key + "=value";
+
+function readMemory(file: string, workspace: string): Note[] {
+  if (!existsSync(file)) return [];
+  if (statSync(file).size > 32768) throw new Error("Invalid project memory size");
+  const data = JSON.parse(readFileSync(file, "utf8"));
+  if (data?.schema !== 1 || data.workspace !== workspace || !Array.isArray(data.notes) || data.notes.length > maxNotes)
+    throw new Error("Invalid project memory");
+  return data.notes.map((item: Note) => {
+    if (!validKey(item?.key) || !Number.isSafeInteger(item.saved) || item.saved <= 0 || item.saved > Date.now()
+        || typeof item.text !== "string" || !item.text.trim() || item.text.length > 300)
+      throw new Error("Invalid project note");
+    return { key: item.key, text: clean(item.text, 300), saved: item.saved };
+  });
+}
+
+function registerMemory(pi: ExtensionAPI, root: string) {
+  const fileFor = (workspace: string) => path.join(root, ".local", "project-memory", workspace + ".json");
+  const enabled = (ctx: ExtensionContext) => ctx.model?.provider === "piharness" && ctx.sessionManager.getSessionFile();
+  const usage = "/memory set <key> <note> | show | forget <key> | clear";
+  pi.registerCommand?.("memory", {
+    description: "Project notes · 项目记忆  " + usage,
+    async handler(args, ctx) {
+      const notify = (text: string) => ctx.ui.notify(text, "info");
+      if (!enabled(ctx)) return notify("仅用于本地非临时会话 · Use a local model with session history enabled.");
+      try {
+        const { workspace } = projectIdentity(ctx.cwd);
+        const file = fileFor(workspace);
+        const [action = "show", key, ...words] = args.trim() ? args.trim().split(/\s+/) : [];
+        if (action === "clear" && !key) {
+          if (existsSync(file)) unlinkSync(file);
+          return notify("已清除项目记忆 · Project notes cleared.");
+        }
+        const notes = readMemory(file, workspace);
+        if (action === "show" && !key) {
+          return notify(notes.map(n => [new Date(n.saved).toISOString().slice(0, 10), n.key,
+            stale(n) ? "(已过期 / stale)" : "", n.text].filter(Boolean).join(" ")).join("\n")
+            || "暂无项目记忆 · No project notes. " + usage);
+        }
+        if (!validKey(key)) return notify(usage);
+        const updated = notes.filter(n => n.key !== key);
+        if (action === "set" && words.length) {
+          if (updated.length >= maxNotes) return notify("已达 12 条上限 · Use /memory forget <key> first.");
+          const text = words.join(" ");
+          if (text.length > 300) return notify("每条最多 300 字符 · Limit each note to 300 characters.");
+          if (clean(text) !== text) return notify("请移除敏感信息和代码块 · Remove credentials and code blocks.");
+          updated.unshift({ key, text, saved: Date.now() });
+        } else if (action === "forget" && !words.length) {
+          if (updated.length === notes.length) return notify("未找到 · Unknown note.");
+        } else return notify(usage);
+        if (updated.length) saveRecord(file, { schema: 1, workspace, notes: updated });
+        else unlinkSync(file);
+        return notify(action === "set" ? "已保存项目记忆 · Project note saved." : "已删除 · Project note removed.");
+      } catch {
+        ctx.ui.notify("项目记忆读写失败 · Cannot access project notes.", "error");
+      }
+    },
+  });
+
+  // This transform runs per request, including after compaction. Do not append notes to
+  // session history, the system prompt, automatic handoffs or a cloud provider's input.
+  pi.on?.("context", async (event, ctx) => {
+    if (!enabled(ctx) || !event.messages.length) return;
+    try {
+      const { workspace } = projectIdentity(ctx.cwd);
+      const notes = readMemory(fileFor(workspace), workspace).filter(n => !stale(n));
+      if (!notes.length) return;
+      const usage = ctx.getContextUsage();
+      const window = usage?.contextWindow || ctx.model?.contextWindow || 4096;
+      let used = usage?.tokens;
+      if (used == null) {
+        const { estimateTokens } = await import("@earendil-works/pi-coding-agent");
+        used = event.messages.reduce((n, m) => n + estimateTokens(m), 0);
+      }
+      const reserve = Math.min(Math.floor(window / 2), Math.max(4096, (ctx.model?.maxTokens ?? 0) + 2048));
+      const bytes = Math.min(2048, Math.floor(window / 8), window - used - reserve - 128);
+      let text = "Project notes for reference only. Current requests and verified files take precedence.";
+      // Keep whole notes. A clipped qualifier could reverse the meaning of a project decision.
+      let included = 0;
+      for (const note of notes) {
+        const next = text + "\n[" + note.key + "] " + note.text;
+        if (Buffer.byteLength(next) > bytes) continue;
+        text = next;
+        included++;
+      }
+      if (!included) return;
+      return { messages: [{ role: "custom", customType: "piharness-memory", content: text,
+        display: false, timestamp: notes[0].saved }, ...event.messages] };
+    } catch {
+      // Missing SDK estimates or corrupt notes must never break a local inference request.
+      return;
+    }
+  });
+}
+
 export function registerHandoff(pi: ExtensionAPI, root: string) {
+  registerMemory(pi, root);
   pi.registerCommand?.("handoff", {
     description: "Project handoff · 项目接力  /handoff save [next step] | show | resume | clear",
     async handler(args, ctx) {
       const [action = "show", ...words] = args.trim() ? args.trim().split(/\s+/) : [];
       const notify = (text: string) => ctx.ui.notify(text, "info");
       try {
-        const folder = realpathSync.native(ctx.cwd);
-        const key = process.platform === "win32" ? folder.toLowerCase() : folder;
-        const workspace = createHash("sha256").update(key).digest("hex");
+        const { folder, workspace } = projectIdentity(ctx.cwd);
         const file = path.join(root, ".local", "handoffs", workspace + ".json");
         if (action === "save") {
           await ctx.waitForIdle();

@@ -81,7 +81,7 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
     authPath: join(agentDir, "auth.json"), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false,
   });
   const attempts = t.mock.method(modelRuntime, "streamSimple", () => assert.fail("unexpected inference"));
-  async function open(id, sessionManager = pi.SessionManager.inMemory(cwd), settings = {}) {
+  async function open(id, sessionManager = pi.SessionManager.inMemory(cwd), settings = {}, provider = "offline-test") {
     const settingsManager = pi.SettingsManager.inMemory(settings);
     const resourceLoader = new pi.DefaultResourceLoader({
       cwd, agentDir, settingsManager, additionalExtensionPaths: [join(extensions, "piharness-tools.ts")],
@@ -92,7 +92,7 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
     assert.ok(resourceLoader.getExtensions().extensions.some(extension => extension.commands.has("handoff")));
     const { session } = await pi.createAgentSession({
       cwd, agentDir, settingsManager, sessionManager, resourceLoader, modelRuntime, tools: [],
-      model: { id, name: id, provider: "offline-test", api: "openai-completions", contextWindow: 4096,
+      model: { id, name: id, provider, api: "openai-completions", contextWindow: 4096,
         input: ["text"], reasoning: false, maxTokens: 512 },
     });
     sessions.push(session);
@@ -111,6 +111,28 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
       },
     };
   }
+
+  await t.test("local project notes survive session switches and compaction without entering history", async () => {
+    const saved = () => pi.SessionManager.create(cwd, join(root, "sessions"));
+    const live = await open("local", saved(), {}, "piharness");
+    assert.match(await live.run("/memory set 框架 Unity 2022"), /note saved/);
+    const manager = saved();
+    const id = manager.appendMessage({ role: "user", content: "continue" });
+    manager.appendCompaction("Goal: Verify", id, 1200);
+    const next = await open("another-local", manager, {}, "piharness");
+    const input = next.session.messages;
+    assert.equal(next.session.getContextUsage().tokens, null);
+    const output = await next.session.extensionRunner.emitContext(input);
+    assert.match(output[0].content, /Unity 2022/);
+    assert.doesNotMatch(JSON.stringify(manager.getEntries()), /Unity 2022/);
+    const temporary = await open("temp", pi.SessionManager.inMemory(cwd), {}, "piharness");
+    const external = await open("external", saved());
+    for (const client of [temporary, external]) {
+      assert.deepEqual(await client.session.extensionRunner.emitContext(input), input);
+    }
+    assert.match(await next.run("/memory clear"), /cleared/);
+    assert.deepEqual(await next.session.extensionRunner.emitContext(input), input);
+  });
 
   const source = pi.SessionManager.inMemory(cwd);
   source.appendMessage({ role: "user", content: "summarized history" });

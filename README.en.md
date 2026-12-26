@@ -268,6 +268,10 @@ PiHarness merges checkpoints locally on the active branch and prioritizes user c
 
 Recall matches a literal keyword in compacted user and assistant text on this branch. It returns up to three excerpts and skips tool results, reasoning and fenced code blocks. It masks common credential formats, but keep secrets out of chat. Use `/handoff save next step` and `/handoff resume` to transfer task notes between sessions. Recall stays within the current session.
 
+**Project memory** carries selected decisions into later sessions. In a saved local session, try `/memory set unity Use Unity 2022.3 and preserve public APIs`. Use `/memory show` to review, `/memory forget unity` to remove one note or `/memory clear` to clear this workspace.
+
+Each workspace can store 12 notes of up to 300 characters in `.local/project-memory/`. Notes that do not fit the remaining context are skipped. Notes older than 90 days stay visible but need a new `set` before automatic reuse. Temporary sessions and cloud models skip project memory. Clearing chat history leaves notes intact. Keep credentials out of notes.
+
 Regular startup leaves history intact. This command previews sessions older than 30 days in the default sessions folder.
 
 ```powershell
