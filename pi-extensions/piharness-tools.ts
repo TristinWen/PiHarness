@@ -23,6 +23,7 @@ import { registerProject } from "./project.ts";
 import { confirmRisk } from "./permissions.ts";
 import { registerAdaptive } from "./adaptive.ts";
 import { hostTools } from "./host.ts";
+import { FailureRoute } from "./failure-route.ts";
 import { experience } from "./experience.ts";
 import { unityConnection } from "./unity-connect.ts";
 import { localMcp } from "./local-mcp.ts";
@@ -390,7 +391,9 @@ export default function (pi: ExtensionAPI) {
   const signature = (toolName: string, input: Record<string, unknown>) =>
     `${toolName}:${JSON.stringify(input)}`.replace(/\s+/g, " ").trim();
 
+  const failures = new FailureRoute();
   function resetRequest() {
+    failures.reset();
     loop.reset();
     evidence.start();
     adaptive.start();
@@ -632,6 +635,10 @@ export default function (pi: ExtensionAPI) {
       return { block: true, reason: "Three edits failed on this file. Read the target again before editing." };
     }
     const current = signature(event.toolName, event.input);
+    if (ctx?.model?.provider === "piharness") {
+      const stop = failures.block(event.toolName);
+      if (stop) return stop;
+    }
     if (current === lastFailed && consecutiveFailures >= 2) {
       return {
         block: true,
@@ -662,6 +669,11 @@ export default function (pi: ExtensionAPI) {
       briefReady = text.length >= 600 && /\| excerpts: [1-9]\d* .*partial scan: no/.test(text.split("\n")[1] ?? "");
     }
     const current = signature(event.toolName, event.input);
+    if (ctx?.model?.provider === "piharness") {
+      const exit = (event.details as {exit_code?:number} | undefined)?.exit_code;
+      const failed = !!event.isError || (typeof exit==="number" && exit!==0);
+      failures.observe(event.toolName, failed, failed ? messageText(event.content ?? []) : "");
+    }
     const file = typeof event.input.path === "string" ? event.input.path : "";
     if (file && event.toolName === "edit" && event.isError) {
       failedTargets.set(file, (failedTargets.get(file) ?? 0) + 1);
