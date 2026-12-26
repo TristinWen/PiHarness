@@ -350,7 +350,7 @@ export default function (pi: ExtensionAPI) {
   let noShell = false, offline = false;
   const excluded = (name: string) =>
     (noShell && ["bash","powershell","exec_command","write_stdin","codemode","unity_connect"].includes(name)) ||
-    (offline && ["webfetch","websearch","browser_check"].includes(name));
+    research.exhausted(name) || (offline && ["webfetch","websearch","browser_check"].includes(name));
   let stableReads = false;
   let simpleOverview = false;
   let briefReady = false;
@@ -482,7 +482,7 @@ export default function (pi: ExtensionAPI) {
     if (ctx.model?.provider !== "piharness") return;
     let original = event.payload as Record<string, unknown>;
     let restricted: typeof original | undefined;
-    if ((noShell || offline) && Array.isArray(original.tools)) {
+    if ((noShell || offline || research.exhausted("websearch") || research.exhausted("webfetch")) && Array.isArray(original.tools)) {
       const tools = original.tools.filter(t => !excluded(t?.function?.name));
       if (tools.length !== original.tools.length) {
         const { tools: _, tool_choice, parallel_tool_calls, ...rest } = original;
@@ -597,7 +597,11 @@ export default function (pi: ExtensionAPI) {
     const denied = guardPlan(event.toolName);
     if (denied) return denied;
     if (ctx?.model?.provider === "piharness" && excluded(event.toolName))
-      return { block: true, reason: "Excluded by the user's task constraints. Do not retry through other tools." };
+      return { block: true, reason: "Excluded by task constraints or exhausted retries. Do not retry through other tools." };
+    if(ctx?.model?.provider==="piharness"){
+      const deniedLookup=research.check(event.toolName,event.input);
+      if(deniedLookup)return deniedLookup;
+    }
     blockedWrite = false;
     if (ctx?.model?.provider === "piharness" && event.toolName === "read" &&
         typeof event.input.path === "string" && /\.(?:docx|xlsx|pdf|pptx|epub)$/i.test(event.input.path)) {
@@ -656,7 +660,11 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", (event, ctx) => {
-    if(ctx?.model?.provider==="piharness") research.observe(event.toolName);
+    if(ctx?.model?.provider==="piharness"){
+      const web=event.toolName==="websearch" || event.toolName==="webfetch";
+      const advice=research.result(event.toolName,event.input,!!event.isError,web?messageText(event.content??[]):"");
+      if(advice) return {content:[...event.content,{type:"text" as const,text:advice}]};
+    }
     if (ctx?.model?.provider === "piharness" && ["find","ls"].includes(event.toolName))
       evidence.lookupResult(event.toolName, messageText(event.content ?? []), !!event.isError);
     if (event.isError || (event.toolName === "repo_map" &&

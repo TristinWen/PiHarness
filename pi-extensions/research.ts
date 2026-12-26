@@ -3,10 +3,26 @@ export const webIntent = /联网|上网|网上|全网|搜索引擎|搜一下|查
 export const localOnly = /(?:不(?:要|能|可|用|许)?|无需|禁止|别)\s*(?:联网|上网|搜索网络|使用网络)|(?:完全|保持|仅限)离线|仅(?:用|查)本地|\b(?:offline only|fully offline|no (?:network|internet|web) access|do not (?:browse|search online)|without (?:internet|network))\b/i;
 
 export class Research {
+  private seen=new Set<string>();
+  private failed=new Set<string>();
+  private deniedHosts=new Set<string>();
+  private counts={websearch:0,webfetch:0};
+  private limits={websearch:Infinity,webfetch:Infinity};
+  private errors=0;
   active=false;
   localFirst=false;
   attempted=false;
   start(prompt=""){
+    this.seen.clear();
+    this.failed.clear();
+    this.deniedHosts.clear();
+    this.counts={websearch:0,webfetch:0};
+    this.errors=0;
+    const limit=(value?:string)=>value ? Number(value.replace(/[一二两三四五六七八九十]/g,c=>String("一二三四五六七八九十".indexOf(c==="两"?"二":c)+1))) : Infinity;
+    this.limits={
+      websearch:limit(prompt.match(/(?:最多|至多|只|限制|上限)\s*(?:搜索|查询|联网搜索)?\s*(\d+|[一二两三四五六七八九十])\s*次(?:联网)?(?:搜索|查询)|(?:最多|至多|只)(?:联网)?搜索\s*(\d+|[一二两三四五六七八九十])次|(?:at most|up to|only)\s+(\d+)\s+(?:web )?searches?\b/i)?.slice(1).find(Boolean)),
+      webfetch:limit(prompt.match(/(?:最多|至多|只)?(?:读|读取|打开|抓取)\s*(\d+|[一二两三四五六七八九十])\s*(?:次|个)?(?:网页|页面)|(?:at most|up to|only)\s+(\d+)\s+(?:pages|fetches)\b/i)?.slice(1).find(Boolean)),
+    };
     this.active=webIntent.test(prompt) && !localOnly.test(prompt);
     this.localFirst=this.active && /本地|当前目录|本机|先读|先看|先检查|结合.{0,15}文件|\b(?:local files?|installed version|read first|workspace)\b|\.(?:txt|json|ini|toml|log|md)\b/i.test(prompt) &&
       !/先(?:联网|上网|搜索)|search first/i.test(prompt);
@@ -16,6 +32,45 @@ export class Research {
     return "Use websearch for online facts. tool_search only discovers callable tools. " +
       (this.localFirst?"Check local metadata before searching. ":"") +
       "Keep product names, versions and ambiguous abbreviations verbatim in the first search. Verify their meaning in the original language before translating. Never send private paths, documents or tokens. Check source applicability against local facts.";
+  }
+  exhausted(name:string){
+    return (name==="websearch"||name==="webfetch") && (this.counts[name]>=this.limits[name] || this.errors>=3);
+  }
+  private page(input:Record<string,unknown>){
+    try{
+      const url=new URL(String(input.url));
+      url.hash="";
+      return {url:url.href,host:url.hostname};
+    }catch{return {url:"",host:""}}
+  }
+  check(name:string,input:Record<string,unknown>){
+    if(name!=="websearch" && name!=="webfetch")return;
+    const stop=(reason:string)=>({block:true,reason:reason+" Use existing evidence and report gaps. Do not repeat."});
+    if(this.exhausted(name))return stop("Research limit reached.");
+    const {url,host}=this.page(input);
+    const query=String(input.query??"").trim().toLowerCase().replace(/\s+/g," ");
+    if(name==="websearch" && /(?:[a-z]:[\\/]|\\\\|\/(?:home|users)\/|bearer\s+|(?:token|api[_-]?key|password)\s*[:=])/i.test(query))
+      return stop("Remove private paths and credentials from the public query.");
+    if(name==="webfetch" && (this.failed.has(url)||this.deniedHosts.has(host)))
+      return stop("This source was unavailable. Use a different source.");
+    const key=name==="websearch" ? JSON.stringify([query,input.region??"wt-wt",input.numResults??3]) :
+      JSON.stringify([url,input.offset??0,input.maxChars??16000]);
+    if(this.seen.has(key))return stop("Already requested this lookup.");
+    this.seen.add(key);
+    this.counts[name]++;
+  }
+  result(name:string,input:Record<string,unknown>,error:boolean,text:string){
+    this.observe(name);
+    if(name!=="websearch" && name!=="webfetch")return;
+    if(!error && !/^No (web results|complete citation)/i.test(text)){this.errors=0;return}
+    this.errors++;
+    if(name==="webfetch"){
+      const {url,host}=this.page(input);
+      this.failed.add(url);
+      if(/HTTP\s*(?:401|403|429)\b/i.test(text))this.deniedHosts.add(host);
+    }
+    return "This lookup supplied no verified facts. Do not repeat it. " +
+      (this.errors>=3?"Stop web calls and report what remains unknown.":"Use another source or state the limitation.");
   }
   narrow(body:Record<string,unknown>){
     if(!this.active || this.attempted || !Array.isArray(body.tools) || (body.tool_choice && body.tool_choice!=="auto"))return;
