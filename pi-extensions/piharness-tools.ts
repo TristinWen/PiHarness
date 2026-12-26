@@ -18,6 +18,7 @@ import { nativeDiscovery, taskDiscovery } from "./discovery.ts";
 import { registerSemantic } from "./semantic.ts";
 import { registerBrowser } from "./browser.ts";
 import { registerCheckpoint } from "./checkpoint.ts";
+import { registerFallback } from "./fallback.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -320,6 +321,7 @@ export default function (pi: ExtensionAPI) {
   registerActivity(pi, () => loop.status());
   const guardPlan = registerPlanMode(pi, entry);
   const checkpoint = registerCheckpoint(pi);
+  registerFallback(pi, guardPlan);
   const failedTargets = new Map<string, number>();
   const reads = new Map<string, number>();
   const saved = new Set<string>();
@@ -337,6 +339,11 @@ export default function (pi: ExtensionAPI) {
     evidence.start(prompt);
     if (hostQuestion(prompt)) return "host_status";
     if (evidence.namedDocument) return "document_read";
+    if (/\.(?:cs|py|[cm]?[jt]sx?|go|rs|java|cpp|rb|php)\b/i.test(prompt) &&
+        /跨文件引用|查找引用|所有引用|符号定义|文件诊断|\b(?:references to|callers of|file diagnostics)\b/i.test(prompt) &&
+        !/不用|不要使用|无需|禁用|\b(?:grep|without|avoid)\b/i.test(prompt)) return "semantic_check";
+    if (/(?:本次|刚才|上次).{0,30}(?:改动|修改前)|检查点|\b(?:checkpoint|preview the changes)\b/i.test(prompt) &&
+        /预览|恢复|撤销|修改前|还原|\b(?:preview|restore|undo)\b/i.test(prompt)) return "checkpoint_review";
     if (/(?:代码结构|源码架构|代码架构|代码地图|模块划分|\b(?:codebase architecture|code structure|repository map|source layout)\b)/i.test(prompt)
         && /(?:当前|项目|仓库|本地|工程|[a-z]:[\\/]|\b(?:local|this|current|our)\b)/i.test(prompt)
         && !/(?:https?:\/\/|联网|搜索网上|设计一个|新建|\b(?:design|create|online)\b)/i.test(prompt))
@@ -386,6 +393,8 @@ export default function (pi: ExtensionAPI) {
     if (active.includes("tool_search") && !guardPlan("tool_search")) {
       policy.push("For missing capabilities use tool_search once with an English tool name or task. Use the loaded tool next. Prefer direct file tools for simple work.");
     }
+    if (active.includes("semantic_check") && !guardPlan("semantic_check"))
+      policy.push("Use semantic_check for symbol references or diagnostics in a known source file. Confirm text matches with read if unavailable.");
     if (active.includes("exec_command")) {
       policy.push('For Windows commands pass shell: "powershell" to exec_command. The default may be Bash. Use pipes (tty: false).');
     }

@@ -9,7 +9,7 @@ const hints: Record<string, RegExp> = {
   session_recall: /之前.{0,12}(?:说|提|聊|消息)|压缩前|回忆|聊天记录|\b(?:recall|earlier messages?|before compaction)\b/i,
   websearch: /联网|上网|搜一下|网上|搜索引擎|\b(?:web search|search (?:online|the web)|look up|browse the web)\b/i,
   webfetch: /https?:\/\/|联网|网页|上网|网上|\b(?:webpage|web search|search (?:online|the web)|browse the web)\b/i,
-  browser_check: /浏览器|网页交互|点击|填表|渲染|动态网页|前端|\b(?:browser|playwright|click|rendered|fill (?:in |out )?(?:a |the )?form|interactive page)\b/i,
+  browser_check: /https?:\/\/|浏览器|网页交互|点击|填表|渲染|动态网页|前端|\b(?:browser|playwright|click|rendered|fill (?:in |out )?(?:a |the )?form|interactive page)\b/i,
   semantic_check: /符号|引用|调用[者方链]|哪里.{0,5}调用|定义|诊断|编译错误|\b(?:references?|callers?|definition|diagnostics?|where is .* used|serena|CS\d{4})\b/i,
   checkpoint_review: /检查点|回退|回滚|撤销|还原|恢复.{0,6}(?:文件|修改)|\b(?:checkpoint|roll ?back|revert|undo|restore)\b/i,
 };
