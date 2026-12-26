@@ -3,6 +3,30 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { Evidence, hostQuestion } from "../pi-extensions/evidence.ts";
 
+test("named document searches stop on missing evidence but unlock reads on a hit", () => {
+  const e = new Evidence();
+  const body = {messages:[],tools:["find","ls","read","grep"].map(name=>({function:{name}}))};
+  e.start("查找 final-2029.pdf，告诉我审批日期");
+  assert.deepEqual(e.lookup(body).tools,body.tools.slice(0,2));
+  assert.equal(e.lookup({...body,tool_choice:"required"}),undefined);
+  e.lookupResult("find","final-2029.pdf unavailable",true);
+  for(let i=0;i<3;i++) e.lookupResult("ls","other.pdf",false);
+  assert.equal(e.lookup(body).tools,undefined);
+  assert.match(e.lookup(body).messages.at(-1).content,/not verified/);
+  const final = e.lookup({...body,messages:[{role:"user",content:"find a.pdf"},
+    {role:"assistant",tool_calls:[{id:"1",function:{name:"find",arguments:"{}"}}]},
+    {role:"tool",tool_call_id:"1",content:"No files found matching pattern"}]});
+  assert.deepEqual(final.messages.map(m=>m.role),["user","user"]);
+  assert.match(final.messages.at(-1).content,/No files found matching pattern/);
+  e.start("Locate report.pdf");
+  e.lookupResult("find","docs/Report.pdf",false);
+  assert.equal(e.lookup(body),undefined);
+  for(const prompt of ["查找 a.pdf 然后写入报告","find a.pdf and b.pdf","locate docs/a.pdf"]) {
+    e.start(prompt);
+    assert.equal(e.lookup(body),undefined);
+  }
+});
+
 function request(...names) {
   return {tools:["read"], messages:[{role:"user",content:"original request"},
     {role:"assistant",tool_calls:names.map((name,id)=>({id,function:{name,arguments:"{}"}}))},

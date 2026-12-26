@@ -452,7 +452,7 @@ export default function (pi: ExtensionAPI) {
         return { ...rest, messages };
       }
     }
-    const answer = evidence.answer(original, briefReady);
+    const answer = evidence.answer(original, briefReady) ?? evidence.lookup(original);
     if (answer) return answer;
     let recovery: Record<string, unknown> | undefined = loop.recover(original);
     const report = pendingReport();
@@ -591,6 +591,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", (event, ctx) => {
+    if (ctx?.model?.provider === "piharness" && ["find","ls"].includes(event.toolName))
+      evidence.lookupResult(event.toolName, messageText(event.content ?? []), !!event.isError);
     if (event.isError || (event.toolName === "repo_map" &&
         !(event.details as {sourceFiles?: string[]} | undefined)?.sourceFiles?.length)) stableReads = false;
     if (event.toolName === "tool_search" && Array.isArray(event.details?.loaded) && nativeDiscovery(pi))
