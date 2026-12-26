@@ -3,45 +3,42 @@ import os
 import subprocess
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, ttk
 from . import config, desktop_runtime as backend, gguf, models, openai_login
 from .launcher import LaunchPlan, MODES
-from .widgets import MUTED, WHITE, TEAL, label, button, row, card, field
+from .model_banner import ModelBanner, display_name
+from .widgets import BG, FONT, INK, LINE, MUTED, WHITE, TEAL, label, button, row, card, field
 
 
 class LaunchPage:
     def build_launch(self):
         page = self.pages[0]
-        running = tk.Frame(page, bg="#d8f3eb", padx=18, pady=12)
-        running.pack(fill="x", pady=(0, 14))
-        self.live = label(running, self.tr("●   检查本地服务…"), 10, TEAL, True)
-        self.live.pack(side="left")
-        btn = label(running, self.tr("管理服务   →"), 10, TEAL, True, cursor="hand2")
-        btn.pack(side="right")
-        btn.bind("<Button-1>", lambda _: self.show(2))
+        self.banner = ModelBanner(page)
+        self.banner.pack(fill="x", pady=(0, 14))
         main = card(page, fill="x")
-        title = row(main, pady=(0, 5))
+        title = row(main, pady=(0, 10))
         label(title, self.tr("模型与视觉"), 13, bold=True).pack(side="left")
         self.pin = button(title, self.tr("设为默认"), self.pin_model)
         self.pin.pack(side="left", padx=12)
         button(title, self.tr("浏览 GGUF"), self.browse).pack(side="right")
         button(title, self.tr("刷新"), self.scan).pack(side="right", padx=7)
         button(title, self.tr("模型详情"), self.model_info).pack(side="right")
-        button(title, "OpenAI API", self.openai_dialog, True).pack(side="right", padx=7)
-        self.model = field(main, self.tr("主模型"), [])
+        picker = row(main)
+        self.shortcuts = tk.Frame(picker, bg=WHITE)
+        self.model = ttk.Combobox(picker, state="readonly", font=(FONT, 10))
         self.model.bind("<<ComboboxSelected>>", self.projectors)
-        line = row(main, pady=(12, 0))
-        a = tk.Frame(line, bg=WHITE)
-        a.pack(side="left", fill="x", expand=True)
-        self.vision = field(a, self.tr("视觉投影"), [])
-        button(line, self.tr("指定投影"), lambda: self.browse(True)).pack(side="right", anchor="s", padx=(10, 0))
+        line = row(main, pady=(13, 0))
+        label(line, self.tr("视觉投影"), 10, MUTED).pack(side="left", padx=(0, 15))
+        button(line, self.tr("指定投影"), lambda: self.browse(True)).pack(side="right", padx=(10, 0))
+        self.vision = ttk.Combobox(line, state="readonly", font=(FONT, 10))
+        self.vision.pack(fill="x", ipady=4)
         opts = card(page, fill="x", pady=(14, 0))
         heading = row(opts)
         label(heading, self.tr("运行设置"), 13, bold=True).pack(side="left")
         if not hasattr(self, "temporary_session"):
             self.temporary_session = tk.BooleanVar(self)
-        temporary = tk.Checkbutton(heading, text=self.tr("临时会话（仅 Pi CLI，不保存历史）"),
-                                   variable=self.temporary_session, bg=WHITE)
+        temporary = ttk.Checkbutton(heading, text=self.tr("临时会话（仅 Pi CLI，不保存历史）"),
+                                    variable=self.temporary_session)
         temporary.pack(side="right")
         options = row(opts, pady=(10, 12))
         columns = []
@@ -52,6 +49,8 @@ class LaunchPage:
         self.mode = field(columns[0], self.tr("运行方式"), [pair[0] for pair in MODES.values()][:4])
         self.profile = field(columns[1], self.tr("性能模式"), [self.tr(name) for name in backend.PROFILES])
         self.ctx = field(columns[2], self.tr("上下文 · 留空自动"))
+        self.context_text = tk.StringVar(self)
+        self.ctx.configure(textvariable=self.context_text)
         self.mode.current(0)
         if self.prefs.get("mode") in self.mode["values"]:
             self.mode.set(self.prefs["mode"])
@@ -66,13 +65,22 @@ class LaunchPage:
         update_session_option()
         self.profile.current(0)
         label(opts, self.tr("手动上下文优先于性能模式。切换共享模型会影响正在使用它的会话。"), 9, MUTED).pack(fill="x")
-        actions = row(page, pady=17)
-        button(actions, self.tr("  启动会话  →  "), lambda: self.launch(False), True).pack(side="right")
-        button(actions, self.tr("运行测速"), lambda: self.launch(True)).pack(side="right", padx=10)
-        self.weight = label(actions, size=10, color=MUTED)
-        self.weight.pack(side="left")
+        actions = row(page, pady=(16, 0))
+        self.start = button(actions, self.tr("  启动会话  →  "), lambda: self.launch(False), True)
+        self.start.configure(padx=24, pady=10)
+        self.start.pack(side="right")
+        button(actions, self.tr("运行测速"), lambda: self.launch(True)).pack(side="right", padx=(10, 12))
+        button(actions, "OpenAI API  ↗", self.openai_dialog).pack(side="right")
+        service = tk.Frame(actions, bg=BG)
+        service.pack(fill="x", expand=True)
+        self.live = label(service, self.tr("●   检查本地服务…"), 10, MUTED)
+        self.live.pack(anchor="w")
+        tk.Button(service, text=self.tr("管理服务   →"), font=(FONT, 10, "bold"), cursor="hand2",
+                  relief="flat", bd=0, padx=0, pady=0, fg=TEAL, bg=BG, activebackground=BG,
+                  command=lambda: self.show(2)).pack(anchor="w")
         self.current_model = None
         self.scan()
+        self.context_text.trace_add("write", self.update_summary)
 
     def openai_dialog(self):
         dialog = tk.Toplevel(self)
@@ -165,6 +173,7 @@ class LaunchPage:
         selected = getattr(self, "rebuild_model", None)
         self.rebuild_model = None
         wanted = next((Path(p) for p in (previous, selected, pinned, last) if p and Path(p) in self.models), None)
+        self.models.sort(key=lambda p: (str(p) != pinned, not models.is_bonsai_27b(p)))
         self.fill_models(str(wanted or ""))
 
     @staticmethod
@@ -174,10 +183,34 @@ class LaunchPage:
 
     def fill_models(self, wanted):
         self.model.configure(values=[str(path) if path.parent != config.MODELS else path.name for path in self.models])
+        for item in self.shortcuts.winfo_children():
+            item.destroy()
+        self.model_buttons = []
+        self.model.pack_forget()
+        self.shortcuts.pack_forget()
+        names = [display_name(p) for p in self.models]
+        # Long or ambiguous model names need the full filename picker.
+        if 2 <= len(names) <= 3 and len(set(names)) == len(names) and all(len(n) <= 18 for n in names):
+            self.shortcuts.pack(fill="x")
+            for i, name in enumerate(names):
+                self.shortcuts.columnconfigure(i, weight=1, uniform="models")
+                outline = tk.Frame(self.shortcuts, padx=1, pady=1)
+                outline.grid(row=0, column=i, sticky="ew", padx=(0 if not i else 9, 0))
+                btn = tk.Button(outline, font=(FONT, 11, "bold"), cursor="hand2", text=name, pady=9,
+                                relief="flat", bd=0, activebackground="#c2ece3", activeforeground=TEAL,
+                                command=lambda index=i: self.select_model(index))
+                btn.pack(fill="x")
+                self.model_buttons.append(btn)
+        else:
+            self.model.pack(fill="x", ipady=4)
         if self.models:
             self.model.current(next((i for i, path in enumerate(self.models) if str(path) == wanted), 0))
         else:
             self.model.set("")
+        self.projectors()
+
+    def select_model(self, index):
+        self.model.current(index)
         self.projectors()
 
     def store_options(self):
@@ -191,6 +224,11 @@ class LaunchPage:
         self.store_options()
         model = self.selected_path(self.model, self.models)
         self.current_model = model
+        for i, btn in enumerate(self.model_buttons):
+            selected = i == self.model.current()
+            btn.master.configure(bg=TEAL if selected else LINE)
+            btn.configure(text=("✓   " if selected else "") + display_name(self.models[i]),
+                          bg="#e3f6f1" if selected else WHITE, fg=TEAL if selected else INK)
         self.projector_paths = [None] + (models.matching_projectors(model) if model else [])
         vision = None
         if model:
@@ -219,8 +257,28 @@ class LaunchPage:
             size = gguf.weight_bytes(model)
         except (OSError, ValueError):
             size = None
-        self.weight.configure(text=f"GGUF   /   {size / 1024**3:.2f} GiB"
-                              if model and size is not None else self.tr("请先选择一个 GGUF 文件"))
+        self.weight_text = f"{size / 1024**3:.2f} GiB" if size else "GGUF"
+        self.update_summary()
+
+    def update_summary(self, *_):
+        model = self.current_model
+        pinned = model and str(model) == self.prefs.get("default_model")
+        self.pin.configure(text=self.tr("保存默认设置" if pinned else "设为默认"))
+        self.start.configure(state="normal" if model else "disabled")
+        if not model:
+            self.banner.update_model(self.tr("主模型"), self.tr("请先选择一个 GGUF 文件"), "")
+            return
+        ctx = self.context_text.get().strip()
+        value = self.tr("自动")
+        if ctx:
+            n = int(ctx) if ctx.isdecimal() and len(ctx) <= 6 else 0
+            if config.MIN_CONTEXT_SIZE <= n <= config.MAX_CONTEXT_SIZE:
+                value = f"{n // 1024}K" if not n % 1024 else f"{n:,}"
+            else:
+                value = "—"
+        caption = self.tr("默认模型" if pinned else "当前选择")
+        self.banner.update_model("●   " + caption + "     /     " + self.tr("上下文 {}", value),
+                                 display_name(model), f"{model.name}    ·    {self.weight_text}")
 
     def browse(self, vision=False):
         value = filedialog.askopenfilename(initialdir=config.MODELS, title=self.tr("指定投影" if vision else "浏览 GGUF"), filetypes=[("GGUF", "*.gguf")])
@@ -249,6 +307,7 @@ class LaunchPage:
             self.remember(pin=True)
         except (OSError, ValueError) as exc:
             return messagebox.showerror(self.tr("操作失败"), self.tr(str(exc)), parent=self)
+        self.update_summary()
         self.status.set(self.tr("已保存默认模型，下次打开控制中心时生效。"))
 
     def profile_id(self):

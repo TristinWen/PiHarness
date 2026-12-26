@@ -12,13 +12,13 @@ from .view_launch import LaunchPage
 from .view_library import LibraryPage
 from .view_services import ServicesPage
 from .view_records import RecordsPage
-from .widgets import INK, MUTED, BG, WHITE, NAV, ACTIVE, TEAL, MINT, FONT, label, button, row, TextViews
+from .widgets import INK, MUTED, BG, WHITE, NAV, ACTIVE, TEAL, MINT, FONT, LINE, label, button, row, TextViews
 
 
 class Center(LaunchPage, LibraryPage, ServicesPage, RecordsPage, TextViews, tk.Tk):
     def __init__(self, monitor=True):
         super().__init__()
-        self.geometry(f"1120x{max(720, min(770, self.winfo_screenheight() - 80))}")
+        self.geometry(f"1160x{max(720, min(760, self.winfo_screenheight() - 80))}")
         self.minsize(990, 720)
         self.configure(bg=BG)
         self.option_add("*TCombobox*Listbox.font", (FONT, 10))
@@ -27,9 +27,14 @@ class Center(LaunchPage, LibraryPage, ServicesPage, RecordsPage, TextViews, tk.T
         style.configure("Treeview", font=(FONT, 10), rowheight=30, foreground=INK, borderwidth=0)
         style.configure("Treeview.Heading", font=(FONT, 9, "bold"), background=BG, foreground=MUTED, relief="flat")
         style.map("Treeview", background=[("selected", "#d3f3eb")], foreground=[("selected", INK)])
-        style.configure("TCombobox", padding=3, arrowsize=16, bordercolor="#cbd8e1")
-        style.map("TCombobox", fieldbackground=[("readonly", WHITE)], foreground=[("readonly", INK)])
-        style.configure("TEntry", padding=4, bordercolor="#cbd8e1")
+        for kind in ("TCombobox", "TEntry"):
+            style.configure(kind, padding=(9, 4), arrowsize=16, bordercolor=LINE, lightcolor=WHITE,
+                            darkcolor=WHITE, background=WHITE, arrowcolor=MUTED, foreground=INK)
+            style.map(kind, bordercolor=[("focus", TEAL), ("active", "#8ab6b1")])
+        style.map("TCombobox", fieldbackground=[("readonly", WHITE)], foreground=[("readonly", INK)],
+                  selectbackground=[("readonly", WHITE)], selectforeground=[("readonly", INK)])
+        style.configure("TCheckbutton", font=(FONT, 10), foreground=MUTED, background=WHITE)
+        style.configure("TMenubutton", font=(FONT, 10), padding=(10, 6), background=BG, relief="flat")
         self.prefs = backend.settings()
         self.protocol("WM_DELETE_WINDOW", self.close_center)
         self.cancel = Event()
@@ -85,45 +90,50 @@ class Center(LaunchPage, LibraryPage, ServicesPage, RecordsPage, TextViews, tk.T
     def build_views(self, page_index):
         self.title(self.tr("PiHarness  ·  本地 AI 控制中心"))
         self.pages, self.nav, self.meters, self.listeners = [], [], {}, {}
-        self.sidebar = side = tk.Frame(self, bg=NAV, width=194)
+        self.sidebar = side = tk.Frame(self, bg=NAV, width=206)
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
-        brand = row(side, pady=(32, 4), padx=20)
+        brand = row(side, pady=(25, 4), padx=22)
         icon = tk.Canvas(brand, width=32, height=35, highlightthickness=0, bg=NAV)
         icon.pack(side="left")
-        for x, h in [(2, 12), (9, 23), (16, 30), (23, 17)]:
+        for x, h in [(3, 10), (10, 22), (17, 29), (24, 15)]:
             icon.create_line(x, 18-h/2, x, 18+h/2, fill=MINT, width=4, capstyle="round")
         label(brand, "PiHarness", 16, WHITE, True).pack(side="left", padx=4)
-        label(side, "LOCAL   /   AI  STUDIO", 9, "#91afbe", True).pack(fill="x", padx=24, pady=(0, 32))
-        self.content = body = tk.Frame(self, bg=BG, padx=30, pady=22)
+        label(side, "CONTROL CENTER", 9, "#8aa4bc", True).pack(fill="x", padx=26, pady=(0, 32))
+        self.content = body = tk.Frame(self, bg=BG, padx=26, pady=18)
         body.pack(fill="both", expand=True)
-        top = row(body, pady=(0, 18))
-        self.heading = label(top, size=19, bold=True)
+        top = row(body, pady=(0, 14))
+        self.heading = label(top, size=18, bold=True)
         self.heading.pack(side="left")
         button(top, self.tr("切换目录"), self.switch).pack(side="right")
         button(top, self.tr("会话管理"), lambda: sessions.open_manager(self)).pack(side="right", padx=6)
         self.location = label(top, size=10, color=MUTED)
         self.location.pack(side="right", padx=12)
         self.location.configure(text=self.short_path())
-        label(body, textvariable=self.status, size=10, color=TEAL).pack(side="bottom", fill="x", pady=(12, 0))
+        label(body, textvariable=self.status, size=9, color=TEAL).pack(side="bottom", fill="x", pady=(5, 0))
         self.names = [self.tr("模型启动"), self.tr("本地知识库"), self.tr("服务与诊断"), self.tr("性能记录")]
-        for n, name in enumerate(self.names):
-            btn = tk.Button(side, text=f"  0{n+1}     {name}", font=(FONT, 11, "bold"), cursor="hand2",
-                            anchor="w", bd=0, relief="flat", pady=12, activebackground=ACTIVE,
+        for n, (name, symbol) in enumerate(zip(self.names, ("\ue768", "\ue8f1", "\ue713", "\ue9d2"))):
+            item = row(side, padx=13, pady=3)
+            glyph = tk.Label(item, text=symbol, font=("Segoe MDL2 Assets", 13), cursor="hand2", padx=13)
+            glyph.pack(side="left", fill="y")
+            btn = tk.Button(item, text=name, font=(FONT, 11, "bold"), cursor="hand2",
+                            anchor="w", bd=0, relief="flat", pady=11, activebackground=ACTIVE,
                             activeforeground=MINT, command=lambda index=n: self.show(index))
-            btn.pack(fill="x", padx=12, pady=3)
-            self.nav.append(btn)
+            btn.pack(fill="x", expand=True)
+            glyph.bind("<Button-1>", lambda _, control=btn: control.invoke())
+            self.nav.append((glyph, btn))
             self.pages.append(tk.Frame(body, bg=BG))
-        switch = tk.Button(side, text="Language   EN → ZH" if self.language == "en" else "English",
-                           font=(FONT, 10, "bold"), bg=ACTIVE, fg=MINT, bd=0, pady=8,
+        switch = tk.Button(side, text="English  /  ZH" if self.language == "en" else "中文  /  English",
+                           font=(FONT, 10), bg=ACTIVE, fg="#cee1ee", bd=0, pady=8,
                            activebackground=MINT, activeforeground=NAV, cursor="hand2", command=self.toggle_language)
-        switch.pack(fill="x", padx=22, pady=(20, 0))
+        switch.pack(side="bottom", fill="x", padx=22, pady=(0, 22))
         stats = tk.Frame(side, bg=NAV)
-        stats.pack(side="bottom", fill="x", padx=21, pady=28)
+        stats.pack(side="bottom", fill="x", padx=24, pady=20)
+        tk.Frame(stats, height=1, bg=ACTIVE).pack(fill="x", pady=(0, 20))
         label(stats, self.tr("系统资源   /   已用"), 9, "#91afbe", True).pack(fill="x")
         for key, title in [("gpu", self.tr("GPU 显存")), ("ram", self.tr("系统内存"))]:
             label(stats, title, 10, WHITE, True).pack(fill="x", pady=(16, 6))
-            bar = tk.Canvas(stats, height=5, width=150, highlightthickness=0, bg=ACTIVE)
+            bar = tk.Canvas(stats, height=5, width=158, highlightthickness=0, bg=ACTIVE)
             bar.pack(fill="x")
             value = label(stats, self.tr("检测中…"), 9, "#b6cedb")
             value.pack(fill="x", pady=4)
@@ -168,7 +178,8 @@ class Center(LaunchPage, LibraryPage, ServicesPage, RecordsPage, TextViews, tk.T
         self.current = index
         for n, page in enumerate(self.pages):
             page.pack_forget()
-            self.nav[n].configure(bg=ACTIVE if n == index else NAV, fg=MINT if n == index else "#c2d1da")
+            for item in self.nav[n]:
+                item.configure(bg=ACTIVE if n == index else NAV, fg=MINT if n == index else "#c2d1da")
         self.heading.configure(text=self.names[index])
         self.pages[index].pack(fill="both", expand=True)
         if index == 1:

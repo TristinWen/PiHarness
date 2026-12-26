@@ -1,6 +1,8 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
     "设为默认": "Set default",
+    "保存默认设置": "Save defaults", "默认模型": "Default model", "当前选择": "Selected model",
+    "自动": "Auto", "上下文 {}": "Context {}", "运行中": "Running",
     "请选择与当前 Bonsai 版本匹配的视觉投影。": "Choose a projector for the selected Bonsai version.",
     "已保存默认模型，下次打开控制中心时生效。": "Default model saved for the next time you open Control Center.",
     "临时会话（仅 Pi CLI，不保存历史）": "Temporary session (Pi CLI only, no history)",

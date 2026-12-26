@@ -2,8 +2,9 @@
 import tkinter as tk
 from tkinter import ttk
 
-INK, MUTED, BG, WHITE = "#142639", "#55697b", "#f1f5f8", "#ffffff"
-NAV, ACTIVE, TEAL, MINT = "#102333", "#244052", "#007969", "#72e3c4"
+INK, MUTED, BG, WHITE = "#142738", "#506579", "#f3f6f9", "#ffffff"
+NAV, ACTIVE, TEAL, MINT = "#101f2e", "#1d3946", "#007868", "#6ee8cf"
+LINE = "#dae3eb"
 FONT = "Microsoft YaHei UI"
 
 
@@ -13,9 +14,15 @@ def label(parent, text="", size=10, color=INK, bold=False, **kw):
 
 
 def button(parent, title, action, primary=False):
-    return tk.Button(parent, text=title, command=action, font=(FONT, 10, "bold"),
-                     relief="flat", bd=0, bg=TEAL if primary else "#e7eef3", fg=WHITE if primary else INK,
-                     activebackground="#bde9df", activeforeground=INK, cursor="hand2", padx=15, pady=7)
+    normal = TEAL if primary else "#eaf0f5"
+    hover = "#006353" if primary else "#dce8f0"
+    btn = tk.Button(parent, text=title, command=action, font=(FONT, 10, "bold" if primary else "normal"),
+                    relief="flat", bd=0, bg=normal, fg=WHITE if primary else INK, disabledforeground=MUTED,
+                    activebackground=hover, activeforeground=WHITE if primary else INK,
+                    cursor="hand2", padx=14, pady=6)
+    btn.bind("<Enter>", lambda _: btn.configure(bg=hover if btn["state"] == "normal" else normal))
+    btn.bind("<Leave>", lambda _: btn.configure(bg=normal))
+    return btn
 
 
 def row(parent, **pack):
@@ -25,7 +32,7 @@ def row(parent, **pack):
 
 
 def card(parent, **pack):
-    frame = tk.Frame(parent, bg=WHITE, padx=22, pady=17, highlightthickness=1, highlightbackground="#dce5eb")
+    frame = tk.Frame(parent, bg=WHITE, padx=20, pady=14, highlightthickness=1, highlightbackground=LINE)
     frame.pack(**pack)
     return frame
 
@@ -33,10 +40,10 @@ def card(parent, **pack):
 def field(parent, title, values=None):
     label(parent, title, 10, MUTED).pack(fill="x", pady=(0, 5))
     if values is None:
-        widget = ttk.Entry(parent, font=(FONT, 11))
+        widget = ttk.Entry(parent, font=(FONT, 10))
     else:
-        widget = ttk.Combobox(parent, values=list(values), state="readonly", font=(FONT, 11))
-    widget.pack(fill="x", ipady=5)
+        widget = ttk.Combobox(parent, values=list(values), state="readonly", font=(FONT, 10))
+    widget.pack(fill="x", ipady=4)
     return widget
 
 

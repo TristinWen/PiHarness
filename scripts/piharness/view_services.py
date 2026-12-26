@@ -6,6 +6,7 @@ from tkinter import filedialog, messagebox, ttk
 import webbrowser
 from . import maintenance, config, desktop_runtime as backend
 from .launcher import MODES
+from .model_banner import display_name
 from .widgets import MUTED, WHITE, TEAL, MINT, label, button, row, card
 
 
@@ -168,7 +169,8 @@ class ServicesPage:
             value.configure(text=self.tr("暂无数据"))
             if total:
                 used = max(0, total - free)
-                bar.create_rectangle(0, 0, 150 * used / total, 6, fill=MINT if free > total * 0.1 else "#ffac6b", width=0)
+                width = bar.winfo_width() if bar.winfo_width() > 1 else int(bar["width"])
+                bar.create_rectangle(0, 0, width * used / total, 6, fill=MINT if free > total * 0.1 else "#ffac6b", width=0)
                 value.configure(text=f"{used / 1024:.1f}  /  {total / 1024:.1f} GiB")
         for port, (state, open_btn, stop) in self.listeners.items():
             online = data["ports"][port]
@@ -178,8 +180,8 @@ class ServicesPage:
         status = self.tr("模型端口已占用") if data["ports"][18080] else self.tr("模型服务未启动")
         if data["model"] and data["active"]:
             vision, context = data["active"]
-            status = f"{data['model'].name[:48]}   /   {context:,} tokens   /   " + (self.tr("视觉") if vision else self.tr("文本"))
+            status = self.tr("运行中") + f"   {display_name(data['model'])[:18]}  ·  {context:,}  ·  " + (self.tr("视觉") if vision else self.tr("文本"))
         state = data.get("status", {})
         if state.get("stage") == "loading":
             status = self.tr("正在加载") + "  " + state["detail"]
-        self.live.configure(text="●   " + status)
+        self.live.configure(text="●   " + status, fg=TEAL if data["model"] else MUTED)

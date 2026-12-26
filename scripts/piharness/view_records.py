@@ -14,8 +14,8 @@ class RecordsPage:
         self.profiles.bind("<<TreeviewSelect>>", self.show_record)
         self.detail = label(panel, self.tr("选择上方记录查看负载详情"), 10, TEAL, True)
         self.detail.pack(fill="x", pady=(14, 4))
-        self.metrics = table(panel, {self.tr("上下文"): 94, self.tr("启动 s"): 95, self.tr("首字 s"): 90, self.tr("生成 tokens/s"): 120,
-                                     self.tr("峰值 MiB"): 88, self.tr("长文 t/s"): 82, self.tr("可用显存 MiB"): 100, self.tr("可用内存 MiB"): 100}, 5)
+        self.metrics = table(panel, {self.tr("上下文"): 70, self.tr("启动 s"): 66, self.tr("首字 s"): 66, self.tr("生成 tokens/s"): 96,
+                                     self.tr("峰值 MiB"): 78, self.tr("长文 t/s"): 76, self.tr("可用显存 MiB"): 106, self.tr("可用内存 MiB"): 106}, 5)
         label(panel, self.tr("短文本测速只反映当前设备和负载。请在模型服务停止后从启动页运行测速。"), 9, MUTED).pack(fill="x", pady=10)
 
     def records(self):

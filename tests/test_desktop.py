@@ -88,8 +88,7 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(app.destroy)
 
         def select(model):
-            app.model.current(app.models.index(model))
-            app.model.event_generate("<<ComboboxSelected>>")
+            app.model_buttons[app.models.index(model)].invoke()
             app.update()
             self.assertEqual(app.current_model, model)
 
@@ -99,6 +98,9 @@ class DesktopTests(unittest.TestCase):
         app.ctx.insert(0, "65536")
         app.pin_model()
         self.assertEqual(models.launch_default(), (new, "65536"))
+        self.assertIn("64K", app.banner.itemcget(app.banner.caption, "text"))
+        with patch.dict(os.environ, {}, clear=True), patch.object(config, "MANUAL_MODELS", self.folder / "stage"):
+            self.assertEqual(models.resolve_models(), (new, None))
         with patch("builtins.input", return_value=""):
             self.assertEqual(launch.choose_model(new), new)
         select(old)
@@ -113,10 +115,12 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(start.call_args.args[0]["PIHARNESS_MMPROJ"], str(projection))
         reopened = desktop.Center(False)
         reopened.withdraw()
+        reopened.update_idletasks()
         self.addCleanup(reopened.destroy)
         self.assertEqual(reopened.current_model, new)
         self.assertEqual(reopened.ctx.get(), "65536")
         self.assertEqual(reopened.vision.current(), 0)
+        self.assertIn("64K", reopened.banner.itemcget(reopened.banner.caption, "text"))
         with patch.object(backend, "start_console") as start:
             reopened.launch(False)
             env = start.call_args.args[0]
@@ -127,6 +131,31 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(models.launch_default(), (None, ""))
         app.scan()
         self.assertEqual(app.current_model, old)
+
+    def test_model_picker_disambiguates_variants_and_updates_context(self):
+        from piharness import desktop
+        variants = [self.folder / f"Ternary-Bonsai-2.5-27B-{s}.gguf" for s in ("PTQ1_0", "Q2_0")]
+        for model in variants:
+            model.touch()
+        try:
+            app = desktop.Center(False)
+        except desktop.tk.TclError as exc:
+            if "display" in str(exc):
+                self.skipTest(str(exc))
+            raise
+        self.addCleanup(app.destroy)
+        app.withdraw()
+        app.update()
+        self.assertFalse(app.model_buttons)
+        self.assertEqual(app.model.winfo_manager(), "pack")
+        app.model.current(app.models.index(variants[1]))
+        app.model.event_generate("<<ComboboxSelected>>")
+        app.update()
+        self.assertEqual(app.current_model, variants[1])
+        app.ctx.insert(0, "32768")
+        self.assertIn("32K", app.banner.itemcget(app.banner.caption, "text"))
+        app.ctx.delete(0, "end")
+        self.assertNotIn("32K", app.banner.itemcget(app.banner.caption, "text"))
 
     def test_settings_and_workspaces(self):
         backend.save({"workspace": str(self.folder)})
