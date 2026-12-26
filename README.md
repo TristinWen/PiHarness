@@ -292,6 +292,8 @@ py -3.11 scripts/clean_sessions_auto.py
 
 **Pi 版本管理**。输入 `/pi-version` 查看本机托管的 Pi 版本，`/pi-version latest` 只查询 npm。需要升级时，由你在 Pi 输入 `/pi-version install x.y.z`，把版本号换成查询结果。安装器先在独立目录核对包名、版本并运行自检，切换时保留旧目录。重启 Pi 后生效。普通聊天不会通过这个命令自动更新，也不会发布 PiHarness。
 
+在 PiHarness 启动的 Pi 子进程中，显式运行终端命令 `pi.cmd update --self` 会使用 Pi 原生的版本检测，默认通过同一便携安装器切换版本。已有的 `selfUpdateCommand` 和 `PI_SELF_UPDATE_COMMAND` 自定义项优先。
+
 **文件核验**。本地 Pi 会核对工作区内的小文件写入，并在编辑后检查 JSON、TOML、XML 和 Python 语法。完整读取同一目录下的两份 CSV 或 TSV 时，可以按唯一公共键比对记录及数值列合计。遇到重复键或多个候选键时不自动对齐。每张表限制为 2 MiB、2 万行、64 列和 20 万个单元格。核对列名、单位和统计口径后再使用结果。启动前设置 `PIHARNESS_FILE_CHECKS=0` 可关闭这些附加检查。
 
 ### Unity 脚本检查

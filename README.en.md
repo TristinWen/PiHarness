@@ -292,6 +292,8 @@ Sampling skips links, common dependency folders and sensitive filenames. It scan
 
 **Managed Pi version.** Run `/pi-version` for the installed version or `/pi-version latest` to query npm without installing. To upgrade, enter `/pi-version install x.y.z` with an exact version. The installer stages and checks package metadata and the executable, then switches directories and retains the previous installation. Restart Pi to use the new version. The command runs only on explicit input and never publishes PiHarness.
 
+In the shell launched by PiHarness through Pi, explicitly running `pi.cmd update --self` uses native Pi release discovery and the same portable installer by default. Existing `selfUpdateCommand` and `PI_SELF_UPDATE_COMMAND` overrides take precedence.
+
 **File verification.** Local Pi checks small writes in the workspace and validates JSON, TOML, XML and Python syntax after edits. Full reads of two CSV or TSV files in one directory can compare rows and numeric totals by a unique shared key. Duplicate or ambiguous keys prevent automatic alignment. Each table is limited to 2 MiB, 20,000 rows, 64 columns and 200,000 cells. Verify column meanings, units and scope before relying on the totals. Set `PIHARNESS_FILE_CHECKS=0` before launch to disable these extra checks.
 
 ### Unity script checks

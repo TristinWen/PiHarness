@@ -350,13 +350,14 @@ class BonsaiConfigurationTests(unittest.TestCase):
     def test_preserve_pi_customizations_and_reject_invalid_json(self):
         data = config.MODELS
         settings, models, rules = (data / name for name in ("settings.json", "models.json", "AGENTS.md"))
-        settings.write_text('{"theme":"mine","skills":["extra"]}')
+        settings.write_text('{"theme":"mine","skills":["extra"],"selfUpdateCommand":["custom"]}')
         models.write_text('{"providers":{"custom":{}}}')
         rules.write_text("keep me")
         with patch.object(config, "PI_DATA", data), patch.object(launch_pi, "git_bash", return_value="bash"):
             launch_pi.configure(Path("demo.gguf"), None, 8192)
             self.assertEqual(json.loads(settings.read_text())["theme"], "mine")
             self.assertIn("extra", json.loads(settings.read_text())["skills"])
+            self.assertEqual(json.loads(settings.read_text())["selfUpdateCommand"], ["custom"])
             self.assertIn("custom", json.loads(models.read_text())["providers"])
             self.assertEqual(rules.read_text(), "keep me")
             self.assertTrue(settings.with_suffix(".json.bak").exists())
@@ -394,6 +395,8 @@ class BonsaiConfigurationTests(unittest.TestCase):
             settings = json.loads((data / "settings.json").read_text(encoding="utf-8"))
             provider = json.loads((data / "models.json").read_text(encoding="utf-8"))
             agent_rules = (data / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(settings["selfUpdateCommand"][-3:],
+                         [str(launch_pi.ROOT / "scripts/install_pi.ps1"), "-PiVersion", "{version}"])
         self.assertEqual(settings["compaction"]["reserveTokens"], 14336)
         self.assertEqual(settings["compaction"]["keepRecentTokens"], 4096)
         self.assertEqual(settings["tuiMode"], "regular")

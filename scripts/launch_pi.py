@@ -10,6 +10,12 @@ from piharness.services import ROOT, cleanup, selected_models, start_selected_se
 from piharness import api as platform
 
 
+def self_update_command() -> list[str]:
+    """Pi owns release discovery. Only activation needs our portable installer."""
+    return ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-File", str(ROOT / "scripts/install_pi.ps1"), "-PiVersion", "{version}"]
+
+
 def git_bash() -> Path:
     candidates = [
         Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe",
@@ -125,6 +131,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         "hideThinkingBlock": False,
         "quietStartup": False,
         "enableInstallTelemetry": False,
+        "selfUpdateCommand": self_update_command(),
         "defaultTools": ["read", "powershell", "edit", "write", "grep", "find", "ls"],
         "sessionDir": str((data / "sessions").resolve()),
         "shellPath": str(git_bash()),
@@ -214,6 +221,7 @@ def run_openai() -> int:
         "shellPath": str(git_bash()),
         "extensions": [str(ROOT / "pi-extensions" / "piharness-tools.ts")],
         "skills": [str(ROOT / "pi-skills")],
+        "selfUpdateCommand": self_update_command(),
         "defaultTools": ["read", "powershell", "edit", "write", "grep", "find", "ls"],
         "enableInstallTelemetry": False,
     }
@@ -254,7 +262,7 @@ def run_cli(data: Path, provider: str, model_id: str) -> int:
         raise RuntimeError("A complete portable Node.js runtime is required. Run install_pi.bat to repair it.")
     node, _ = node_runtime
     path_key = next((key for key in env if key.lower() == "path"), "PATH")
-    env[path_key] = os.pathsep.join([str(node.parent), env.get(path_key, "")])
+    env[path_key] = os.pathsep.join([str(node.parent), str(pi.parent), env.get(path_key, "")])
     print(f"[OK] Pi Agent: {pi}")
     print(f"[OK] Node.js: {node}")
     print("Project handoff · /handoff save [next step] | /handoff show | /handoff resume | /handoff clear")

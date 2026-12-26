@@ -44,6 +44,8 @@ class OpenAILoginTests(unittest.TestCase):
             ), patch.object(launch_pi, "run_cli", return_value=0) as run:
                 self.assertEqual(launch_pi.run_openai(), 0)
                 run.assert_called_once_with(root / "openai", "openai", login.MODEL)
+            settings = launch_pi.read_object(root / "openai/settings.json")
+            self.assertEqual(settings["selfUpdateCommand"], launch_pi.self_update_command())
             auth = root / "openai/auth.json"
             for path in (auth, login.location()):
                 self.assertNotIn(b"sk-test-only", path.read_bytes())
