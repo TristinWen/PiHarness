@@ -474,8 +474,14 @@ export default function (pi: ExtensionAPI) {
       // Intersect with the request so user restrictions and failure fallback win.
       const stable = stableReads && toolCallsThisRequest < 6 && ["repo_map", "semantic_check"].includes(firstLookup);
       if ((stable || !toolCallsThisRequest) && original.tools.some(t => t?.function?.name === firstLookup)) {
-        const names = stable ? [firstLookup, "read", "grep", "ls", "find"] : [firstLookup];
+        // A directory listing can send Bonsai through unrelated files. Start
+        // with the map alone, then append read only for a complete inventory.
+        const names = !stable ? [firstLookup] : firstLookup === "repo_map"
+          ? (toolCallsThisRequest ? [firstLookup, "read"] : [firstLookup])
+          : [firstLookup, "read", "grep", "ls", "find"];
         const tools = original.tools.filter(t => names.includes(t?.function?.name));
+        if (stable && firstLookup === "repo_map") tools.sort((a, b) =>
+          Number(b.function.name === firstLookup) - Number(a.function.name === firstLookup));
         recovery = { ...original, tools };
       }
     }
@@ -585,7 +591,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", (event, ctx) => {
-    if (event.isError) stableReads = false;
+    if (event.isError || (event.toolName === "repo_map" &&
+        !(event.details as {sourceFiles?: string[]} | undefined)?.sourceFiles?.length)) stableReads = false;
     if (event.toolName === "tool_search" && Array.isArray(event.details?.loaded) && nativeDiscovery(pi))
       discovery.loaded(event.details.loaded);
     if (ctx?.model?.provider === "piharness" && event.parentToolCallId) loop.nested(event);
