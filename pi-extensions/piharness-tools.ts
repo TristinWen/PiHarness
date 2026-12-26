@@ -508,7 +508,7 @@ export default function (pi: ExtensionAPI) {
       presence_penalty: 0, repeat_penalty: 1 };
   });
 
-  pi.on("session_before_compact", (event, ctx) => durableCompaction(event, ctx.model?.contextWindow));
+  pi.on("session_before_compact", (event, ctx) => durableCompaction(event, ctx.model?.contextWindow, ctx.cwd));
   pi.on("session_compact", () => {
     evidence.start();
     simpleOverview = briefReady = false;
