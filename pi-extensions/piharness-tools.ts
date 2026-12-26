@@ -332,12 +332,16 @@ export default function (pi: ExtensionAPI) {
   let consecutiveFailures = 0;
   let toolCallsThisRequest = 0;
   let firstLookup = "";
+  let stableReads = false;
   let simpleOverview = false;
   let briefReady = false;
   const evidence = new Evidence();
-  // Narrow just the first request for high-confidence retrieval tasks.
+  // Narrow the first request, or a bounded sequence of explicit read-only lookups.
   // The provider still decides whether to call a tool. No capabilities are added.
   function preferredLookup(prompt: string) {
+    stableReads = process.env.PIHARNESS_STABLE_READS !== "0" && prompt.length <= 300 &&
+      /只读|\bread[- ]only\b/i.test(prompt) &&
+      !/修改|修复|编辑|生成|写|删除|创建|测试|运行|执行|保存|联网|浏览器|资料库|知识库|然后|并且|https?:\/\/|\.(?:pptx|docx|pdf|xlsx|epub)\b|\b(?:also|then|create|delete|edit|fix|write|save|test|browser|execute|web)\b/i.test(prompt);
     evidence.start(prompt);
     if (hostQuestion(prompt)) return "host_status";
     if (evidence.namedDocument) return "document_read";
@@ -365,6 +369,7 @@ export default function (pi: ExtensionAPI) {
     loop.reset();
     evidence.start();
     firstLookup = "";
+    stableReads = false;
     simpleOverview = briefReady = false;
     toolCallsThisRequest = 0;
     lastFailed = "";
@@ -458,10 +463,16 @@ export default function (pi: ExtensionAPI) {
         original.tools.some(t => t?.function?.name === "edit")) {
       recovery = { ...original, tools: original.tools.filter(t => t?.function?.name !== "write") };
     }
-    if (!recovery && firstLookup && !toolCallsThisRequest && Array.isArray(original?.tools) &&
+    if (!recovery && firstLookup && Array.isArray(original?.tools) &&
         (!original.tool_choice || original.tool_choice === "auto")) {
-      const available = original.tools.filter(tool => tool?.function?.name === firstLookup);
-      if (available.length) recovery = { ...original, tools: available };
+      // Keep the same small declaration prefix across multi-turn inspections.
+      // Intersect with the request so user restrictions and failure fallback win.
+      const stable = stableReads && toolCallsThisRequest < 6 && ["repo_map", "semantic_check"].includes(firstLookup);
+      if ((stable || !toolCallsThisRequest) && original.tools.some(t => t?.function?.name === firstLookup)) {
+        const names = stable ? [firstLookup, "read", "grep", "ls", "find"] : [firstLookup];
+        const tools = original.tools.filter(t => names.includes(t?.function?.name));
+        recovery = { ...original, tools };
+      }
     }
     if (!bonsai) return recovery;
     const body = (recovery ?? event.payload) as Record<string, unknown>;
@@ -567,6 +578,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", (event, ctx) => {
+    if (event.isError) stableReads = false;
     if (event.toolName === "tool_search" && Array.isArray(event.details?.loaded) && nativeDiscovery(pi))
       discovery.loaded(event.details.loaded);
     if (ctx?.model?.provider === "piharness" && event.parentToolCallId) loop.nested(event);

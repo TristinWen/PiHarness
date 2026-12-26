@@ -349,6 +349,47 @@ test("prefer a batch lookup once, only for supported local summaries with permis
   assert.equal(payload.tools.length,5);
 });
 
+test("explicit local code inspections keep a bounded tool prefix and release it on errors or steering", () => {
+  const ctx = {model:{provider:"piharness",id:bonsaiIds[1]}};
+  const tools = ["read","repo_map","grep","edit","semantic_check","tool_search"].map(name => ({function:{name}}));
+  const prompt = "只读分析当前项目的代码结构";
+  const request = (extra={}) => hooks.before_provider_request({payload:{tools,...extra}},ctx);
+  const start = text => hooks.message_start({message:{role:"user",content:text}});
+  const call = () => hooks.tool_call({toolName:"repo_map",input:{}},ctx);
+  const previous = process.env.PIHARNESS_STABLE_READS;
+  try {
+    process.env.PIHARNESS_STABLE_READS = "1";
+    start(prompt);
+    const first = request().tools;
+    assert.deepEqual(first,tools.slice(0,3));
+    call();
+    assert.deepEqual(request().tools,first);
+    assert.deepEqual(request({tools:tools.slice(1,2)}).tools,tools.slice(1,2));
+    assert.equal(request({tools:[tools[0]]}),undefined);
+    assert.equal(request({tool_choice:"required"}),undefined);
+    hooks.tool_result({toolName:"repo_map",input:{},isError:true,content:[]},ctx);
+    assert.equal(request(),undefined);
+    start("Find references to subtotal in ledger.py, read-only");
+    assert.deepEqual(request().tools,[tools[0],tools[2],tools[4]]);
+    start(prompt);
+    for(let i=0;i<6;i++) call();
+    assert.equal(request(),undefined);
+    start(prompt+"然后写一个报告");
+    assert.deepEqual(request().tools,[tools[1]]);
+    call();
+    assert.equal(request(),undefined);
+    process.env.PIHARNESS_STABLE_READS = "0";
+    start(prompt);
+    assert.deepEqual(request().tools,[tools[1]]);
+    call();
+    assert.equal(request(),undefined);
+  } finally {
+    if(previous === undefined) delete process.env.PIHARNESS_STABLE_READS;
+    else process.env.PIHARNESS_STABLE_READS = previous;
+    hooks.before_agent_start();
+  }
+});
+
 test("short overviews finish on adequate evidence while mixed or partial tasks keep tools", () => {
   const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
   const tools = [{function:{ name:"project_brief" }},{function:{ name:"read" }}];
