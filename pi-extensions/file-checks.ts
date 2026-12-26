@@ -1,0 +1,61 @@
+import { realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+type Check = (script: string, args: string[], signal?: AbortSignal, timeout?: number) => Promise<string>;
+
+// Additional evidence is ephemeral. A user turn starts a new comparison and
+// a changed input invalidates the previous pairing, even within one task.
+export function registerFileChecks(pi: ExtensionAPI, check: Check) {
+  let previous: { path: string; stamp: number } | undefined;
+  pi.on("before_agent_start", () => { previous = undefined; });
+  pi.on("message_start", event => {
+    if (event.message.role === "user") previous = undefined;
+  });
+  pi.on("tool_result", async (event, ctx) => {
+    if (ctx.model?.provider !== "piharness" || event.isError || process.env.PIHARNESS_FILE_CHECKS === "0") return;
+    const file = event.input.path;
+    if (typeof file !== "string") return;
+    const table = /\.(?:csv|tsv)$/i.test(file);
+    const syntax = /\.(?:py|json|toml|xml)$/i.test(file);
+    const writing = event.toolName === "write";
+    if (event.toolName === "read") {
+      if (!table || event.input.offset != null || event.input.limit != null) return;
+    } else if (!writing && (event.toolName !== "edit" || !(table || syntax))) return;
+    const feedback: string[] = [];
+    try {
+      const cwd = realpathSync.native(ctx.cwd);
+      const target = realpathSync.native(path.resolve(cwd, file));
+      const relative = path.relative(cwd, target);
+      if (!relative || path.isAbsolute(relative) || relative.split(path.sep)[0] === "..") return;
+      const info = statSync(target);
+      if (!info.isFile() || info.nlink !== 1) return;
+      if (writing && typeof event.input.content === "string" && info.size <= 65536) {
+        const normalize = (s: string) => s.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+        const same = normalize(await readFile(target, "utf8")) === normalize(event.input.content);
+        feedback.push(same ? "Disk content matches the write. This does not verify correctness."
+          : "Disk content differs from the write. Read it before attempting another change.");
+      }
+      if (table || syntax) {
+        const args = [target];
+        if (table) {
+          const last = previous;
+          previous = { path: target, stamp: info.mtimeMs };
+          if (last && last.path !== target && path.dirname(last.path) === path.dirname(target)) {
+            try {
+              if (realpathSync.native(last.path) === last.path && statSync(last.path).mtimeMs === last.stamp)
+                args.push(last.path);
+            } catch { /* Previous input moved. Check the current file alone. */ }
+          }
+        }
+        const report = await check("check_file.py", args, ctx.signal, 10000);
+        feedback.push(report.slice(0, 2300));
+      }
+    } catch {
+      if (ctx.signal?.aborted) return;
+      feedback.push("Local file check unavailable. Verify before claiming success.");
+    }
+    if (feedback.length) return { content: [...event.content, { type: "text" as const, text: feedback.join("\n") }] };
+  });
+}
