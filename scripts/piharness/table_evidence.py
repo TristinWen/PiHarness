@@ -90,7 +90,7 @@ def _label(value: str) -> str:
     return "[hidden]"
 
 
-def _compare(left: _Table, right: _Table):
+def _compare(left: _Table, right: _Table, draft: str | None = None):
     common = left.keys.keys() & right.keys.keys()
     if len(common) != 1:
         return ["No unambiguous common identifier. No alignment."]
@@ -102,6 +102,8 @@ def _compare(left: _Table, right: _Table):
     only_a = [s for s in a if s not in b]
     only_b = [s for s in b if s not in a]
     out = [f"By {key}: shared={len(shared)}, left-only={len(only_a)}, right-only={len(only_b)}"]
+    exceptions = dict.fromkeys(only_a + only_b)
+    totals = []
     for label, t, index, missing in [("left", left, a, only_a), ("right", right, b, only_b)]:
         for col, nums in t.numbers.items():
             out.append(f"{label}.{col}: shared sum={sum(nums[index[s]] for s in shared)}, "
@@ -118,22 +120,39 @@ def _compare(left: _Table, right: _Table):
     for x, y in pairs:
         first, second = left.numbers[x], right.numbers[y]
         changes = [s for s in shared if first[a[s]] != second[b[s]]]
+        exceptions.update(dict.fromkeys(changes))
         delta = sum(first[a[s]] - second[b[s]] for s in shared)
         out.append(f"left.{x} minus right.{y}: total delta={sum(first)-sum(second)}, "
                    f"shared delta={delta}, changed={len(changes)}")
         if only_a or only_b:
-            out.append(f"Left total minus shared right={sum(first)-sum(second[b[s]] for s in shared)}; "
-                       f"right total minus shared left={sum(second)-sum(first[a[s]] for s in shared)}. "
-                       "Keep left-only, right-only and shared differences separate. Count each key once.")
+            for name, other, values, matched in [
+                ("Left", "right", first, sum(second[b[s]] for s in shared)),
+                ("Right", "left", second, sum(first[a[s]] for s in shared)),
+            ]:
+                total = sum(values)
+                out.append(f"{name} total minus shared {other}: {total} - {matched}={total-matched};")
+                totals.append((total, matched, total-matched))
+            out.append("Matched totals include partial matches. Keep left-only, right-only and changed IDs separate.")
         for s in changes[:6]:
             u, v = first[a[s]], second[b[s]]
             out.append(f"{_label(s)}: {x}={u}, {y}={v}, delta={u-v}")
         if len(changes) > 6:
             out.append(f"… {len(changes)-6} more changed")
+    if draft is not None:
+        # Hints only. A requested subset may legitimately omit some totals or IDs.
+        tokens = set(re.findall(r"[\w.-]+", draft))
+        missing = [s for s in exceptions if s not in tokens and _label(s) != "[hidden]"][:8]
+        values = {Decimal(s) for s in re.findall(r"\d+(?:\.\d+)?", draft.replace(",", "")) if len(s) <= 64}
+        absent = [str(n) for total, matched, difference in totals if difference > 0
+                  for n in (matched, difference) if total in values and n > 0 and n not in values]
+        if missing or absent:
+            out.insert(0, "Review draft against source data. Absent exception IDs: " + (", ".join(missing) or "none")
+                       + ". Check relevant matched totals or differences absent from draft: "
+                       + (", ".join(absent[:8]) or "none") + ". Only include requested fields.")
     return out
 
 
-def profile(source: Path, previous: Path | None = None) -> str:
+def profile(source: Path, previous: Path | None = None, draft: Path | None = None) -> str:
     """Previous file is left, current file is right. Never calculate on a partial read."""
     try:
         with localcontext() as context:
@@ -143,7 +162,13 @@ def profile(source: Path, previous: Path | None = None) -> str:
                 lines = [_summary(right)]
             else:
                 left = _read(previous)
-                lines = ["Left " + _summary(left), "Right " + _summary(right), *_compare(left, right)]
+                text = None
+                if draft and draft.suffix.lower() in {".md", ".txt", ".rst"}:
+                    with draft.open("rb") as stream:
+                        raw = stream.read(65537)
+                    if len(raw) <= 65536:
+                        text = raw.decode("utf-8-sig")
+                lines = ["Left " + _summary(left), "Right " + _summary(right), *_compare(left, right, text)]
             result = "\n".join(lines)
             return result if len(result) <= 2000 else result[:1960] + "\n… partial profile, details omitted"
     except (OSError, ValueError, StopIteration, csv.Error):

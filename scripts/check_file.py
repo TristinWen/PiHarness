@@ -54,7 +54,7 @@ def main(argv):
     source = Path(argv[0])
     if source.suffix.lower() in (".csv", ".tsv"):
         from piharness.table_evidence import profile
-        return profile(source, Path(argv[1]) if len(argv) == 2 else None)
+        return profile(source, *(Path(name) for name in argv[1:3]))
     return verify(source)
 
 

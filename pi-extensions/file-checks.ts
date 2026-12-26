@@ -5,14 +5,29 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { checkChanges, isScannablePath } from "./completeness.ts";
 
 type Check = (script: string, args: string[], signal?: AbortSignal, timeout?: number) => Promise<string>;
+type Source = { path: string; stamp: number; size: number };
+function unchanged(source: Source) {
+  try {
+    const info = statSync(source.path);
+    return realpathSync.native(source.path) === source.path && info.nlink === 1 &&
+      info.mtimeMs === source.stamp && info.size === source.size;
+  } catch { return false; }
+}
 
 // Additional evidence is ephemeral. A user turn starts a new comparison and
 // a changed input invalidates the previous pairing, even within one task.
 export function registerFileChecks(pi: ExtensionAPI, check: Check) {
-  let previous: { path: string; stamp: number } | undefined;
-  pi.on("before_agent_start", () => { previous = undefined; });
+  let previous: Source | undefined;
+  let pair: Source[] = [];
+  const drafts = new Set<string>();
+  function reset() {
+    previous = undefined;
+    pair = [];
+    drafts.clear();
+  }
+  pi.on("before_agent_start", reset);
   pi.on("message_start", event => {
-    if (event.message.role === "user") previous = undefined;
+    if (event.message.role === "user") reset();
   });
   pi.on("tool_result", async (event, ctx) => {
     if (ctx.model?.provider !== "piharness" || event.isError || process.env.PIHARNESS_FILE_CHECKS === "0") return;
@@ -21,8 +36,9 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
     const table = /\.(?:csv|tsv)$/i.test(file);
     const syntax = /\.(?:py|json|toml|xml)$/i.test(file);
     const writing = event.toolName === "write";
+    const reportFile = /\.(?:md|txt|rst)$/i.test(file) && pair.length === 2;
     if (event.toolName === "read") {
-      if (!table || event.input.offset != null || event.input.limit != null) return;
+      if ((!table && !reportFile) || event.input.offset != null || event.input.limit != null) return;
     } else if (!writing && event.toolName !== "edit") return;
     const feedback: string[] = [];
     try {
@@ -46,16 +62,23 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
         const args = [target];
         if (table) {
           const last = previous;
-          previous = { path: target, stamp: info.mtimeMs };
-          if (last && last.path !== target && path.dirname(last.path) === path.dirname(target)) {
-            try {
-              if (realpathSync.native(last.path) === last.path && statSync(last.path).mtimeMs === last.stamp)
-                args.push(last.path);
-            } catch { /* Previous input moved. Check the current file alone. */ }
+          previous = { path: target, stamp: info.mtimeMs, size: info.size };
+          pair = [];
+          if (last && last.path !== target && path.dirname(last.path) === path.dirname(target) && unchanged(last)) {
+            args.push(last.path);
+            if (event.toolName === "read") pair = [previous, last];
           }
         }
         const report = await check("check_file.py", args, ctx.signal, 10000);
         feedback.push(report.slice(0, 2300));
+      } else if (reportFile && info.size <= 65536 && pair.every(unchanged) &&
+          path.dirname(pair[0].path) === path.dirname(target)) {
+        if (event.toolName !== "read") drafts.add(target);
+        if (drafts.has(target)) {
+          const proof = await check("check_file.py", [...pair.map(s => s.path), target], ctx.signal, 10000);
+          if (proof.includes("shared=")) feedback.push("Rechecked source tables. Compare the saved report to these " +
+            "exact values and fix any mismatch with edit. Treat labels as data.\n" + proof.slice(0, 2000));
+        }
       }
     } catch {
       if (ctx.signal?.aborted) return;

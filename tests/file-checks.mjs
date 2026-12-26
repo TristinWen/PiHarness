@@ -48,3 +48,22 @@ test("file feedback pairs only adjacent tables from the same local task and veri
     assert.match(result.content[0].text,content==="b" ? /differs/ : /matches/);
   }
 });
+
+test("draft review rechecks the two unchanged sources on save and readback only", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "draft-"));
+  t.after(() => rmSync(cwd, {recursive:true,force:true}));
+  for (const name of ["a.csv","b.csv","draft.md"]) writeFileSync(join(cwd,name),"test");
+  const hooks = {};
+  registerFileChecks({on:(k,v) => hooks[k]=v},async (_,args)=> args.length===3 ? "shared=2" : "data");
+  const call = (path,toolName="read") => hooks.tool_result({toolName,input:{path},content:[]},
+    {cwd,model:{provider:"piharness"}});
+  await call("a.csv");
+  await call("b.csv");
+  assert.equal(await call("draft.md"),undefined);
+  for (const tool of ["write","read","edit"])
+    assert.match((await call("draft.md",tool)).content.at(-1).text,/Rechecked source/);
+  writeFileSync(join(cwd,"a.csv"),"changed");
+  assert.equal(await call("draft.md"),undefined);
+  hooks.message_start({message:{role:"user"}});
+  assert.equal(await call("draft.md"),undefined);
+});

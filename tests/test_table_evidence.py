@@ -42,6 +42,17 @@ class TableEvidenceTests(unittest.TestCase):
         self.assertIn("duplicate rows=1", dup)
         self.assertIn("id duplicates=1", dup)
 
+    def test_draft_is_cross_checked_in_either_order_and_never_echoed(self):
+        left = self.write("orders.csv", "id,price\nA01,30\nA02,45\nA03,70\nA04,15\nA05,40")
+        right = self.write("paid.csv", "id,paid\nA04,15\nA01,30\nA03,50\nA06,10\nA05,40")
+        draft = self.write("result.md", "Confidential report. A03 A06\n200 - 125 = 75")
+        for proof in (profile(left, right, draft), profile(right, left, draft)):
+            self.assertIn("Absent exception IDs: A02", proof)
+            self.assertIn("135, 65", proof)
+            self.assertNotIn("Confidential", proof)
+        draft = self.write("result.md", "A02 A03 A06\n200 - 135.00 = 65")
+        self.assertNotIn("Absent", profile(left, right, draft))
+
     def test_single_file_exact_and_quoted(self):
         source = self.write("库存.csv", '编号,金额,描述\nA,0.1,"x,y"\nB,0.2,"a\nb"\n', "gb18030")
         result = profile(source)
