@@ -3,25 +3,21 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".local" / "content-cache"
 CACHE_FORMAT = b"piharness-content-v4"
-
-
-def ensure(module: str, requirement: str) -> None:
-    try:
-        __import__(module)
-    except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", requirement], check=True, stdout=sys.stderr)
+DOCUMENT_TYPES = {".docx", ".xlsx", ".pptx", ".epub", ".ipynb"}
+DOCUMENT_LIMIT = 16 << 20
 
 
 def extract_pdf(source: Path, key: str) -> tuple[list[str], list[str]]:
-    ensure("pypdf", "pypdf>=6,<7")
-    from pypdf import PdfReader
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise ValueError("PDF reading requires pypdf from requirements-optional.txt") from exc
     reader = PdfReader(source)
     if reader.is_encrypted and not reader.decrypt(""):
         raise ValueError("PDF is password protected")
@@ -30,17 +26,19 @@ def extract_pdf(source: Path, key: str) -> tuple[list[str], list[str]]:
     meaningful = sum(character.isalnum() for character in text)
     if meaningful >= max(80, len(reader.pages) * 40):
         return pages, []
-    ensure("pypdfium2", "pypdfium2>=5,<6")
-    import pypdfium2 as pdfium
     image_dir = CACHE / key
     image_dir.mkdir(parents=True, exist_ok=True)
-    document = pdfium.PdfDocument(source)
     images: list[str] = []
-    for index, page in enumerate(document, 1):
-        target = image_dir / f"page-{index:04d}.png"
-        if not target.is_file():
-            page.render(scale=1.5).to_pil().save(target)
-        images.append(str(target))
+    try:
+        import pypdfium2 as pdfium
+        with pdfium.PdfDocument(source) as document:
+            for index, page in enumerate(document, 1):
+                target = image_dir / f"page-{index:04d}.png"
+                if not target.is_file():
+                    page.render(scale=1.5).to_pil().save(target)
+                images.append(str(target))
+    except ImportError as exc:
+        raise ValueError("PDF rendering requires pypdfium2 and Pillow from requirements-optional.txt") from exc
     return pages, images
 
 
@@ -51,19 +49,22 @@ def load_or_extract(source: Path, key: str) -> tuple[dict, bool]:
         return json.loads(manifest.read_text(encoding="utf-8")), True
 
     cache_dir.mkdir(parents=True, exist_ok=True)
-    rendered_pages: list[str] = []
     if source.suffix.lower() == ".pdf":
         pages, rendered_pages = extract_pdf(source, key)
         data = {"kind": "pdf", "pages": pages, "renderedPages": rendered_pages}
-    elif source.suffix.lower() in {".docx", ".xlsx"}:
-        from piharness.documents import office
+    elif source.suffix.lower() in DOCUMENT_TYPES:
+        from piharness.documents import markdown_document, office
+        suffix = source.suffix.lower()
         with source.open("rb") as stream:
-            raw = stream.read((16 << 20) + 1)
-        if len(raw) > 16 << 20:
-            raise ValueError("Office document exceeds the 16 MiB reader limit")
-        parts = [f"[Sheet {i}]\n{text}" if i else text
-                 for i, text in office(raw, source.suffix.lower(), bounded=True)]
-        data = {"kind": "office", "text": "\n".join(parts), "renderedPages": []}
+            raw = stream.read(DOCUMENT_LIMIT + 1)
+        if len(raw) > DOCUMENT_LIMIT:
+            raise ValueError("Document exceeds the 16 MiB reader limit")
+        if suffix in {".docx", ".xlsx"}:
+            parts = [f"[Sheet {i}]\n{text}" if i else text
+                     for i, text in office(raw, suffix, bounded=True)]
+            data = {"kind": "office", "text": "\n".join(parts), "renderedPages": []}
+        else:
+            data = {"kind": "markdown", "text": markdown_document(raw, suffix), "renderedPages": []}
     elif source.suffix.lower() in {".txt", ".md", ".json", ".csv", ".js", ".ts", ".py", ".html", ".xml"}:
         raw = source.read_bytes()
         try:
@@ -72,10 +73,7 @@ def load_or_extract(source: Path, key: str) -> tuple[dict, bool]:
             text = raw.decode("gb18030", errors="replace")
         data = {"kind": "text", "text": text, "renderedPages": []}
     else:
-        raise ValueError(
-            f"no content adapter for {source.suffix or 'this file type'}; "
-            "install a free parser and extend extract_content"
-        )
+        raise ValueError(f"no content adapter for {source.suffix or 'this file type'}")
     manifest.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return data, False
 
@@ -88,6 +86,8 @@ def page_text(pages: list[str], start_page: int, end_page: int) -> str:
 
 
 def cache_key(source: Path) -> str:
+    if source.suffix.lower() in DOCUMENT_TYPES and source.stat().st_size > DOCUMENT_LIMIT:
+        raise ValueError("Document exceeds the 16 MiB reader limit")
     digest = hashlib.sha256()
     digest.update(CACHE_FORMAT + source.suffix.lower().encode() + b"\0")
     with source.open("rb") as stream:

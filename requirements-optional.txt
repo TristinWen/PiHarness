@@ -4,3 +4,4 @@ pypdf==6.18.0
 pypdfium2==5.13.0
 Pillow==12.3.0
 numpy==2.4.6
+markitdown[pptx]==0.1.10
