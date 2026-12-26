@@ -47,6 +47,52 @@ for (const id of bonsaiIds) {
   test(`${id} medium bounds tool turns and exits repeated inspection thinking`, () => checkMedium(id));
 }
 
+test("adaptive Bonsai budgets are opt-in, bounded, and yield to user choices", async () => {
+  const events = {}, commands = {};
+  const id = bonsaiIds[1];
+  const ctx = {model:{provider:"piharness",id}, isIdle:()=>true, ui:{notify(){}}};
+  let manual = "off";
+  extension({getThinkingLevel:()=>manual,registerTool(){},registerCommand(key,c){commands[key]=c;},
+    on(key,handler){events[key]=handler;}});
+  const next = (extra={},context=ctx) => events.before_provider_request(
+    {payload:{chat_template_kwargs:{enable_thinking:false},max_tokens:2048,...extra}},context);
+  const ask = prompt => events.before_agent_start({prompt,systemPrompt:"base"},ctx);
+  await commands.adaptive.handler("off",ctx);
+  ask("排查跨模块故障");
+  assert.equal(next(),undefined);
+  await commands.adaptive.handler("on",ctx);
+  for(const prompt of ["你好", "总结以下资料", "不要思考，修复错误", "只读，不修改"]) {
+    ask(prompt);
+    assert.equal(next(),undefined);
+  }
+  ask("修复这个 JSON 配置");
+  assert.equal(next().thinking_budget_tokens,128);
+  events.tool_call({toolName:"read",input:{path:"file.json"}},ctx);
+  assert.equal(next(),undefined);
+  ask("debug a race condition");
+  assert.equal(next().thinking_budget_tokens,384);
+  assert.equal(next().chat_template_kwargs.enable_thinking,true);
+  assert.equal(next({max_tokens:512}),undefined);
+  assert.equal(next({},{...ctx,getContextUsage:()=>({tokens:4000,contextWindow:4096})}),undefined);
+  assert.equal(next({},{model:{provider:"openai",id}}),undefined);
+  assert.equal(next({},{model:{provider:"piharness",id:"another"}}),undefined);
+  for (const cap of [128,128,undefined]) {
+    events.tool_call({toolName:"grep",input:{pattern:"a"}},ctx);
+    assert.equal(next()?.thinking_budget_tokens,cap);
+  }
+  events.message_start({message:{role:"user",content:"总结一下"}});
+  assert.equal(next(),undefined);
+  manual = "high";
+  events.thinking_level_select({level:manual,previousLevel:"off"});
+  await commands.adaptive.handler("on",ctx);
+  ask("refactor the whole file");
+  assert.equal(next(),undefined);
+  manual = "off";
+  events.thinking_level_select({level:"off",previousLevel:"high"});
+  ask("refactor the whole file");
+  assert.equal(next(),undefined);
+});
+
 function checkMedium(id) {
   level = "medium";
   hooks.before_agent_start();

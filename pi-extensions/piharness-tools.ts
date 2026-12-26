@@ -21,6 +21,7 @@ import { registerCheckpoint } from "./checkpoint.ts";
 import { registerFallback } from "./fallback.ts";
 import { registerProject } from "./project.ts";
 import { confirmRisk } from "./permissions.ts";
+import { registerAdaptive } from "./adaptive.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -324,6 +325,7 @@ export default function (pi: ExtensionAPI) {
   registerActivity(pi, () => loop.status(), directRecovery.checks);
   const guardPlan = registerPlanMode(pi, entry);
   registerProject(pi, guardPlan);
+  const adaptive = registerAdaptive(pi);
   registerFallback(pi, guardPlan);
   const failedTargets = new Map<string, number>();
   const reads = new Map<string, number>();
@@ -340,6 +342,7 @@ export default function (pi: ExtensionAPI) {
   // Narrow the first request, or a bounded sequence of explicit read-only lookups.
   // The provider still decides whether to call a tool. No capabilities are added.
   function preferredLookup(prompt: string) {
+    adaptive.start(prompt);
     stableReads = process.env.PIHARNESS_STABLE_READS !== "0" && prompt.length <= 300 &&
       /只读|\bread[- ]only\b/i.test(prompt) &&
       !/修改|修复|编辑|生成|写|删除|创建|测试|运行|执行|保存|联网|浏览器|资料库|知识库|然后|并且|https?:\/\/|\.(?:pptx|docx|pdf|xlsx|epub)\b|\b(?:also|then|create|delete|edit|fix|write|save|test|browser|execute|web)\b/i.test(prompt);
@@ -369,6 +372,7 @@ export default function (pi: ExtensionAPI) {
   function resetRequest() {
     loop.reset();
     evidence.start();
+    adaptive.start();
     firstLookup = "";
     stableReads = false;
     simpleOverview = briefReady = false;
@@ -478,14 +482,16 @@ export default function (pi: ExtensionAPI) {
     if (!bonsai) return recovery;
     const body = (recovery ?? event.payload) as Record<string, unknown>;
     const template = body?.chat_template_kwargs as Record<string, unknown> | undefined;
-    if (template?.enable_thinking !== true) return recovery;
+    const auto = template?.enable_thinking === false && !loop.limitThinking()
+      ? adaptive.limit(ctx, body, toolCallsThisRequest) : 0;
+    if (template?.enable_thinking !== true && !auto) return recovery;
     // The Bonsai template treats missing effort as xhigh. Pi's smaller
     // budgets should use medium rather than the unsupported low preset.
     const level = pi.getThinkingLevel();
-    if (level === "medium") {
+    if (level === "medium" || auto) {
       // Pi starts a new completion after each tool call. Do not grant a fresh
       // quarter of the output window or replay old reasoning on every turn.
-      const limit = toolCallsThisRequest ? 128 : 384;
+      const limit = auto || (toolCallsThisRequest ? 128 : 384);
       const requested = body.thinking_budget_tokens;
       const budget = typeof requested === "number" && requested >= 0 ? Math.min(requested, limit) : limit;
       const stalled = loop.limitThinking();
