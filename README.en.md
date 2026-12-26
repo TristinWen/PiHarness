@@ -286,6 +286,10 @@ Add `--archive` to archive or `--restore` to restore. Existing destinations are 
 
 Local sessions revisit the goal during extended lookups. Repeated read-only results and consecutive errors prompt a change of approach. If progress stalls, PiHarness temporarily withholds stalled lookups and eventually requests a final account of verified results and blockers. Fresh evidence, successful edits and new user requests reset stagnation tracking. Use `/progress` to check calls, failures, edits and consecutive turns without new evidence.
 
+**Folder overview.** Ask for a brief overview of a project by name. Local Pi can use `project_brief` to select a unique child directory by partial name and sample reports, README files, source and configuration. Short overviews can finish directly from enough evidence. Specify the scope for deeper verification or comparisons. Use `/brief path` to preview the sample.
+
+Sampling skips links, common dependency folders and sensitive filenames. It scans up to 12,000 entries and samples up to 12 files, using the first three pages of PDFs. Sampling and secret detection can miss information. Choose only directories you are willing to share with the model. Use `document_read` for resumable PDF, DOCX, XLSX and text excerpts cached in `.local/content-cache/`.
+
 ### Unity script checks
 
 Choose a Unity project with `Assets` and `ProjectSettings` as the workspace. When local Pi saves a C# script in `Assets` using `edit` or `write`, the tool result includes a quick compile of the affected assembly and the first diagnostics. Run `/unity-check Assets/Shop.cs` manually or omit the path to check the default runtime assembly. Set `PIHARNESS_UNITY_CHECK=0` before launch to disable automatic checks.

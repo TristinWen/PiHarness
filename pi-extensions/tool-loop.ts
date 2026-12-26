@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { TurnEndEvent } from "@earendil-works/pi-coding-agent";
 
 const READ_ONLY = new Set([
-  "ls", "read", "grep", "find", "document_read", "knowledge_search", "unity_index", "session_recall", "webfetch", "websearch",
+  "ls", "read", "grep", "find", "document_read", "knowledge_search", "unity_index", "project_brief", "session_recall", "webfetch", "websearch",
 ]);
 const MAX_PERIOD = 4;
 

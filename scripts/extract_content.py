@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".local" / "content-cache"
-CACHE_FORMAT = b"piharness-content-v3"
+CACHE_FORMAT = b"piharness-content-v4"
 
 
 def ensure(module: str, requirement: str) -> None:
@@ -55,6 +55,15 @@ def load_or_extract(source: Path, key: str) -> tuple[dict, bool]:
     if source.suffix.lower() == ".pdf":
         pages, rendered_pages = extract_pdf(source, key)
         data = {"kind": "pdf", "pages": pages, "renderedPages": rendered_pages}
+    elif source.suffix.lower() in {".docx", ".xlsx"}:
+        from piharness.project_brief import checked_office
+        with source.open("rb") as stream:
+            raw = stream.read((16 << 20) + 1)
+        if len(raw) > 16 << 20:
+            raise ValueError("Office document exceeds the 16 MiB reader limit")
+        parts = [f"[Sheet {i}]\n{text}" if i else text
+                 for i, text in checked_office(raw, source.suffix.lower())]
+        data = {"kind": "office", "text": "\n".join(parts), "renderedPages": []}
     elif source.suffix.lower() in {".txt", ".md", ".json", ".csv", ".js", ".ts", ".py", ".html", ".xml"}:
         raw = source.read_bytes()
         try:
@@ -80,7 +89,7 @@ def page_text(pages: list[str], start_page: int, end_page: int) -> str:
 
 def cache_key(source: Path) -> str:
     digest = hashlib.sha256()
-    digest.update(CACHE_FORMAT)
+    digest.update(CACHE_FORMAT + source.suffix.lower().encode() + b"\0")
     with source.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)

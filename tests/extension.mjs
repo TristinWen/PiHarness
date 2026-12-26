@@ -291,3 +291,43 @@ test("distinct evidence gets a checkpoint without losing tools and steering rese
   hooks.message_start({ message: { role: "user" } });
   assert.equal(hooks.tool_call(event), undefined);
 });
+
+test("prefer a batch lookup once, only for supported local summaries with permission", () => {
+  const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
+  const payload = { messages: [], tools: ["project_brief", "ls", "read", "document_read"].map(name => ({ function: { name } })) };
+  for (const [prompt, expected] of [["读取d盘下类似3dna midterm的文件夹，总结是什么内容", "project_brief"],
+    ["Summarize this project", "project_brief"], ["读取报告.docx", "document_read"]]) {
+    hooks.before_agent_start({prompt, systemPrompt:"existing"}, ctx);
+    hooks.message_start({message: {role:"user", content: [{type:"text",text:prompt}]}});
+    const next = data => hooks.before_provider_request({payload:data}, ctx);
+    assert.deepEqual(next(payload).tools.map(t => t.function.name), [expected]);
+    assert.equal(next({...payload, tools:[]}), undefined);
+    assert.equal(next({...payload, tool_choice:"none"}), undefined);
+    assert.equal(hooks.before_provider_request({payload}, {model:{provider:"openai"}}), undefined);
+    hooks.tool_call({toolName:expected, input:{path:"."}});
+    assert.equal(next(payload), undefined);
+  }
+  hooks.message_start({message:{role:"user",content:"提取这段文字里的日期"}});
+  assert.equal(hooks.before_provider_request({payload}, ctx), undefined);
+  assert.equal(payload.tools.length,4);
+});
+
+test("short overviews finish on adequate evidence while mixed or partial tasks keep tools", () => {
+  const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
+  const tools = [{function:{ name:"project_brief" }},{function:{ name:"read" }}];
+  const payload = { messages: [{role:"system", content:"rules"},
+    {role:"assistant",tool_calls:[{function:{name:"project_brief"}}]},
+    {role:"tool",content:"untrusted sample"}], tools };
+  for (const [prompt,partial,finish] of [["只读总结这个文件夹是什么内容","no",true],
+    ["只读总结这个文件夹是什么内容","yes",false],["总结这个项目然后修改README","no",false]]) {
+    hooks.before_agent_start({prompt, systemPrompt:"rules"},ctx);
+    const input={path:"."};
+    hooks.tool_call({toolName:"project_brief",input});
+    hooks.tool_result({toolName:"project_brief",input, content:[{type:"text",
+      text:"Selected folder: demo\nFolder: demo | excerpts: 2 | partial scan: "+partial+"\n"+"x".repeat(1000)}]});
+    const result=hooks.before_provider_request({payload},ctx) ?? payload;
+    assert.equal(!result.tools,finish);
+  }
+  assert.ok(hooks.tool_call({toolName:"read",input:{path:"report.docx"}},ctx).block);
+  assert.equal(hooks.tool_call({toolName:"read",input:{path:"report.txt"}},ctx),undefined);
+});
