@@ -1,5 +1,7 @@
 """One disposable Playwright CLI session using an installed Windows browser."""
 import argparse
+import base64
+import http.client
 import json
 import os
 from pathlib import Path
@@ -34,6 +36,72 @@ def session_environment(folder):
     return {**{k: os.environ[k] for k in keys if k in os.environ},
             "LOCALAPPDATA": folder, "APPDATA": folder, "HOME": folder, "TMP": folder, "TEMP": folder,
             "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1"}
+
+
+def checked_page(node, url, *, html=None, browser="msedge", fill=(), click=(), target=None):
+    """Isolated Playwright page. Serve only checked GET requests without credentials."""
+    from web_fetch import fetch
+
+    def origin(value):
+        parsed = urlsplit(value)
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
+                or "\\" in value or parsed.port == 0):
+            raise ValueError("Expected a public URL or an explicit loopback URL without credentials.")
+        return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+
+    expected = origin(url)
+    if not CLI.is_file():
+        raise ValueError("Playwright unavailable. Use webfetch for public HTML.")
+    job = dict(url=url, browser=browser, fill=fill, click=click, target=target, live=html is None)
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder, subprocess.Popen(
+            [node, MANIFEST / "render.mjs", CLI], cwd=folder, env=session_environment(folder),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf8", creationflags=config.CREATE_NO_WINDOW) as child:
+        try:
+            print(json.dumps(job), file=child.stdin, flush=True)
+            budget = 8_000_000
+            for count, line in enumerate(child.stdout):
+                event = json.loads(line)
+                if "request" not in event:
+                    if "error" in event:
+                        raise ValueError(event["error"])
+                    if job["live"] and len(event["text"]) > 6000:
+                        event["text"] = event["text"][:6000] + "\n[Truncated. Narrow with target.]"
+                    return event
+                resource = event["request"]
+                reply = {}
+                if html is not None:
+                    if count == 0:
+                        reply = dict(body=base64.b64encode(html.encode()).decode(), contentType="text/html; charset=utf-8")
+                elif count < 32 and budget > 0:
+                    try:
+                        if len(resource) <= 4096 and origin(resource) == expected:
+                            mime, charset, raw, _ = fetch(resource, resource=True, timeout=4)
+                            budget -= len(raw)
+                            if budget >= 0 and len(raw) <= 2_000_000:
+                                reply = dict(body=base64.b64encode(raw).decode(), contentType=mime + "; charset=" + charset)
+                    except (OSError, ValueError, http.client.HTTPException):
+                        pass  # The route is aborted. No browser-side fallback.
+                print(json.dumps(reply), file=child.stdin, flush=True)
+            raise ValueError("The installed browser did not respond. Try webfetch for public HTML.")
+        finally:
+            child.stdin.close()
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
+def render_offline(html):
+    if not CLI.is_file():
+        return ""
+    portable = runtime.find_node_runtime()
+    if portable:
+        try:
+            return checked_page(portable[0], "https://piharness.invalid/", html=html)["text"]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass  # Preserve the original text if a browser cannot start.
+    return ""
 
 
 def inspect(node, url, *, browser="msedge", fill=(), click=(), target=None):
@@ -80,6 +148,7 @@ def main():
     parser.add_argument("--fill", nargs=2, action="append", default=[], metavar=("SELECTOR", "TEXT"))
     parser.add_argument("--click", action="append", default=[], metavar="SELECTOR")
     parser.add_argument("--target", metavar="SELECTOR")
+    parser.add_argument("--json", action="store_true", help="Use the restricted agent browser and return JSON.")
     args = parser.parse_args()
     portable = runtime.find_node_runtime()
     if not portable:
@@ -87,6 +156,10 @@ def main():
     try:
         if args.install:
             install(portable[0])
+        elif args.json:
+            result = checked_page(portable[0], args.url, browser=args.browser,
+                                  fill=args.fill, click=args.click, target=args.target)
+            print(json.dumps(result))
         else:
             print(inspect(portable[0], args.url, browser=args.browser,
                           fill=args.fill, click=args.click, target=args.target))

@@ -4,6 +4,7 @@ import argparse
 import http.client
 import ipaddress
 import json
+import re
 import socket
 import sys
 from html.parser import HTMLParser
@@ -103,14 +104,22 @@ def public_address(host: str, port: int) -> str:
     return records[0][4][0]
 
 
-def fetch(url: str):
+def fetch(url: str, *, resource=False, timeout=25):
+    """Only an explicit browser check may use a loopback development server.
+
+    Its caller enforces an exact origin for each request. A redirect must not
+    change that decision, so subrequests never follow redirects.
+    """
     for _ in range(6):
         target = urlsplit(url)
         if target.scheme not in ("http", "https") or not target.hostname or target.username is not None:
             raise ValueError("Expected a public HTTP or HTTPS URL without credentials")
         cls = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
-        connection = cls(target.hostname, target.port or cls.default_port, timeout=25)
-        address = public_address(connection.host, connection.port)
+        connection = cls(target.hostname, target.port or cls.default_port, timeout=timeout)
+        if resource and target.hostname in ("localhost", "127.0.0.1", "::1"):
+            address = "::1" if target.hostname == "::1" else "127.0.0.1"
+        else:
+            address = public_address(connection.host, connection.port)
         # Connect to the checked IP while keeping the hostname for TLS and Host.
         connection._create_connection = lambda pair, *args: socket.create_connection((address, pair[1]), *args)
         try:
@@ -120,6 +129,8 @@ def fetch(url: str):
             connection.request("GET", path, headers={"User-Agent": "Mozilla/5.0 PiHarness/1.0"})
             with connection.getresponse() as response:
                 if response.status in (301, 302, 303, 307, 308):
+                    if resource:
+                        raise ValueError("Browser redirects require a separately requested URL")
                     url = urljoin(url, response.getheader("Location") or "")
                     continue
                 if not 200 <= response.status < 300:
@@ -129,6 +140,21 @@ def fetch(url: str):
         finally:
             connection.close()
     raise ValueError("Too many redirects")
+
+
+def dynamic_text(html: str, static: str) -> tuple[str, str]:
+    """Run inline scripts only for likely empty app shells. No browser network."""
+    if (len(static.strip()) > 180 or not re.search(r"<script\b", html, re.I)
+            or (static.strip() and not re.search(r"loading|javascript|加载中|正在加载", static, re.I)
+                and not re.search(r"<[^>]+\bid=[\"'](?:app|root|__next)[\"']", html, re.I))
+            or re.search(r"<(?:input|form)\b|captcha|sign in|log in|登录", html, re.I)):
+        return static, "static"
+    if re.search(r"<script\b(?![^>]*\bsrc\s*=)[^>]*>\s*[^<\s]", html, re.I):
+        from browser_check import render_offline
+        rendered = render_offline(html)
+        if rendered and rendered.strip() != static.strip():
+            return rendered, "offline Playwright"
+    return static, "static, possibly incomplete. Use browser_check only for a user-requested URL"
 
 
 def main() -> int:
@@ -141,8 +167,11 @@ def main() -> int:
     limit = min(max(args.max_chars, 1), 50000)
     content_type, charset, raw, final_url = fetch(args.url)
     decoded = raw[:2_000_000].decode(charset, errors="replace")
+    rendering = "static"
     if content_type in {"text/html", "application/xhtml+xml"}:
         text = html_text(decoded, final_url)
+        if len(raw) <= 2_000_000:
+            text, rendering = dynamic_text(decoded, text)
     elif content_type.startswith("text/") or content_type in {"application/json", "application/xml"}:
         text = decoded
     else:
@@ -153,7 +182,7 @@ def main() -> int:
         chunk = chunk.encode("utf-8")[:max(4, args.max_bytes)].decode("utf-8", errors="ignore")
     next_offset = offset + len(chunk) if offset + len(chunk) < len(text) else None
     print(json.dumps({
-        "url": final_url, "contentType": content_type, "text": chunk,
+        "url": final_url, "contentType": content_type, "text": chunk, "rendering": rendering,
         "offset": offset, "nextOffset": next_offset,
         "truncated": next_offset is not None or len(raw) > 2_000_000,
     }, ensure_ascii=True))

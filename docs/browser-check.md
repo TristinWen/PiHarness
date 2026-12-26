@@ -1,6 +1,12 @@
 # Browser checks on Windows
 
-The [browser-check skill](../pi-skills/browser-check/SKILL.md) uses [Microsoft Playwright CLI](https://github.com/microsoft/playwright-cli) through PowerShell. For `exec_command` select `shell: "powershell"`. Use the skill to verify rendered content, form behavior and controls. For a static source use `webfetch`. No extra provider, browser MCP server or model is needed.
+Ask Pi directly, for example “Check the search form on http://127.0.0.1:3000/ with the sample query demo and verify the result.” The [browser-check skill](../pi-skills/browser-check/SKILL.md) guides tool selection. Both paths reuse Playwright from the [Microsoft Playwright CLI](https://github.com/microsoft/playwright-cli) install. No browser daemon runs between agent requests.
+
+## What the model can do
+
+- `webfetch` starts with static extraction. A sparse JavaScript shell can trigger a temporary offline Edge page with just the downloaded HTML. No external resources are loaded there. The static result remains available if rendering fails.
+- The deferred `browser_check` tool accepts an exact HTTP(S) URL from the current user message, including an explicitly requested loopback development page. It renders a fresh accessibility snapshot. Optional fills and clicks appear in a separate confirmation dialog. An unattended session can only inspect. Keep credentials and private data out of prompts, URLs and arguments.
+- The browser itself stays offline. [Playwright routing](https://playwright.dev/docs/network#handle-requests) supplies checked responses from Python. An explicit check can load the initial page and same-origin scripts, CSS and GET data, up to 32 requests and 8 MB total. Redirects, cross-origin requests, POSTs and login state are excluded. Some pages will be incomplete. Confirm results with the application's own tests when needed.
 
 ## Install once
 
@@ -12,9 +18,9 @@ py -3.11 scripts/browser_check.py --install
 
 This command uses npm ci and the skill's lockfile to install the CLI into `.local/playwright-cli`. Package scripts and browser downloads are disabled. It does not install a global command. Normal browser checks never install packages.
 
-## Run a check
+## Manual CLI for a trusted development site
 
-In Pi, invoke `/skill:browser-check` with the URL and the expected result. Alternatively, with your own development server running, replace the example URL and selectors below.
+No slash command is required for the agent. The following manual CLI examples run a separate, network-enabled session outside the restricted agent tool. Use them only on a trusted site you control.
 
 ```powershell
 py -3.11 -X utf8 scripts/browser_check.py 'http://127.0.0.1:3000/' --target main
@@ -27,9 +33,9 @@ Use stable selectors across calls. The snapshot is evidence to review. The scrip
 
 ## Local verification
 
-The optional integration test serves a temporary page on loopback, fills a field, clicks a button and checks its new label in Edge. Run this in a separate PowerShell session.
+These opt-in tests exercise offline rendering, same-origin script and API loading, blocked requests and the manual CLI against temporary loopback pages. Run them in a separate PowerShell session.
 
 ```powershell
 $env:PIHARNESS_TEST_BROWSER='1'
-py -3.11 -B -m unittest discover -s tests -p test_browser_check.py -v
+py -3.11 -B -m unittest discover -s tests -p 'test_browser*.py' -v
 ```
