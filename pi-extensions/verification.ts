@@ -20,7 +20,7 @@ type Job = { session_id?: number; running?: boolean; exit_code?: number; killed?
 type Run = { id?: number; status: string; revision: number };
 const pending = (run: Run) => run.status === "running" || run.status === "awaiting result";
 
-export const problems = new Set(["syntax failed", "Unity check failed", "review table comparison", "changed since check"]);
+export const problems = new Set(["syntax failed", "recursive wrapper", "Unity check failed", "review table comparison", "changed since check"]);
 export const statuses = new Set([...problems, "syntax passed", "Unity compile passed", "Unity EditMode passed", "table comparison available"]);
 const clean = (s: string) => s.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, 140);
 

@@ -1,4 +1,5 @@
 """Check actual local artifacts without executing their contents."""
+import ast
 import json
 from pathlib import Path
 import sys
@@ -17,6 +18,36 @@ def _unique(pairs):
 
 def _invalid_constant(_):
     raise ValueError("Non-finite JSON number")
+
+
+def _recursive_wrapper(tree):
+    # Only flag a single unconditional forwarding return. Conditional
+    # recursion, decorators, local variables and imported aliases are valid.
+    bindings = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            body = node.body[1:] if ast.get_docstring(node) is not None else node.body
+            call = body[0].value if len(body) == 1 and isinstance(body[0], ast.Return) else None
+            args = node.args
+            params = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+            bindings[node.name] = None
+            if (not node.decorator_list and isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                    and not any(a and a.arg == call.func.id for a in params)):
+                bindings[node.name] = call
+        elif isinstance(node, ast.Assign):
+            target = bindings.get(node.value.id) if isinstance(node.value, ast.Name) else None
+            for name in node.targets:
+                if isinstance(name, ast.Name):
+                    bindings[name.id] = target
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for item in node.names:
+                bindings.pop(item.asname or item.name.split(".")[0], None)
+        elif isinstance(node, (ast.ClassDef, ast.AsyncFunctionDef)):
+            bindings.pop(node.name, None)
+    for name, call in bindings.items():
+        if call and bindings.get(call.func.id) is call:
+            return (f"Recursive wrapper at line {call.lineno}: {name} calls back into itself via "
+                    f"{call.func.id}. Check rebinding. Re-export the import directly or use a distinct alias.")
 
 
 def verify(source: Path) -> str:
@@ -39,7 +70,11 @@ def verify(source: Path) -> str:
             ET.fromstring(text)
         elif kind == ".py":
             # No imports, evaluation, bytecode cache or project commands.
-            compile(text, source.name, "exec", dont_inherit=True)
+            tree = ast.parse(text, filename=source.name)
+            compile(tree, source.name, "exec", dont_inherit=True)
+            warning = _recursive_wrapper(tree)
+            if warning:
+                return warning
     except UnicodeDecodeError:
         return "Syntax unchecked: expected UTF-8."
     except (SyntaxError, ValueError, ET.ParseError, RecursionError, OverflowError) as error:

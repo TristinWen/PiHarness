@@ -96,6 +96,8 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
         if (!before || before !== version(target)) {
           verification = "changed since check";
           feedback.push("File changed during verification. Check the current version before reporting success.");
+        } else if (syntax && report.startsWith("Recursive wrapper")) {
+          verification = "recursive wrapper";
         } else if (syntax && report.startsWith("Syntax ")) {
           if (report.startsWith("Syntax FAIL")) verification = "syntax failed";
           if (report.startsWith("Syntax PASS")) verification = "syntax passed";
