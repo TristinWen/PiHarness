@@ -18,6 +18,7 @@ type RecordAtSave = FileCheck & { absolute: string; version?: string };
 type Job = { session_id?: number; running?: boolean; exit_code?: number; killed?: boolean;
   signal?: string; failure_message?: string; sessions?: Job[] };
 type Run = { id?: number; status: string; revision: number };
+const pending = (run: Run) => run.status === "running" || run.status === "awaiting result";
 
 export const problems = new Set(["syntax failed", "Unity check failed", "review table comparison", "changed since check"]);
 export const statuses = new Set([...problems, "syntax passed", "Unity compile passed", "Unity EditMode passed", "table comparison available"]);
@@ -48,7 +49,7 @@ function outcome(job: Job, error = false) {
 export class TaskChecks {
   private files = new Map<string, RecordAtSave>();
   private nested = new Map<string, Map<string, FileCheck>>();
-  private tests = new Map<string, Run>();
+  private tests = new Map<string, Run[]>();
   private jobs = new Map<number, Run>();
   private revision = 0;
   private requested = false;
@@ -117,10 +118,12 @@ export class TaskChecks {
     }
     if (toolName === "kill_session" || toolName === "write_stdin") {
       const id = job.session_id ?? input?.session_id;
-      const run = typeof id === "number" && this.jobs.get(id);
-      if (!run || !["running", "awaiting result"].includes(run.status) || isError) return;
+      if (typeof id !== "number") return;
+      const run = this.jobs.get(id);
+      if (!run || isError) return;
       if (toolName === "write_stdin") run.status = outcome(job);
       else if (job.killed) run.status = "cancelled";
+      if (!pending(run)) this.jobs.delete(id);
       return;
     }
     const cmd = input?.cmd ?? input?.command;
@@ -128,8 +131,12 @@ export class TaskChecks {
     const key = createHash("sha256").update(JSON.stringify([cmd, input.workdir, input.shell])).digest("hex");
     const run = { id: job.session_id, status: toolName === "exec_command" ? outcome(job, isError) :
       isError ? "failed" : "passed", revision: this.revision };
-    this.tests.set(key, run);
-    if (typeof run.id === "number") this.jobs.set(run.id, run);
+    // An overlapping invocation is independent. Only replace the last
+    // results once every earlier copy has finished and been collected.
+    const previous = this.tests.get(key);
+    if (previous?.some(pending)) previous.push(run);
+    else this.tests.set(key, [run]);
+    if (typeof run.id === "number" && pending(run)) this.jobs.set(run.id, run);
   }
 
   refresh() {
@@ -146,6 +153,8 @@ export class TaskChecks {
     return run.status === "passed" && run.revision !== this.revision ? "changed since check" : run.status;
   }
 
+  private runs() { return [...this.tests.values()].flat(); }
+
   private problems() {
     return [...this.files.values()].filter(f => problems.has(f.piHarnessCheck ?? ""));
   }
@@ -153,7 +162,7 @@ export class TaskChecks {
   summary() {
     const files = [...this.files.values()];
     const issues = this.problems();
-    const runs = [...this.tests.values()].map(run => this.runStatus(run));
+    const runs = this.runs().map(run => this.runStatus(run));
     const file = (issues[0] ?? files.at(-1))?.piHarnessCheck;
     const test = runs.find(s => s !== "passed") ?? runs[0];
     return [file && file + (issues.length > 1 ? " +" + (issues.length - 1) : ""), test && "Tests " + test].filter(Boolean).join(" · ");
@@ -162,7 +171,7 @@ export class TaskChecks {
   lines() {
     this.refresh();
     const names = [...this.files.values()].map(f => clean(f.path) + " · " + (f.piHarnessCheck ?? "unverified"));
-    for (const run of this.tests.values()) names.push("Tests" + (run.id == null ? "" : " #" + run.id) + " · " + this.runStatus(run));
+    for (const run of this.runs()) names.push("Tests" + (run.id == null ? "" : " #" + run.id) + " · " + this.runStatus(run));
     return names;
   }
 
@@ -178,7 +187,7 @@ export class TaskChecks {
         ". Verify the current files and resolve reported issues within scope. Report unresolved items accurately.");
     }
     if (this.requested) {
-      const runs = [...this.tests.values()];
+      const runs = this.runs();
       const unfinished = runs.find(r => this.runStatus(r) !== "passed");
       const unity = [...this.files.values()].some(f => f.piHarnessCheck === "Unity EditMode passed");
       if (unfinished || (!runs.length && !unity)) {

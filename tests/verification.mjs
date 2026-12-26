@@ -90,6 +90,37 @@ test("background results need collection; same-suite reruns clear only their own
   assert.match(settle(), /Requested tests changed since check/);
 });
 
+test("overlapping copies of the same suite keep both outcomes until a later retry", t => {
+  for (const first of [12, 13]) {
+    const { checks, tool } = fixture(t, "Run the tests");
+    const start = id => tool("exec_command", { cmd: "npm test" }, { session_id: id, running: true });
+    const finish = (id, exit_code) => tool("write_stdin", { session_id: id }, { running: false, exit_code });
+    start(12);
+    start(13);
+    finish(first, 0);
+    const other = first === 12 ? 13 : 12;
+    assert.equal(checks.lines().length, 2);
+    assert.ok(checks.review().includes("running #" + other));
+    finish(other, 1);
+    assert.ok(checks.review().includes("failed #" + other));
+    start(14);
+    finish(14, 0);
+    assert.deepEqual(checks.lines(), ["Tests #14 · passed"]);
+    assert.equal(checks.review(), "");
+  }
+});
+
+test("a new foreground success cannot mask an uncollected background result", t => {
+  const { checks, tool } = fixture(t, "Run all tests");
+  const input = { cmd: "node --test" };
+  tool("exec_command", input, { session_id: 5, running: true });
+  checks.wake({ sessions: [{ sessionId: 5 }] });
+  tool("exec_command", input, { running: false, exit_code: 0 });
+  assert.match(checks.review(), /awaiting result #5/);
+  tool("write_stdin", { session_id: 5 }, { running: false, exit_code: 0 });
+  assert.equal(checks.review(), "");
+});
+
 test("explicit test requests distinguish unfinished, cancelled, unverified and waived work", t => {
   const { checks, user, settle, tool } = fixture(t, "Run all tests");
   tool("exec_command", { cmd: "npm test" }, { running: true, session_id: 42 });
