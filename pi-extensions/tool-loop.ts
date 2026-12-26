@@ -1,10 +1,36 @@
 import { createHash } from "node:crypto";
-import type { TurnEndEvent } from "@earendil-works/pi-coding-agent";
+import type { ContextEvent, TurnEndEvent } from "@earendil-works/pi-coding-agent";
 
 const READ_ONLY = new Set([
   "ls", "read", "grep", "find", "document_read", "knowledge_search", "unity_index", "project_brief", "repo_map", "session_recall", "webfetch", "websearch",
 ]);
 const MAX_PERIOD = 4;
+
+// Project the latest identical large lookup once, without changing Pi's session
+// entries, message IDs, images, or the input/result pairs used for compaction.
+export function compactLookups(messages: ContextEvent["messages"]) {
+  const seen = new Set<string>();
+  let projected: typeof messages | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role === "user" || message.role === "compactionSummary") break;
+    if (message.role !== "toolResult") continue;
+    if (!READ_ONLY.has(message.toolName)) break;
+    if (message.isError || message.content.length !== 1) continue;
+    const part = message.content[0];
+    if (part.type !== "text" || part.text.length < 1024) continue;
+    const key = message.toolName + "\0" + part.text;
+    if (!seen.has(key)) {
+      seen.add(key);
+      continue;
+    }
+    projected ??= [...messages];
+    projected[i] = { ...message, content: [{
+      type: "text", text: "Identical output appears in a later " + message.toolName + " result below.",
+    }] };
+  }
+  if (projected) return { messages: projected };
+}
 
 // This list only classifies observations. It never grants permissions or
 // executes a command. Pipelines and compound shell actions remain opaque.

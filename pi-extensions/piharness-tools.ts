@@ -9,7 +9,7 @@ import { redactHistory, registerHandoff } from "./handoff.ts";
 import { projectRoot, registerUnity, unityBridge } from "./unity.ts";
 import { hostQuestion, registerPiVersion, runtimeHint } from "./pi-version.ts";
 import { registerFileChecks } from "./file-checks.ts";
-import { ToolLoop } from "./tool-loop.ts";
+import { ToolLoop, compactLookups } from "./tool-loop.ts";
 import { registerRecovery } from "./recovery.ts";
 import { Evidence } from "./evidence.ts";
 import { installWriteGuard } from "./write.ts";
@@ -255,6 +255,9 @@ const sessionRecall = defineTool({
 });
 
 export default function (pi: ExtensionAPI) {
+  pi.on("context", (event, ctx) => {
+    if (ctx.model?.provider === "piharness") return compactLookups(event.messages);
+  });
   registerHandoff(pi, ROOT);
   registerFileChecks(pi, python);
   registerUnity(pi, ROOT);
