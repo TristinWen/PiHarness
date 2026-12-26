@@ -23,6 +23,7 @@ import { registerProject } from "./project.ts";
 import { confirmRisk } from "./permissions.ts";
 import { registerAdaptive } from "./adaptive.ts";
 import { hostTools } from "./host.ts";
+import { experience } from "./experience.ts";
 import { unityConnection } from "./unity-connect.ts";
 import { localMcp } from "./local-mcp.ts";
 import { windowsCommand } from "./windows.ts";
@@ -424,6 +425,8 @@ export default function (pi: ExtensionAPI) {
     ];
     if (/[^\x00-\x7f]/.test(event.prompt ?? ""))
       policy.push("Normalize the intent internally in English for tool selection. Preserve literal paths, names, numbers, quoted text and negations. Answer in the user's language unless instructed otherwise.");
+    const hint = experience(ctx, event.prompt ?? "");
+    if (hint && !noShell) policy.push(hint);
     const active = pi.getActiveTools?.() ?? [];
     if (noShell) policy.push("The user forbids command execution. Do not search for command tools. Verify edits using read, reason through the example manually, and explicitly report that runtime verification was skipped.");
     if (offline) {
