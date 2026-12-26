@@ -8,7 +8,8 @@ PiHarness   |   Quick start for Windows x64
    Downloads: https://github.com/PrismML-Eng/llama.cpp/releases
 4. Put a GGUF model in models\source. Add a matching mmproj file for images.
 5. Double-click control_center.bat to open the desktop control center.
-   Click English in the sidebar. Use Language EN → ZH to return to Chinese.
+   Switch languages with the button at the bottom of the sidebar.
+   Click Set default to pin a model. You can launch other models without changing this default.
    Choose your model and interface, then click Start session.
 6. For a terminal menu, run start.bat. The first Pi launch may download dependencies.
    Llama CLI runs without Pi. Run diagnose.bat to check the installation.

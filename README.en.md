@@ -9,7 +9,7 @@
 
 PiHarness brings model selection, vision projectors, Pi Agent and llama.cpp into one desktop control center. Use the same model in a terminal or browser, or search your documents without loading a model. **Local inference needs no cloud API key.**
 
-![PiHarness Launch page with Ornith running at 8,192 tokens and live GPU and system memory usage](docs/screenshots/en/launch.png)
+![Control Center with Bonsai 2.5 27B selected as the 64K default and shortcuts to Bonsai 2 and Ornith](docs/screenshots/en/launch.png)
 
 [First launch](#first-launch) · [Ask your library](#ask-your-library) · [Benchmarks](#benchmarks) · [Troubleshooting](#troubleshooting) · [Workspaces and data](#workspaces-and-data)
 
@@ -55,9 +55,13 @@ Bonsai 2 PTQ1_0 and PQ2_0 require the PrismML runtime. Files with a separate `mm
 
 ### 3. Start a session
 
-1. Double-click `control_center.bat` and select **English** in the sidebar. **Language EN → ZH** switches back to Chinese. PiHarness remembers your language and recent launch settings.
+1. Double-click `control_center.bat`. The language button at the bottom of the sidebar switches between English and Chinese. PiHarness remembers your choice.
 2. On **Launch**, pick the main model. Start with **Off · Text only** and **Balanced · Auto**. Leave the context field blank.
 3. For a first chat, choose **Llama Web** and click **Start session**. Watch the terminal for loading progress. When the browser opens, try “Introduce yourself in one sentence.”
+
+**Set a default.** Select your model, enter a context size and click **Set default**. For a 64K window, enter `65536` if your hardware supports it. Use **Save defaults** to update the settings later. In `start.bat`, press Enter at the model prompt to pick the default.
+
+**Switch for one session.** Select another model and click **Start session**. Control Center remembers the context, profile and vision projector for each model and opens with the default next time. The banner shows your selection. The status below the settings shows the running server. Selecting a model alone leaves the server untouched.
 
 | Task | Interface | Where it runs |
 | --- | --- | --- |
