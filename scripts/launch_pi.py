@@ -10,6 +10,24 @@ from piharness.services import ROOT, cleanup, selected_models, start_selected_se
 from piharness import api as platform
 
 
+BASE_TOOLS = ["read", "powershell", "edit", "write", "grep", "find", "ls"]
+
+
+def native_tools(settings: dict) -> dict:
+    """Migrate only PiHarness defaults. Never expand a user's tool selection."""
+    builtins = platform.PI_DIR / "node_modules/@earendil-works/pi-coding-agent/dist/extensions"
+    tools = settings.get("defaultTools", BASE_TOOLS)
+    if tools in (BASE_TOOLS, BASE_TOOLS + ["codemode"]):
+        tools = BASE_TOOLS + (["codemode"] if (builtins / "codemode/index.js").is_file() else [])
+    obsolete = ["npm:@ygncode/pi-web@beta"]
+    if (builtins / "mcp/index.js").is_file():
+        obsolete.append("npm:pi-mcp-extension")
+    return {
+        "defaultTools": tools,
+        "packages": [p for p in settings.get("packages", []) if p not in obsolete],
+    }
+
+
 def self_update_command() -> list[str]:
     """Pi owns release discovery. Only activation needs our portable installer."""
     return ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -102,12 +120,6 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     }
     if platform.is_bonsai_27b(model):
         sampling_params.update(temperature=0.7, top_p=0.8, presence_penalty=1.5, repeat_penalty=1.0)
-    installed_packages = [
-        package for package in previous_settings.get("packages", [])
-        if package != "npm:@ygncode/pi-web@beta"
-    ]
-    if "npm:pi-mcp-extension" not in installed_packages:
-        installed_packages.append("npm:pi-mcp-extension")
     max_tokens = platform.recommended_max_tokens(model, context_window)
     reserve_tokens = min(context_window // 2, max(4096, max_tokens + 2048))
     keep_recent_tokens = min(4096, max(1, (context_window - reserve_tokens) // 2))
@@ -132,7 +144,6 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         "quietStartup": False,
         "enableInstallTelemetry": False,
         "selfUpdateCommand": self_update_command(),
-        "defaultTools": ["read", "powershell", "edit", "write", "grep", "find", "ls"],
         "sessionDir": str((data / "sessions").resolve()),
         "shellPath": str(git_bash()),
         "compaction": {
@@ -142,7 +153,6 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         },
         "extensions": [str((ROOT / "pi-extensions" / "piharness-tools.ts").resolve())],
         "skills": [str((ROOT / "pi-skills").resolve())],
-        "packages": installed_packages,
     }
     previous_models.setdefault("providers", {}).update(models["providers"])
     for key in ("extensions", "skills"):
@@ -150,12 +160,12 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         if settings[key][0] not in items:
             items = [*items, *settings[key]]
         settings[key] = items
-    merged = settings | previous_settings
+    merged = settings | previous_settings | native_tools(previous_settings)
     for key in ("shellPath", "sessionDir"):
         if isinstance(merged[key], str) and not Path(merged[key]).exists() and Path(merged[key]).is_absolute():
             if key == "shellPath" or Path(merged[key]).parts[-2:] == ("pi-data-bonsai", "sessions"):
                 merged[key] = settings[key]
-    for key in ("defaultProvider", "defaultModel", "extensions", "skills", "packages"):
+    for key in ("defaultProvider", "defaultModel", "extensions", "skills"):
         merged[key] = settings[key]
     previous_compaction = previous_settings.get("compaction", {})
     merged["compaction"] = previous_compaction | settings["compaction"]
@@ -222,10 +232,9 @@ def run_openai() -> int:
         "extensions": [str(ROOT / "pi-extensions" / "piharness-tools.ts")],
         "skills": [str(ROOT / "pi-skills")],
         "selfUpdateCommand": self_update_command(),
-        "defaultTools": ["read", "powershell", "edit", "write", "grep", "find", "ls"],
         "enableInstallTelemetry": False,
     }
-    save_config(data / "settings.json", defaults | settings)
+    save_config(data / "settings.json", defaults | settings | native_tools(settings))
     print(f"[OK] OpenAI / {openai_login.MODEL}  (/model to switch)")
     return run_cli(data, "openai", openai_login.MODEL)
 

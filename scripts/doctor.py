@@ -37,7 +37,7 @@ def inspect() -> int:
         launch_pi.git_bash()
     except RuntimeError as error:
         check("Git Bash", False, str(error))
-    for folder, package, expected in ((platform.PI_DIR, "@earendil-works/pi-coding-agent", "1.11.0"),
+    for folder, package, expected in ((platform.PI_DIR, "@earendil-works/pi-coding-agent", "1.12.0"),
                                       (platform.PI_WEB_DIR, "@agegr/pi-web", "0.25.0")):
         try:
             version = json.loads((folder / "node_modules" / package / "package.json").read_text("utf8"))["version"]

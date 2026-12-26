@@ -386,6 +386,22 @@ class BonsaiConfigurationTests(unittest.TestCase):
                 self.assertEqual(settings["thinkingBudgets"]["high"], budget)
                 self.assertLessEqual(settings["compaction"]["reserveTokens"], ctx // 2)
 
+    def test_native_pi_tools_migrate_only_the_previous_managed_defaults(self) -> None:
+        custom = ["npm:pi-mcp-extension@1.5.0", {"source": "npm:other", "extensions": []}]
+        old = {"defaultTools": launch_pi.BASE_TOOLS, "packages": ["npm:pi-mcp-extension", *custom]}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, "PI_DIR", Path(tmp)):
+            self.assertEqual(launch_pi.native_tools(old), old)
+            for name in ("codemode", "mcp"):
+                folder = Path(tmp) / "node_modules/@earendil-works/pi-coding-agent/dist/extensions" / name
+                folder.mkdir(parents=True)
+                (folder / "index.js").touch()
+            new = launch_pi.native_tools(old)
+            self.assertEqual(new["packages"], custom)
+            self.assertEqual(new["defaultTools"], [*launch_pi.BASE_TOOLS, "codemode"])
+            self.assertEqual(launch_pi.native_tools(new), new)
+            for tools in ([], ["read"], ["-codemode"], ["ls", "grep"]):
+                self.assertEqual(launch_pi.native_tools({"defaultTools": tools})["defaultTools"], tools)
+
     def test_compaction_has_output_and_recovery_headroom(self) -> None:
         model = config.MODELS / "Ternary-Bonsai-2-27B-PTQ1_0.gguf"
         with tempfile.TemporaryDirectory() as temporary:
@@ -409,7 +425,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
             {"minimal": 768, "low": 1536, "medium": 3072, "high": 6144},
         )
         self.assertFalse(settings["hideThinkingBlock"])
-        self.assertIn("npm:pi-mcp-extension", settings["packages"])
+        self.assertNotIn("npm:pi-mcp-extension", settings["packages"])
         self.assertTrue(provider["providers"]["piharness"]["models"][0]["reasoning"])
         self.assertFalse(provider["providers"]["piharness"]["compat"]["supportsReasoningEffort"])
         self.assertEqual(

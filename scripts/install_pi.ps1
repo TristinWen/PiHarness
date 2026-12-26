@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('\A(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}\z')]
-    [string]$PiVersion = '1.11.0'
+    [string]$PiVersion = '1.12.0'
 )
 
 $ErrorActionPreference = 'Stop'
