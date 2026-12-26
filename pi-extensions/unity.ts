@@ -114,7 +114,9 @@ export function registerUnity(pi: ExtensionAPI, home: string, run = unityBridge)
       report = "File saved. Unity quick check unavailable: " + String(err).slice(0, 600);
     }
     const failed = report.startsWith("Unity C# quick check FAIL") || report.includes("\nUnity EditMode FAIL");
+    const status = failed ? "Unity check failed" : report.includes("\nUnity EditMode PASS") ? "Unity EditMode passed"
+      : report.startsWith("Unity C# quick check PASS") ? "Unity compile passed" : undefined;
     return { content: [...event.content, { type: "text" as const, text: report }],
-      ...(failed ? { details: { ...(event.details ?? {}), piHarnessCheck: "Unity check failed" } } : {}) };
+      ...(status ? { details: { ...(event.details ?? {}), piHarnessCheck: status } } : {}) };
   });
 }

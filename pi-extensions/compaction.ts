@@ -12,6 +12,14 @@ export function messageText(content: unknown): string {
     .map(block => block.text).join("\n");
 }
 
+// Persist a small fixed vocabulary, never free-form tool output or diagnostics.
+export function checkedSave(details: unknown, path: string) {
+  const status = (details as {piHarnessCheck?: unknown} | undefined)?.piHarnessCheck;
+  if (typeof status === "string" && ["syntax passed","syntax failed","Unity check failed",
+      "Unity compile passed","Unity EditMode passed","review table comparison","table comparison available"].includes(status))
+    return "At save (" + status + ") " + line(path, 240);
+}
+
 function clip(value: string, size: number): string {
   if (value.length <= size) return value;
   if (size < 2) return size === 1 ? "…" : "";
@@ -146,7 +154,11 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
       const target = writes.get(message.toolCallId);
       writes.delete(message.toolCallId);
       if (message.isError) failures.push(messageText(message.content));
-      else if (target) files.push(target);
+      else if (target) {
+        files.push(target);
+        const note = checkedSave(message.details, target);
+        if (note) progress.push(note);
+      }
     } else if (message.role === "branchSummary") {
       progress.push(message.summary);
     } else if (message.role === "custom" && message.customType === "piharness-handoff") {

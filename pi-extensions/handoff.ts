@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { keyPassages } from "./compaction.ts";
+import { checkedSave, keyPassages } from "./compaction.ts";
 
 // Project only small, plain-text fields. Never serialize a session entry, tool arguments or results.
 function clip(value: string, limit: number): string {
@@ -117,6 +117,8 @@ export function buildHandoff(entries: any[], next: string) {
         remember(failures, call?.path ? tool + " · " + call.path : tool, 5);
       } else if (call && (call.name === "edit" || call.name === "write")) {
         addFile(call.path);
+        const note = checkedSave(message.details, call.path);
+        if (note) addProgress(note);
       }
     }
   }
