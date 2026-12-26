@@ -52,6 +52,8 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
     defaultTools: ["read", "powershell", "edit", "write", "grep", "find", "ls", "codemode", "tool_search"],
     compaction: { enabled: false }, retry: { enabled: false },
   });
+  const liveUnity = process.env.PIHARNESS_TEST_UNITY_MCP === "1";
+  if (liveUnity) settingsManager.setProjectTrusted(true);
   const resourceLoader = new pi.DefaultResourceLoader({
     cwd, agentDir, settingsManager, extensionFactories: builtInExtensions,
     noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
@@ -86,7 +88,7 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
     model: { id: "bonsai-2.5-27b", name: "Offline", provider: "piharness", api: "openai-completions",
       contextWindow: 65536, input: ["text"], reasoning: false, maxTokens: 512 },
   }));
-  await session.bindExtensions({ uiContext: { notify() {}, setStatus() {}, setWidget() {} } });
+  await session.bindExtensions({ uiContext: { confirm:async title=>liveUnity && title==="Start local Unity MCP and connect?", notify() {}, setStatus() {}, setWidget() {} } });
   const active = session.getActiveToolNames();
   for (const name of ["exec_command", "write_stdin", "codemode", "edit", "write"]) assert.ok(active.includes(name), name);
   const call = async (name, args, blocked = false) => {
@@ -102,6 +104,33 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
   assert.ok(active.includes("tool_search"));
   await session.prompt("打开 Unity 并连接 MCP");
   assert.deepEqual(requests.at(-1).tools.map(t=>t.function.name),["unity_connect"]);
+  if(liveUnity){
+    const {createServer}=await import("node:net");
+    const probe=createServer();
+    await new Promise(resolve=>probe.listen(0,"127.0.0.1",resolve));
+    const port=probe.address().port;
+    await new Promise(resolve=>probe.close(resolve));
+    mkdirSync(join(root,".codex"));
+    writeFileSync(join(root,".codex/config.toml"),'[mcp_servers.unityMCP]\nurl="http://127.0.0.1:'+port+'/mcp"');
+    async function instances(){
+      next={name:"unity_connect",arguments:{}};
+      await session.prompt("连接Unity MCP");
+      const msg=session.messages.at(-2);
+      assert.equal(msg.isError,false,msg.content[0].text);
+      return JSON.parse(msg.content[0].text).instances;
+    }
+    assert.deepEqual(await instances(),[]);
+    const socket=new WebSocket("ws://127.0.0.1:"+port+"/hub/plugin");
+    try{
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error("Plugin registration timed out")),5000);
+        socket.onopen=()=>socket.send(JSON.stringify({type:"register",project_name:"PiFixture",project_hash:"123412341234",unity_version:"2022.3.62f3"}));
+        socket.onmessage=e=>{if(JSON.parse(e.data).type==="registered"){clearTimeout(timer);resolve()}};
+        socket.onerror=reject;
+      });
+      assert.match(JSON.stringify(await instances()),/PiFixture/);
+    }finally{socket.close()}
+  }
   assert.ok(!active.includes("webfetch") && !active.includes("document_read"));
   const found = await call("tool_search", { query: "knowledge_search", limit: 1 });
   assert.deepEqual(found.details.loaded, ["knowledge_search"]);
