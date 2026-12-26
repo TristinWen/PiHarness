@@ -38,6 +38,25 @@ test("reserve parallel calls, honor separate limits and avoid failed hosts",()=>
   assert.ok(r.exhausted("websearch"));
   assert.ok(!r.exhausted("read"));
 });
+test("research unknown formats without sending private filenames or constructing search pages",()=>{
+  const r=new Research();
+  r.start("修改工作区的存档");
+  assert.deepEqual(r.narrow({tools:[...payload.tools,{function:{name:"ls"}}]}).tools,[{function:{name:"ls"}}]);
+  r.start("帮我把D盘某软件的存档修改为10个AB");
+  r.observe("project_brief");
+  assert.ok(r.narrow(payload).tools.some(t=>t.function.name==="read"));
+  r.observe("read",true);
+  assert.ok(r.narrow(payload).tools.some(t=>t.function.name==="read"));
+  r.observe("read");
+  assert.deepEqual(r.narrow(payload).tools.map(t=>t.function.name),["websearch"]);
+  assert.ok(r.check("websearch",{query:"file.bin offset"}).block);
+  assert.ok(r.check("webfetch",{url:"https://www.bing.com/search?q=x"}).block);
+  assert.ok(r.check("websearch",{query:"wrong translation"}).block);
+  assert.equal(r.check("websearch",{query:"某软件 AB 是什么"}),undefined);
+  assert.equal(r.check("websearch",{query:"app editor supported fields"}),undefined);
+  r.start("联网查看 https://www.bing.com/search?q=x");
+  assert.equal(r.check("webfetch",{url:"https://www.bing.com/search?q=x"}),undefined);
+});
 test("mixed research inspects local evidence before online lookup and preserves explicit restrictions",()=>{
   const r=new Research();
   const names=()=> (r.narrow(payload)??payload).tools.map(t=>t.function.name);

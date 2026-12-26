@@ -114,14 +114,14 @@ function searchResults(rows: { source: string; text: string }[], bytes: number, 
 
 const websearch = defineTool({
   name: "websearch", label: "Web Search",
-  description: "Free DuckDuckGo web search. Returns at most five short results. Use only for current/external facts, then webfetch the most relevant page.",
+  description: "Search public websites through DDGS, up to five excerpts. Use original names and short public terms. Verify with webfetch on a returned source URL.",
   parameters: Type.Object({
     query: Type.String({ description: "Focused search query" }),
     numResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 5, default: 3 })),
     region: Type.Optional(Type.String({ default: "wt-wt" })),
   }),
   async execute(_id, params, signal, _onUpdate, ctx) {
-    const data = await python("web_search.py", ["--max-results", String(params.numResults ?? 3), "--region", params.region ?? "wt-wt", "--", params.query], signal, 120000);
+    const data = await python("web_search.py", ["--max-results", String(params.numResults ?? 3), "--region", params.region ?? "wt-wt", "--", params.query], signal, 35000);
     const rows = data.results.filter((item: any) => item.url).map((item: any) => ({
       source: `URL: ${item.url}${item.published ? `\nPublished: ${item.published}` : ""}`,
       text: `${item.title}\n${item.snippet}`,

@@ -13,6 +13,11 @@ export function needsReferences(prompt:string){
 export class Research {
   private sources=new Set<string>();
   private missedDiscovery=false;
+  private formatTask=false;
+  private checkedMetadata=false;
+  private workspaceInventory=false;
+  private originalLanguage=false;
+  private explicitUrls=new Set<string>();
   private seen=new Set<string>();
   private failed=new Set<string>();
   private deniedHosts=new Set<string>();
@@ -25,6 +30,7 @@ export class Research {
   start(prompt=""){
     this.sources.clear();
     this.missedDiscovery=false;
+    this.checkedMetadata=false;
     this.seen.clear();
     this.failed.clear();
     this.deniedHosts.clear();
@@ -36,6 +42,10 @@ export class Research {
       webfetch:limit(prompt.match(/(?:最多|至多|只)?(?:读|读取|打开|抓取)\s*(\d+|[一二两三四五六七八九十])\s*(?:次|个)?(?:网页|页面)|(?:at most|up to|only)\s+(\d+)\s+(?:pages|fetches)\b/i)?.slice(1).find(Boolean)),
     };
     this.active=needsReferences(prompt);
+    this.formatTask=this.active && /存档|二进制格式|未知格式|save file|unknown format/i.test(prompt);
+    this.originalLanguage=this.formatTask && /[\u4e00-\u9fff]/.test(prompt) && !/英文搜|用英语|英文查|search in english/i.test(prompt);
+    this.workspaceInventory=this.formatTask && /工作区|当前目录|当前文件夹|workspace|current directory/i.test(prompt);
+    this.explicitUrls=new Set(prompt.match(/https?:\/\/[^\s<>"，。；）]+/gi)??[]);
     this.localFirst=this.active && /本地|当前目录|本机|先读|先看|先检查|结合.{0,15}文件|存档|[a-z]盘|\b(?:local files?|installed version|read first|workspace|save file)\b|\.(?:txt|json|ini|toml|log|md)\b/i.test(prompt) &&
       !/先(?:联网|上网|搜索)|search first/i.test(prompt);
     this.attempted=false;
@@ -50,7 +60,8 @@ export class Research {
     }
   }
   policy(){
-    return "Use websearch for online facts. tool_search only discovers callable tools. " +
+    return (this.formatTask?"For proprietary formats first search the original product name and ambiguous terms in the user's language. Then search for documented editors and supported fields. Never guess offsets. ":"") +
+      "Use websearch for online facts. tool_search only discovers callable tools. " +
       (this.localFirst?"Check local identity and version metadata first. Read small manifests before large or binary files. For unknown formats verify documented support before changing data. ":"") +
       "Keep product names, versions and ambiguous abbreviations verbatim in the first search. Verify their meaning in the original language before translating. Never send private paths, documents or tokens. Check source applicability against local facts.";
   }
@@ -70,8 +81,18 @@ export class Research {
     if(this.exhausted(name))return stop("Research limit reached.");
     const {url,host}=this.page(input);
     const query=String(input.query??"").trim().toLowerCase().replace(/\s+/g," ");
-    if(name==="websearch" && /(?:[a-z]:[\\/]|\\\\|\/(?:home|users)\/|bearer\s+|(?:token|api[_-]?key|password)\s*[:=])/i.test(query))
+    if(name==="websearch" && /(?:\b[a-z]:[\\/]|\\\\|\/(?:home|users)\/|bearer\s+|(?:token|api[_-]?key|password)\s*[:=])/i.test(query))
       return stop("Remove private paths and credentials from the public query.");
+    if(name==="webfetch" && this.active && !this.explicitUrls.has(String(input.url)) &&
+        /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|baidu\.com|yahoo\.com)$/i.test(host) &&
+        /[?&](q|wd|p)=/i.test(url))
+      return {block:true,reason:"Use websearch with public terms, not a constructed search engine URL."};
+    if(this.formatTask && name==="websearch" && /(?:\.(bin|sav)\b|\boffsets?\b|\b[0-9a-f]{24,}\b)/i.test(query))
+      return {block:true,reason:"Use websearch for the public product name, unfamiliar terms and documented editor support. Omit raw offsets, local filenames and hashes."};
+    if(this.originalLanguage && name==="websearch" && !this.counts.websearch && !/[\u4e00-\u9fff]/.test(query)){
+      this.originalLanguage=false;
+      return {block:true,reason:"First verify the original Chinese name and terminology with a Chinese websearch. Keep the user's abbreviations verbatim."};
+    }
     if(name==="webfetch" && (this.failed.has(url)||this.deniedHosts.has(host)))
       return stop("This source was unavailable. Use a different source.");
     const key=name==="websearch" ? JSON.stringify([query,input.region??"wt-wt",input.numResults??3]) :
@@ -81,7 +102,7 @@ export class Research {
     this.counts[name]++;
   }
   result(name:string,input:Record<string,unknown>,error:boolean,text:string){
-    this.observe(name);
+    this.observe(name,error);
     if(name==="tool_search" && this.active && (error||/No matching tools/i.test(text))){
       this.missedDiscovery=true;
       return "No capability matched. This was NOT an internet search. Use websearch for public facts, never infer availability from tool_search.";
@@ -110,12 +131,19 @@ export class Research {
     if(!this.active || this.attempted || !Array.isArray(body.tools) || (body.tool_choice && body.tool_choice!=="auto"))return;
     const tools=body.tools;
     if(!tools.some(t=>t.function?.name==="websearch"))return;
+    if(this.workspaceInventory && this.localFirst && tools.some(t=>t.function?.name==="ls"))
+      return {...body,tools:tools.filter(t=>t.function?.name==="ls")};
     const filtered=tools.filter(t=>t.function?.name!=="tool_search" &&
       (!this.localFirst || !["websearch","webfetch","browser_check"].includes(t.function?.name)));
     if(this.localFirst && !filtered.some(t=>["read","ls","find","host_probe","repo_map"].includes(t.function?.name)))return;
+    if(this.formatTask && this.checkedMetadata && !this.localFirst && !this.counts.websearch && !this.explicitUrls.size){
+      const lookup=filtered.filter(t=>t.function?.name==="websearch");
+      if(lookup.length)return {...body,tools:lookup};
+    }
     if(filtered.length && filtered.length!==tools.length)return {...body,tools:filtered};
   }
-  observe(name:string){
+  observe(name:string,error=false){
+    if(!error && ["read","document_read","host_probe"].includes(name))this.checkedMetadata=true;
     if(["read","ls","find","grep","host_probe","repo_map","project_brief","document_read","exec_command"].includes(name))this.localFirst=false;
     if(name==="websearch" || name==="webfetch")this.attempted=true;
   }
