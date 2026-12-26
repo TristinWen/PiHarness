@@ -14,6 +14,7 @@ import { registerRecovery } from "./recovery.ts";
 import { Evidence } from "./evidence.ts";
 import { installWriteGuard } from "./write.ts";
 import { registerActivity } from "./activity.ts";
+import { registerPlanMode } from "./plan.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -306,6 +307,7 @@ export default function (pi: ExtensionAPI) {
 
   const loop = new ToolLoop();
   registerActivity(pi, () => loop.status());
+  const guardPlan = registerPlanMode(pi, fileURLToPath(import.meta.url));
   const failedTargets = new Map<string, number>();
   const reads = new Map<string, number>();
   const saved = new Set<string>();
@@ -468,6 +470,8 @@ export default function (pi: ExtensionAPI) {
         reason: `This request exceeded ${MAX_TOOL_CALLS_PER_REQUEST} tool calls. Stop the loop, preserve the current files, report completed work and the exact unfinished step, and wait for a new user request.`,
       };
     }
+    const denied = guardPlan(event.toolName);
+    if (denied) return denied;
     blockedWrite = false;
     if (ctx?.model?.provider === "piharness" && event.toolName === "read" &&
         typeof event.input.path === "string" && /\.(?:docx|xlsx|pdf|pptx|epub)$/i.test(event.input.path)) {
