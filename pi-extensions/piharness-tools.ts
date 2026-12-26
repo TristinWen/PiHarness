@@ -440,6 +440,10 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("session_before_compact", (event, ctx) => durableCompaction(event, ctx.model?.contextWindow));
+  pi.on("session_compact", () => {
+    evidence.start();
+    simpleOverview = briefReady = false;
+  });
 
   pi.on("tool_call", (event, ctx) => {
     toolCallsThisRequest++;

@@ -18,6 +18,10 @@ test("a named document wins over words like project but partial and mixed tasks 
     ["只读总结 review.pptx 然后生成文件",false],
     ["Read-only summary of review.pptx and book.epub",false],
     ["只读总结 other.pptx",false],
+    ["只读总结 annual-review.pptx",false],
+    ["只读总结 archive/review.pptx",false],
+    ["只读总结 review.pptx 和 notes.txt",false],
+    ["Read-only summarize review.pptx and README.md",false],
   ]) {
     scope.start(prompt);
     assert.equal(scope.namedDocument,true);
@@ -36,9 +40,9 @@ test("a named document wins over words like project but partial and mixed tasks 
 
 test("only a complete read-only source map and all full reads can finish a small review", () => {
   const scope = new Evidence();
-  const exercise = files => {
-    scope.start("只读分析项目代码结构，找出 run 入口如何计算");
-    scope.observe("repo_map",{}, {sourceFiles:files},".","repo_map","");
+  const exercise = (files, path=".", extra="") => {
+    scope.start("只读分析当前项目代码结构，找出 run 入口如何计算" + extra);
+    scope.observe("repo_map",{path}, {sourceFiles:files},".","repo_map","");
     const read = (path, info={}, details={}, text="complete") =>
       scope.observe("read",{path,...info},details,".","repo_map",text);
     read("app.py");
@@ -55,8 +59,13 @@ test("only a complete read-only source map and all full reads can finish a small
     return answer;
   };
   assert.equal(exercise([]),undefined);
-  const answer = exercise([resolve("app.py"),resolve("ledger.py")]);
+  const files = [resolve("app.py"),resolve("ledger.py")];
+  assert.equal(exercise(files,"subdirectory"),undefined);
+  assert.equal(exercise(files,".","，结合 README"),undefined);
+  const answer = exercise(files);
   assert.ok(!answer.tools);
   assert.equal(answer.messages.length,2);
   assert.match(answer.messages.at(-1).content,/read result/);
+  scope.observe("repo_map",{path:"."},{sourceFiles:[]},".","repo_map","");
+  assert.equal(scope.answer(request("read"),false),undefined);
 });
