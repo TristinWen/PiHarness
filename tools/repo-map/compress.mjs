@@ -12,7 +12,8 @@ const results = [];
 for (const file of input) {
   if (blocked.has(file.path)) continue;
   const summary = await parseFile(file.content, file.path, config);
-  // Never fall back to raw source when a grammar is missing or parsing fails.
-  if (summary) results.push([file.path, summary.replaceAll("\n⋮----\n", "\n").slice(0, 4000)]);
+  // A safe file lacking a grammar gets a path only. A blocked file has no entry.
+  const excerpt = summary?.replaceAll("\n⋮----\n", "\n").slice(0, 4000).toWellFormed() ?? "";
+  results.push([file.path, excerpt]);
 }
 process.stdout.write(JSON.stringify(results));

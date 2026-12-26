@@ -28,13 +28,16 @@ class RepoMapTests(unittest.TestCase):
         self.put("node_modules/lib/index.js")
         self.put("secrets.ts")
         self.put("repomix.config.ts")
+        os.link(self.put("../external.py"), self.root / "aliased.py")
         with patch.object(repo_map, "_parser", return_value=None), \
                 patch.object(repo_map, "_snapshots", side_effect=AssertionError), \
                 patch.object(repo_map, "_compress", side_effect=AssertionError):
             result = repo_map.repo_map(self.root)
         self.assertEqual(result["engine"], "paths")
+        self.assertEqual(result["sourceFiles"], [])
+        self.assertIn("partial scan: True", result["evidence"])
         self.assertIn("src/target.py", result["evidence"])
-        for hidden in ("MUST_NOT_READ", "index.js", "secrets.ts", "repomix.config.ts"):
+        for hidden in ("MUST_NOT_READ", "index.js", "secrets.ts", "repomix.config.ts", "aliased.py"):
             self.assertNotIn(hidden, result["evidence"])
 
     @unittest.skipUnless(shutil.which("git"), "Git required")
@@ -45,10 +48,11 @@ class RepoMapTests(unittest.TestCase):
         self.put("src/private.ts")
         self.put("src/public.ts")
         with patch.object(repo_map, "_parser", return_value="node"), \
-                patch.object(repo_map, "_compress", return_value={}) as compress:
+                patch.object(repo_map, "_compress", return_value={"src/public.ts": ""}) as compress:
             output = repo_map.repo_map(self.root)
         self.assertEqual([f["path"] for f in compress.call_args.args[1]], ["src/public.ts"])
         self.assertNotIn("private.ts", output["evidence"])
+        self.assertIn("src/public.ts", output["evidence"])
 
     def test_input_output_and_failure_limits(self):
         for index in range(68):
@@ -68,7 +72,26 @@ class RepoMapTests(unittest.TestCase):
         self.assertLessEqual(len(result["evidence"].encode()), 499)
         self.assertEqual(result["engine"], "paths")
         self.assertEqual(result["sourceFiles"], [])
-        self.assertNotIn("must not send", result["evidence"])
+        for hidden in ("must not send", "a.py", "b.ts", "c.ts", "d.py"):
+            self.assertNotIn(hidden, result["evidence"])
+
+    def test_only_small_complete_checked_inventory_can_end_a_review(self):
+        app = self.put("app.py", "class App: pass")
+        extra = self.put("report.ts", "export function show() {}")
+        parsed = {"app.py": "class App", "report.ts": ""}
+        with patch.object(repo_map, "_parser", return_value="node"), \
+                patch.object(repo_map, "_compress", return_value=parsed):
+            result = repo_map.repo_map(self.root)
+            self.assertCountEqual(result["sourceFiles"], [str(app), str(extra)])
+            self.assertEqual(repo_map.repo_map(self.root, max_bytes=64)["sourceFiles"], [])
+            self.put("sensitive.py", "password = 'must not send'")
+            self.put("denied.ts")
+            result = repo_map.repo_map(self.root)
+        self.assertEqual(result["sourceFiles"], [])
+        self.assertIn("app.py", result["evidence"])
+        self.assertIn("report.ts", result["evidence"])
+        for hidden in ("sensitive.py", "denied.ts", "must not send"):
+            self.assertNotIn(hidden, result["evidence"])
 
     def test_query_prioritizes_symbol_and_keeps_context_bounded(self):
         self.put("a.py")
@@ -97,7 +120,8 @@ class RepoMapTests(unittest.TestCase):
         self.assertEqual(result["engine"], "repomix")
         for symbol in ("class Engine", "def start", "function buy", "class Shop"):
             self.assertIn(symbol, result["evidence"])
-        for hidden in ("NeverExpose", "RAW_BODY", webhook):
+        self.assertEqual(result["sourceFiles"], [])
+        for hidden in ("NeverExpose", "RAW_BODY", "blocked.py", webhook):
             self.assertNotIn(hidden, result["evidence"])
         self.assertEqual(before, set(self.root.rglob("*")))
 
