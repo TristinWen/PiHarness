@@ -33,6 +33,10 @@ export function registerRecovery(pi: ExtensionAPI, readReview?: () => string | u
   let continued = false;
   let direct = false;
   const task = new TaskChecks();
+  pi.on("tool_call", (event, ctx) => {
+    if (ctx.model?.provider === "piharness") task.begin(event);
+  });
+  pi.on("tool_execution_end", event => task.end(event.toolCallId));
   // Only the enclosing codemode result reaches the transcript. Preserve a
   // nested check even if the script prints nothing or throws after saving.
   const checks = new Map<string, string>();

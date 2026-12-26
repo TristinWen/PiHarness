@@ -121,6 +121,43 @@ test("a new foreground success cannot mask an uncollected background result", t 
   assert.equal(checks.review(), "");
 });
 
+test("test coverage starts after prior manual edits and expires on changes during or after the run", t => {
+  for (const when of ["before", "during", "after"]) {
+    const { ctx, checks, save, tool, hooks } = fixture(t, "Run all tests");
+    save("src.ts");
+    const change = () => writeFileSync(join(ctx.cwd, "src.ts"), "export const x = 42;");
+    const call = { toolName: "exec_command", input: { cmd: "npm test" }, toolCallId: "batch/1", parentToolCallId: "batch" };
+    if (when === "before") change();
+    hooks.tool_call(call, ctx);
+    if (when === "during") change();
+    tool(call.toolName, call.input, { exit_code: 0 }, call);
+    if (when === "after") change();
+    assert.equal(checks.lines().at(-1), when === "before" ? "Tests · passed" : "Tests · changed since check");
+  }
+});
+
+test("foreground tests retain their launch revision and overlapping runs; denied calls never count", t => {
+  const { ctx, checks, save, tool, hooks } = fixture(t, "Run all tests");
+  const start = toolCallId => hooks.tool_call({ toolName: "powershell", input: { command: "dotnet test" }, toolCallId }, ctx);
+  const finish = (toolCallId, isError = false) =>
+    tool("powershell", { command: "dotnet test" }, {}, { toolCallId, isError });
+  start("deny");
+  hooks.tool_execution_end({ toolCallId: "deny", isError: true }, ctx);
+  assert.deepEqual(checks.lines(), []);
+  start("first");
+  start("second");
+  finish("first", true);
+  finish("second");
+  assert.match(checks.review(), /tests failed/);
+  start("retry");
+  save("during.ts");
+  finish("retry");
+  assert.match(checks.review(), /changed since check/);
+  start("final");
+  finish("final");
+  assert.equal(checks.review(), "");
+});
+
 test("explicit test requests distinguish unfinished, cancelled, unverified and waived work", t => {
   const { checks, user, settle, tool } = fixture(t, "Run all tests");
   tool("exec_command", { cmd: "npm test" }, { running: true, session_id: 42 });

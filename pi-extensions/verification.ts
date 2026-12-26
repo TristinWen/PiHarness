@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import path from "node:path";
-import type { ToolResultEvent } from "@earendil-works/pi-coding-agent";
+import type { ToolCallEvent, ToolResultEvent } from "@earendil-works/pi-coding-agent";
 import { failedCall } from "./tool-loop.ts";
 
 // Compare inexpensive file identities, never a copy of the user's content.
@@ -38,6 +38,12 @@ function testCommand(cmd: unknown) {
     (/^(?:dotnet|cargo|go|make|mvn|gradle|npm|pnpm|yarn|bun)$/.test(exe) && /^(?:run\s+)?test(?:\s|:|$)/.test(args));
 }
 
+function testKey(input: Record<string, unknown>) {
+  const cmd = input?.cmd ?? input?.command;
+  if (testCommand(cmd))
+    return createHash("sha256").update(JSON.stringify([cmd, input.workdir, input.shell])).digest("hex");
+}
+
 function outcome(job: Job, error = false) {
   if (failedCall({ toolName: "exec_command", isError: error, details: job })) return "failed";
   if (job.running) return "running";
@@ -50,6 +56,7 @@ export class TaskChecks {
   private files = new Map<string, RecordAtSave>();
   private nested = new Map<string, Map<string, FileCheck>>();
   private tests = new Map<string, Run[]>();
+  private starts = new Map<string, { revision: number; replace?: Run[] }>();
   private jobs = new Map<number, Run>();
   private revision = 0;
   private requested = false;
@@ -59,10 +66,24 @@ export class TaskChecks {
     this.nested.clear();
     this.jobs.clear();
     this.tests.clear();
+    this.starts.clear();
     this.revision = 0;
     this.requested = /(?:运行|执行|跑|全面|完成|进行)(?:一次|一遍|一下|所有|全量|全部|相关|单元|集成|回归|自动化)*测试|\b(?:run|execute)\s+(?:[\w-]+\s+){0,3}tests?\b/i.test(prompt)
       && !/(?:不|无需|跳过|别|禁止|后台)[^。！？，,\n]{0,12}测试|\b(?:skip|without|avoid|background|do not|don't|never|no)\b(?:\s+[\w-]+){0,4}\s+tests?\b/i.test(prompt);
   }
+
+  // Read metadata only. Authorization can still block a tool call. Don't
+  // record a run or supersede an earlier failure until Pi returns a result.
+  begin(event: ToolCallEvent) {
+    if (!["exec_command", "bash", "powershell"].includes(event.toolName)) return;
+    const key = testKey(event.input);
+    if (!key) return;
+    this.refresh();
+    const prior = this.tests.get(key);
+    this.starts.set(event.toolCallId, { revision: this.revision, replace: prior?.some(pending) ? undefined : prior });
+  }
+
+  end(id: string) { this.starts.delete(id); }
 
   observe(event: ToolResultEvent, cwd: string) {
     const { toolName, input, parentToolCallId, toolCallId } = event;
@@ -126,15 +147,16 @@ export class TaskChecks {
       if (!pending(run)) this.jobs.delete(id);
       return;
     }
-    const cmd = input?.cmd ?? input?.command;
-    if (!testCommand(cmd)) return;
-    const key = createHash("sha256").update(JSON.stringify([cmd, input.workdir, input.shell])).digest("hex");
+    const key = testKey(input);
+    if (!key) return;
+    const start = this.starts.get(event.toolCallId);
+    this.starts.delete(event.toolCallId);
     const run = { id: job.session_id, status: toolName === "exec_command" ? outcome(job, isError) :
-      isError ? "failed" : "passed", revision: this.revision };
+      isError ? "failed" : "passed", revision: start?.revision ?? this.revision };
     // An overlapping invocation is independent. Only replace the last
     // results once every earlier copy has finished and been collected.
     const previous = this.tests.get(key);
-    if (previous?.some(pending)) previous.push(run);
+    if (previous && (start ? start.replace !== previous : previous.some(pending))) previous.push(run);
     else this.tests.set(key, [run]);
     if (typeof run.id === "number" && pending(run)) this.jobs.set(run.id, run);
   }
