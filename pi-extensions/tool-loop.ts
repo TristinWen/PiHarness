@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ContextEvent, TurnEndEvent } from "@earendil-works/pi-coding-agent";
+import type { ContextEvent, ToolResultEvent, TurnEndEvent } from "@earendil-works/pi-coding-agent";
 
 const READ_ONLY = new Set([
   "ls", "read", "grep", "find", "document_read", "knowledge_search", "unity_index", "project_brief", "repo_map", "session_recall", "webfetch", "websearch",
@@ -32,48 +32,110 @@ export function compactLookups(messages: ContextEvent["messages"]) {
   if (projected) return { messages: projected };
 }
 
-// This list only classifies observations. It never grants permissions or
-// executes a command. Pipelines and compound shell actions remain opaque.
+// This only classifies observations, never permissions. All pipeline stages
+// and statements must be simple lookups. Leave scripts and redirects opaque.
 function inspecting(name: string, command: unknown) {
   if (READ_ONLY.has(name)) return true;
-  if (typeof command !== "string" || /[;|&<>$`\r\n(){}]/.test(command)) return false;
-  if (name === "powershell") return /^\s*(?:Get-(?:Item|Content|ChildItem|Location|Command|FileHash|Process)|Test-Path|Resolve-Path|Select-String|where\.exe)(?:\s|$)/i.test(command);
-  return name === "bash" && /^\s*(?:pwd|ls|cat|head|tail|which|wc)(?:\s|$)/.test(command);
+  if (!["powershell", "bash", "exec_command"].includes(name) ||
+      typeof command !== "string" || /[&<>$`#(){}]/.test(command)) return false;
+  const stages = command.trim().split(/[;|\r\n]+/).map(stage => stage.trim());
+  return stages.every(stage =>
+    (name !== "bash" && /^(?:Get-(?:Item|Content|ChildItem|Location|Command|FileHash|Process)|Test-Path|Resolve-Path|Select-(?:String|Object)|Sort-Object|Measure-Object|Format-(?:List|Table)|Out-String|where\.exe)(?:\s|$)/i.test(stage)) ||
+    (name !== "powershell" && /^(?:pwd|ls|cat|head|tail|which|wc)(?:\s|$)/.test(stage)));
 }
 
+type Job = {
+  running?: boolean; status?: string; output?: string; output_bytes_total?: number;
+  session_id?: number; exit_code?: number; signal?: string; failure_message?: string;
+  wake_armed?: boolean; found?: boolean; killed?: boolean; output_replayed?: boolean; sessions?: Job[];
+};
+type Result = Pick<ToolResultEvent, "toolName" | "isError" | "content" | "details">;
+
+// pi-shell-jobs can return a successful tool invocation with a failed process.
+function failedCall({ toolName, isError, details }: Result) {
+  if (isError) return true;
+  const job = details as Job | undefined;
+  if (toolName === "exec_command" || toolName === "write_stdin")
+    return !!job?.failure_message || !!job?.signal || (job?.exit_code != null && job.exit_code !== 0);
+  return (toolName === "kill_session" || toolName === "set_on_exit") &&
+    (job?.found === false || job?.killed === false || job?.status === "too_late");
+}
+
+// Its chunk ids, clocks, log paths and supervision timers change on every poll.
+function observation(name: string, input: Record<string, unknown>, result: Result) {
+  const job = result.details as Job | undefined;
+  const failed = failedCall(result);
+  let output: string | undefined;
+  let poll = false;
+  if (name === "exec_command" || name === "write_stdin") {
+    output = job?.output;
+    if (!failed && name === "write_stdin") {
+      // Input, completion and attached waits all legitimately affect progress.
+      if (input.chars || input.chars_b64 || input.end_stdin) return;
+      if (job?.running && input.yield_time_ms === 0) {
+        poll = true;
+        output = JSON.stringify([job.output_bytes_total, output]);
+      } else if (!job?.output_replayed) return;
+    } else if (!failed && (job?.running || !inspecting(name, input.cmd))) return;
+  } else if (name === "list_sessions" && Array.isArray(job?.sessions)) {
+    poll = job.sessions.length > 0;
+    output = JSON.stringify(job.sessions.map(s => [s.session_id, s.running, s.exit_code, s.signal, s.wake_armed, s.output_bytes_total]));
+  } else if (name === "kill_session" || name === "set_on_exit") {
+    if (!failed && (name === "kill_session" || !job?.status?.startsWith("already_"))) return;
+    output = JSON.stringify([job?.found, job?.status, job?.wake_armed]);
+  } else if (!failed && name !== "codemode" && !inspecting(name, input.command)) return;
+
+  const hash = createHash("sha256");
+  let empty = true;
+  for (const part of output == null ? result.content : [{ type: "text" as const, text: output }]) {
+    let value = part.type === "text" ? part.text : part.data;
+    if (name === "codemode") value = value.replace(/^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n/, "");
+    hash.update(part.type).update(value);
+    if (!/^(?:no (?:results?|matches|files)(?: found)?[.!]?|\(no output\)|未找到匹配项)?$/i.test(value.trim())) empty = false;
+  }
+  const digest = hash.digest("hex");
+  const args = Object.keys(input).sort().map(key => [key, input[key]]);
+  const key = createHash("sha256").update(JSON.stringify([name, args, failed])).update(digest).digest("hex");
+  // A requested page or another source can legitimately have the same content.
+  const evidence = failed ? undefined : ["read", "document_read"].includes(name) ? key : empty ? undefined : digest;
+  return { name, key, evidence, failed, poll };
+}
 
 // Count complete turns, not individual calls. A single parallel batch cannot
 // trip the guard. A successful edit or unknown action may change the world.
-function fingerprint({ message, toolResults }: TurnEndEvent) {
+function fingerprint({ message, toolResults }: TurnEndEvent, nested: Map<string, ReturnType<typeof observation>>) {
   if (message.role !== "assistant" || !toolResults.length) return;
   const calls = message.content.filter(part => part.type === "toolCall");
   if (calls.length !== toolResults.length) return;
   const results = new Map(toolResults.map(result => [result.toolCallId, result]));
-  const hashes: string[] = [];
-  const evidence: string[] = [];
-  const tools = new Set<string>();
-  let failed = 0;
+  const samples = [];
   for (const call of calls) {
     const result = results.get(call.id);
-    if (!result || (!result.isError && !inspecting(call.name, call.arguments.command))) return;
-    const args = Object.keys(call.arguments).sort().map(key => [key, call.arguments[key]]);
-    tools.add(call.name);
-    const hash = createHash("sha256");
-    for (const part of result.content) {
-      hash.update(part.type).update(part.type === "text" ? part.text : part.data);
+    if (!result) return;
+    if (call.name === "codemode") {
+      // Pi exposes only the enclosing script at turn_end. Match its rows to
+      // the nested hooks, never parse truncated argument previews or JS.
+      const rows = (result.details as { calls?: { id: string }[] } | undefined)?.calls;
+      if (Array.isArray(rows) && rows.length) {
+        let shell = false;
+        for (const row of rows) {
+          const child = nested.get(row.id);
+          if (!child) return;
+          samples.push(child);
+          shell ||= !READ_ONLY.has(child.name);
+        }
+        // Shell receipts include timestamps, paths and random session ids.
+        // Other scripts may derive new data from the same set of reads.
+        if (shell) continue;
+      }
+      if (!result.isError && !Array.isArray(rows)) return;
     }
-    const digest = hash.digest("hex");
-    const input = JSON.stringify([call.name, args, result.isError]);
-    hashes.push(createHash("sha256").update(input).update(digest).digest("hex"));
-    // New query strings and command spellings don't imply new information.
-    // A requested page or another source, however, can legitimately look alike.
-    const first = result.content[0];
-    const empty = !first || (first.type === "text" && /^(?:no (?:results?|matches|files)(?: found)?[.!]?|\(no output\)|未找到匹配项)?$/i.test(first.text.trim()));
-    if (result.isError) failed++;
-    else if (["read", "document_read"].includes(call.name)) evidence.push(hashes.at(-1)!);
-    else if (!empty) evidence.push(digest);
+    const sample = observation(call.name, call.arguments, result);
+    if (!sample) return;
+    samples.push(sample);
   }
-  return { key: hashes.sort().join(""), evidence, tools, allFailed: failed === calls.length };
+  return { key: samples.map(s => s.key).sort().join(""), evidence: samples.flatMap(s => s.evidence ? [s.evidence] : []),
+    tools: new Set(samples.map(s => s.name)), allFailed: samples.every(s => s.failed), polling: samples.some(s => s.poll) };
 }
 
 export class ToolLoop {
@@ -87,6 +149,20 @@ export class ToolLoop {
   private calls = 0;
   private errors = 0;
   private changes = 0;
+  private polling = false;
+  private nestedCalls = new Map<string, ReturnType<typeof observation>>();
+
+  nested(event: ToolResultEvent) {
+    const sample = observation(event.toolName, event.input, event);
+    this.nestedCalls.set(event.toolCallId, sample);
+    this.count(event);
+  }
+
+  private count(result: Result) {
+    this.calls++;
+    if (failedCall(result)) this.errors++;
+    else if (["write", "edit"].includes(result.toolName)) this.changes++;
+  }
 
   status() {
     return `Tools / 调用 ${this.calls} · Errors / 失败 ${this.errors} · File edits / 写入 ${this.changes} · Consecutive inspections / 连续检查 ${this.inspected} · No new evidence / 无新增证据 ${this.stale}`;
@@ -103,6 +179,8 @@ export class ToolLoop {
 
   private resetEvidence() {
     this.turns = [];
+    this.nestedCalls.clear();
+    this.polling = false;
     this.seen.clear();
     this.lastTools.clear();
     this.stale = this.inspected = this.failures = 0;
@@ -110,14 +188,12 @@ export class ToolLoop {
   }
 
   observe(event: TurnEndEvent) {
-    if (!event.toolResults.length) return;
-    for (const result of event.toolResults) {
-      this.calls++;
-      if (result.isError) this.errors++;
-      else if (["write", "edit"].includes(result.toolName)) this.changes++;
-    }
-    const turn = fingerprint(event);
+    if (!event.toolResults.length) return this.nestedCalls.clear();
+    const turn = fingerprint(event, this.nestedCalls);
+    this.nestedCalls.clear();
+    for (const result of event.toolResults) this.count(result);
     if (!turn) return this.resetEvidence();
+    this.polling = turn.polling;
     this.inspected++;
     this.lastTools = turn.tools;
     this.stale = turn.evidence.some(digest => !this.seen.has(digest)) ? 0 : this.stale + 1;
@@ -143,9 +219,11 @@ export class ToolLoop {
     if (!Array.isArray(body?.messages)) return;
     const checkpoint = this.inspected > 0 && this.inspected % 6 === 0;
     if (!this.repeats && this.stale < 3 && !checkpoint) return;
-    const final = this.repeats === 3 || this.stale >= 6;
+    const final = (!this.polling && this.repeats === 3) || this.stale >= 6;
     const hint = final
       ? "No further progress. Answer now without tools. State what is verified, what remains unfinished and the exact blocker. Do not claim unperformed actions."
+      : this.polling
+        ? "Session status is unchanged. Collect required output with an empty write_stdin using a positive yield_time_ms. Avoid immediate polls or restarting jobs. A running process is unfinished."
       : this.failures >= 3
         ? "Multiple tools failed. Identify the common cause (path, permissions, missing dependency or invalid input). Do not repeat the failing action. Use a supported alternative or report the blocker."
         : this.repeats || this.stale >= 3
