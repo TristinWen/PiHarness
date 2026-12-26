@@ -23,6 +23,7 @@ import { registerProject } from "./project.ts";
 import { confirmRisk } from "./permissions.ts";
 import { registerAdaptive } from "./adaptive.ts";
 import { hostTools } from "./host.ts";
+import { localMcp } from "./local-mcp.ts";
 import { windowsCommand } from "./windows.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -284,7 +285,8 @@ export default function (pi: ExtensionAPI) {
   const discovery = taskDiscovery(pi, entry);
   // Register once before Pi applies CLI filters and restores the branch. SDK
   // clients without the built-in discovery extension keep the same selection.
-  const lookups = [sessionRecall, websearch, webfetch, documentRead, knowledgeSearch, repoMap, ...hostTools(python)];
+  const bridge = localMcp(pi, python);
+  const lookups = [sessionRecall, websearch, webfetch, documentRead, knowledgeSearch, repoMap, ...hostTools(python), bridge.tool];
   for (const tool of lookups) pi.registerTool(tool);
   pi.on("session_start", (_event, ctx) => {
     discovery.reset();
