@@ -90,6 +90,8 @@ def cache_key(source: Path) -> str:
         raise ValueError("Document exceeds the 16 MiB reader limit")
     digest = hashlib.sha256()
     digest.update(CACHE_FORMAT + source.suffix.lower().encode() + b"\0")
+    if source.suffix.lower() in {".docx", ".xlsx"}:
+        digest.update(b"office-v2\0")
     with source.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)

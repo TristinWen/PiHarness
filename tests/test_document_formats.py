@@ -24,6 +24,39 @@ class LocalDocumentTests(unittest.TestCase):
             self.assertEqual(extract_content.main(), 0)
         return json.loads(stdout.getvalue())
 
+    def test_docx_run_boundaries_preserve_tabs_breaks_and_paragraphs(self):
+        source = self.root / "notes.docx"
+        with zipfile.ZipFile(source, "w") as package:
+            package.writestr("word/document.xml", """
+                <w:document xmlns:w="urn:test"><w:body>
+                  <w:p><w:pPr><w:tabs><w:tab w:pos="50"/></w:tabs></w:pPr>
+                    <w:r><w:t>Item</w:t><w:tab/><w:t>Cost</w:t></w:r>
+                    <w:r><w:br/><w:t>Next</w:t><w:cr/><w:t>Line</w:t></w:r></w:p>
+                  <w:p><w:hyperlink><w:r><w:t>Link</w:t></w:r></w:hyperlink></w:p>
+                </w:body></w:document>""")
+        self.assertEqual(self.read(source)["text"], "Item\tCost\nNext\nLine\nLink")
+
+    def test_xlsx_numeric_sheet_order_and_sparse_columns(self):
+        source = self.root / "expenses.xlsx"
+        with zipfile.ZipFile(source, "w") as package:
+            for n in (10, 1, 2):
+                package.writestr(f"xl/worksheets/sheet{n}.xml", """
+                    <worksheet xmlns="urn:test"><sheetData>
+                      <row><c r="A1" t="inlineStr"><is><t>ID</t></is></c><c r="C1"><v>30</v></c></row>
+                      <row><c r="B2"><v>1</v></c><c r="AA2"><v>5</v></c></row>
+                    </sheetData></worksheet>""")
+        sheets = list(documents.office(source.read_bytes(), ".xlsx", bounded=True))
+        self.assertEqual([n for n, _ in sheets], [1, 2, 10])
+        self.assertEqual(sheets[0][1], "ID\t\t30\n\t1" + "\t" * 25 + "5")
+
+    def test_xlsx_sparse_columns_cannot_exceed_expansion_budget(self):
+        source = self.root / "sparse.xlsx"
+        with zipfile.ZipFile(source, "w", zipfile.ZIP_DEFLATED) as package:
+            rows = "".join(f'<row><c r="XFD{i}"><v>0</v></c></row>' for i in range(1, 514))
+            package.writestr("xl/worksheets/sheet1.xml", f"<worksheet>{rows}</worksheet>")
+        with self.assertRaisesRegex(ValueError, "expansion limit"):
+            list(documents.office(source.read_bytes(), ".xlsx", bounded=True))
+
     def test_missing_parsers_never_install_or_run_subprocesses(self):
         before = sys.path.copy()
         with patch.dict(sys.modules, {"markitdown": None, "pypdf": None}), \

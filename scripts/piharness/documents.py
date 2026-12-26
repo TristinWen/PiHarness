@@ -32,6 +32,34 @@ def _xml_bytes(archive, info):
     return data
 
 
+def _word_text(root):
+    # One pass also avoids counting nested paragraphs in text boxes twice.
+    parts = []
+    for node in root.iter():
+        tag = node.tag.rpartition("}")[2]
+        if tag == "t":
+            parts.append(node.text or "")
+        elif tag in ("p", "br", "cr"):
+            parts.append("\n")
+        elif tag == "tab" and not node.attrib:  # Exclude paragraph tab-stop definitions.
+            parts.append("\t")
+    return "".join(parts).removeprefix("\n")
+
+
+def _column(reference, next_column):
+    if reference is None:
+        return next_column
+    match = re.fullmatch("([A-Z]{1,3})[0-9]+", reference)
+    if not match:
+        raise ValueError("Invalid spreadsheet cell reference")
+    col = 0
+    for letter in match[1]:
+        col = 26 * col + ord(letter) - ord("A") + 1
+    if not next_column <= col <= 16384:  # Last Excel column is XFD.
+        raise ValueError("Invalid spreadsheet column order or range")
+    return col
+
+
 def office(raw, suffix, *, bounded=False):
     """Use smaller XML and archive budgets for unattended sampling than explicit imports."""
     xml_left = (2 if bounded else 64) << 20
@@ -49,31 +77,34 @@ def office(raw, suffix, *, bounded=False):
             return "".join(t.text or "" for t in node.iterfind(".//{*}t"))
 
         if suffix == ".docx":
-            yield 0, "\n".join(text(p) for p in tree("word/document.xml").iterfind(".//{*}p"))
+            yield 0, _word_text(tree("word/document.xml"))
             return
         shared = []
         if "xl/sharedStrings.xml" in archive.namelist():
             shared = [text(si) for si in tree("xl/sharedStrings.xml")]
-        for name in sorted(archive.namelist()):
-            match = re.fullmatch(r"xl/worksheets/sheet([0-9]+).xml", name)
-            if not match:
-                continue
+        sheets = ((int(match[1]), name) for name in archive.namelist()
+                  if (match := re.fullmatch(r"xl/worksheets/sheet([0-9]+)\.xml", name)))
+        for number, name in sorted(sheets):
             rows = []
             for row in tree(name).iterfind(".//{*}row"):
                 cells = []
+                next_column = 1
                 for cell in row.findall("{*}c"):
+                    col = _column(cell.get("r"), next_column)
+                    gap = col - next_column
+                    next_column = col + 1
                     value = cell.findtext("{*}v") or ""
                     if cell.get("t") == "s":
                         value = shared[int(value)]
                     elif cell.get("t") == "inlineStr":
                         value = text(cell)
-                    # Bound expansion when many cells refer to one large shared string.
-                    text_left -= len(value) + 1
+                    # Charge omitted columns and repeated shared strings before expanding either.
+                    text_left -= gap + len(value) + 1
                     if text_left < 0:
                         raise ValueError("Spreadsheet text exceeds expansion limit")
-                    cells.append(value)
+                    cells.append("\t" * gap + value)
                 rows.append("\t".join(cells))
-            yield int(match[1]), "\n".join(rows)
+            yield number, "\n".join(rows)
 
 
 def markdown_document(raw: bytes, suffix: str) -> str:
