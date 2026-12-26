@@ -353,6 +353,7 @@ export default function (pi: ExtensionAPI) {
       /只读|\bread[- ]only\b/i.test(prompt) &&
       !/修改|修复|编辑|生成|写|删除|创建|测试|运行|执行|保存|联网|浏览器|资料库|知识库|然后|并且|https?:\/\/|\.(?:pptx|docx|pdf|xlsx|epub)\b|\b(?:also|then|create|delete|edit|fix|write|save|test|browser|execute|web)\b/i.test(prompt);
     evidence.start(prompt);
+    if (evidence.needsSpecification) stableReads = false;
     if (hostQuestion(prompt)) return "host_status";
     if (evidence.namedDocument) return "document_read";
     if (/\.(?:cs|py|[cm]?[jt]sx?|go|rs|java|cpp|rb|php)\b/i.test(prompt) &&
@@ -419,6 +420,8 @@ export default function (pi: ExtensionAPI) {
     if (active.includes("exec_command") && !noShell) {
       policy.push('For Windows commands pass shell: "powershell" to exec_command. The default may be Bash. Use pipes (tty: false).');
     }
+    if (evidence.needsSpecification)
+      policy.push("Before comparing actual and expected behavior, locate and read relevant project requirements (README, specifications, referenced configuration) and the implementation. Cite both. A code map alone cannot establish expected behavior.");
     if (active.includes("document_read"))
       policy.push("Use document_read directly for presentations (including speaker notes), PDF, Office and EPUB. No shell or parser installation needed. A blocked command does not prove a dependency is missing.");
     if (active.includes("project_brief")) {

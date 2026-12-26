@@ -27,6 +27,17 @@ test("named document searches stop on missing evidence but unlock reads on a hit
   }
 });
 
+test("reading every source file does not prove a specification comparison", () => {
+  const e = new Evidence();
+  for (const prompt of ["只读分析当前代码结构，对照需求找出遗漏","Read-only current code structure vs expected behavior"]) {
+    e.start(prompt);
+    assert.equal(e.needsSpecification,true);
+    e.observe("repo_map",{path:"."},{sourceFiles:[resolve("main.py")]},process.cwd(),"repo_map","");
+    e.observe("read",{path:"main.py"},{},process.cwd(),"repo_map","code");
+    assert.equal(e.answer(request("repo_map","read"),false),undefined);
+  }
+});
+
 function request(...names) {
   return {tools:["read"], messages:[{role:"user",content:"original request"},
     {role:"assistant",tool_calls:names.map((name,id)=>({id,function:{name,arguments:"{}"}}))},

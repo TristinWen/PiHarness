@@ -45,6 +45,10 @@ export class Evidence {
       "Filename search budget reached. Report the searched scope and any errors. The requested file was not verified. Do not guess its contents or claim it cannot exist elsewhere."}] };
   }
 
+  get needsSpecification() {
+    return /需求|对照|预期|规范|验收|业务规则|设计文档|\b(?:requirements?|specifications?|specs?|expected|acceptance criteria|business rules)\b/i.test(this.prompt);
+  }
+
   get namedDocument() {
     return this.documents > 0 && !/https?:\/\//i.test(this.prompt)
       && /(?:读取|总结|提取|概括|阅读|\b(?:read|extract|summari[sz]e)\b)/i.test(this.prompt);
@@ -62,7 +66,7 @@ export class Evidence {
         !/(?:以及|同时|结合其他|[和与].*(?:文件|文档|资料)|\band\b)/i.test(this.prompt) &&
         !input.offset && !input.startPage && !input.endPage && details?.nextOffset === null &&
         !details.needsVisionOcr && !details.truncated && details.text?.trim()) this.ready = true;
-    if (first !== "repo_map") return;
+    if (first !== "repo_map" || this.needsSpecification) return;
     if (tool === first && !this.paths.length && typeof input.path === "string" &&
         path.resolve(cwd, input.path) === path.resolve(cwd) &&
         /(?:当前|本地|\b(?:this|current)\b)/i.test(this.prompt) &&
