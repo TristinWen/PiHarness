@@ -87,15 +87,23 @@ export class Research {
       if(++this.unverifiedRequests>=2)this.limits.webfetch=this.counts.webfetch;
       return {block:true,reason:"No source returned this URL. Do not invent repository names. Search for public documentation or report missing evidence."};
     }
-    const query=String(input.query??"").trim().toLowerCase().replace(/\s+/g," ");
+    let query=String(input.query??"").trim().toLowerCase().replace(/\s+/g," ");
     if(name==="websearch" && /(?:\b[a-z]:[\\/]|\\\\|\/(?:home|users)\/|bearer\s+|(?:token|api[_-]?key|password)\s*[:=])/i.test(query))
       return stop("Remove private paths and credentials from the public query.");
     if(name==="webfetch" && this.active && !this.explicitUrls.has(String(input.url)) &&
         /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|baidu\.com|yahoo\.com)$/i.test(host) &&
         /[?&](q|wd|p)=/i.test(url))
       return {block:true,reason:"Use websearch with public terms, not a constructed search engine URL."};
-    if(this.formatTask && name==="websearch" && /(?:\.(bin|sav)\b|\boffsets?\b|\b[0-9a-f]{24,}\b)/i.test(query))
-      return {block:true,reason:"Use websearch for the public product name, unfamiliar terms and documented editor support. Omit raw offsets, local filenames and hashes."};
+    if(this.formatTask && name==="websearch" && /(?:\.(bin|sav)\b|\boffsets?\b|\b[0-9a-f]{24,}\b|偏移)/i.test(query)){
+      // Reduce an over-specific lookup to public terminology. Never add local
+      // file contents, user paths or inferred names to the outgoing query.
+      const terms=String(input.query).replace(/\S*\.(?:bin|sav)\b\S*|\b(?:0x)?[a-f0-9]{8,}\b|\boffsets?\b|偏移(?:地址|量)?/gi," ")
+        .replace(/\s+/g," ").trim();
+      if(terms.length<4 || !/[\p{L}]/u.test(terms))
+        return stop("No public terms left. Use the product name and supported fields.");
+      input.query=terms;
+      query=terms.toLowerCase();
+    }
     if(this.originalLanguage && name==="websearch" && !this.counts.websearch && !/[\u4e00-\u9fff]/.test(query)){
       this.originalLanguage=false;
       return {block:true,reason:"First verify the original Chinese name and terminology with a Chinese websearch. Keep the user's abbreviations verbatim."};

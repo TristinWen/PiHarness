@@ -52,7 +52,9 @@ test("research unknown formats without sending private filenames or constructing
   assert.ok(r.check("websearch",{query:"file.bin offset"}).block);
   assert.ok(r.check("webfetch",{url:"https://www.bing.com/search?q=x"}).block);
   assert.ok(r.check("websearch",{query:"wrong translation"}).block);
-  assert.equal(r.check("websearch",{query:"某软件 AB 是什么"}),undefined);
+  const input={query:"某软件 AB 是什么 data001.bin offset 0123456789abcdef0123456789abcdef"};
+  assert.equal(r.check("websearch",input),undefined);
+  assert.equal(input.query,"某软件 AB 是什么");
   assert.equal(r.check("websearch",{query:"app editor supported fields"}),undefined);
   assert.ok(r.check("webfetch",{url:"https://example.org/invented"}).block);
   r.start("修改存档");
