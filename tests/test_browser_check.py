@@ -22,6 +22,18 @@ class BrowserCheckTests(unittest.TestCase):
                 browser.inspect("node", "https://example.org", click=["--profile=test"])
             run.assert_not_called()
 
+    def test_worker_lock_retries_cleanup_only(self):
+        with patch.object(browser.tempfile, "TemporaryDirectory") as temp, patch.object(browser.time, "sleep"):
+            cleanup = temp.return_value.cleanup
+            cleanup.side_effect = [PermissionError(), None]
+            with browser.browser_folder() as folder:
+                self.assertEqual(folder, temp.return_value.name)
+            self.assertEqual(cleanup.call_count, 2)
+            cleanup.side_effect = PermissionError()
+            with self.assertRaises(PermissionError):
+                with browser.browser_folder():
+                    pass
+
     def test_closes_its_own_session_on_failure(self):
         with patch.object(browser, "CLI") as cli, patch.object(browser, "ROOT", None), \
                 patch.dict(os.environ, PLAYWRIGHT_MCP_CDP_ENDPOINT="profile", OPENAI_API_KEY="mock"), \

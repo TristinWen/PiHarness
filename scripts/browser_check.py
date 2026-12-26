@@ -1,5 +1,6 @@
 """One disposable Playwright CLI session using an installed Windows browser."""
 import argparse
+from contextlib import contextmanager
 import base64
 import http.client
 import json
@@ -7,10 +8,29 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from piharness import config, runtime
+
+
+@contextmanager
+def browser_folder():
+    directory = tempfile.TemporaryDirectory(dir=ROOT)
+    try:
+        yield directory.name
+    finally:
+        # On Windows the CLI can acknowledge close before its worker
+        # releases the session's working directory. Never rerun the action.
+        for delay in (0.05, 0.1, 0.2, 0.4, 0.8, None):
+            try:
+                directory.cleanup()
+                break
+            except PermissionError:
+                if delay is None:
+                    raise
+                time.sleep(delay)
 
 ROOT = config.LOCAL / "playwright-cli"
 CLI = ROOT / "node_modules/@playwright/cli/playwright-cli.js"
@@ -53,7 +73,7 @@ def checked_page(node, url, *, html=None, browser="msedge", fill=(), click=(), t
     if not CLI.is_file():
         raise ValueError("Playwright unavailable. Use webfetch for public HTML.")
     job = dict(url=url, browser=browser, fill=fill, click=click, target=target, live=html is None)
-    with tempfile.TemporaryDirectory(dir=ROOT) as folder, subprocess.Popen(
+    with browser_folder() as folder, subprocess.Popen(
             [node, MANIFEST / "render.mjs", CLI], cwd=folder, env=session_environment(folder),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf8", creationflags=config.CREATE_NO_WINDOW) as child:
@@ -114,7 +134,7 @@ def inspect(node, url, *, browser="msedge", fill=(), click=(), target=None):
     if any(arg.startswith("-") for action in actions for arg in action[1:]) or (target and target.startswith("-")):
         raise ValueError("Selectors and values must not start with a dash.")
     session = "-s=ph-" + uuid4().hex[:12]
-    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+    with browser_folder() as folder:
         env = session_environment(folder)
 
         def invoke(*args, raw=False):
