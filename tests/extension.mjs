@@ -392,6 +392,8 @@ test("anchor local tools to the current workspace when global instructions live 
   assert.ok(systemPrompt.startsWith(event.systemPrompt));
   assert.ok(systemPrompt.includes('Workspace (.) = "D:/UOL/实际 项目"'));
   assert.match(systemPrompt, /relative paths/);
+  assert.match(systemPrompt, /internally in English/);
+  assert.match(systemPrompt, /observable success condition/);
   assert.equal(hooks.before_agent_start(event, { ...ctx, model: { provider: "other" } }), undefined);
   hooks.before_agent_start();
 });
