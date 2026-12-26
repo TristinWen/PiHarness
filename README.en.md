@@ -282,6 +282,10 @@ Add `--archive` to archive or `--restore` to restore. Existing destinations are 
 
 </details>
 
+### Task progress and tool loops
+
+Local sessions revisit the goal during extended lookups. Repeated read-only results and consecutive errors prompt a change of approach. If progress stalls, PiHarness temporarily withholds stalled lookups and eventually requests a final account of verified results and blockers. Fresh evidence, successful edits and new user requests reset stagnation tracking. Use `/progress` to check calls, failures, edits and consecutive turns without new evidence.
+
 ### Unity script checks
 
 Choose a Unity project with `Assets` and `ProjectSettings` as the workspace. When local Pi saves a C# script in `Assets` using `edit` or `write`, the tool result includes a quick compile of the affected assembly and the first diagnostics. Run `/unity-check Assets/Shop.cs` manually or omit the path to check the default runtime assembly. Set `PIHARNESS_UNITY_CHECK=0` before launch to disable automatic checks.

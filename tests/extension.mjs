@@ -256,3 +256,38 @@ test("recall returns only sanitized text from before the current branch cut", as
   assert.equal((await recall("beacon", [...entries, { type: "compaction", firstKeptEntryId: "unknown" }])).details.count, 0);
   assert.equal((await recall("  ")).details.count, 0);
 });
+
+test("changing search terms without new evidence switches methods even with thinking off", () => {
+  hooks.before_agent_start();
+  const ctx = { model: { provider: "piharness", id: "local" } };
+  const tools = ["find", "read", "edit"].map(name => ({ function: { name } }));
+  const payload = { messages: [], tools };
+  const next = () => hooks.before_provider_request({ payload }, ctx);
+  for (let n = 0; n < 3; n++) complete(ctx, ["find", { pattern: "missing" + n }, "No files found"]);
+  assert.deepEqual(next().tools, tools.slice(1));
+  assert.match(next().messages[0].content, /3 turns without new evidence/);
+  complete(ctx, ["read", { path: "info" }, "new fact"]);
+  assert.equal(next(), undefined);
+  for (let n = 0; n < 6; n++) complete(ctx, ["powershell", { command: "Get-Item file" + n }, "denied " + n, true]);
+  assert.equal(next().tools, undefined);
+  hooks.message_start({ message: { role: "user" } });
+  assert.equal(next(), undefined);
+  for (let n = 0; n < 4; n++) complete(ctx, ["powershell", { command: "Get-ChildItem -Path " + n }, "same list"]);
+  assert.match(next().messages[0].content, /unchanged/);
+  complete(ctx, ["powershell", { command: "Get-ChildItem; Set-Content x 2" }, "same list"]);
+  assert.equal(next(), undefined);
+});
+
+test("distinct evidence gets a checkpoint without losing tools and steering resets failed targets", () => {
+  const ctx = { model: { provider: "piharness", id: "local" } };
+  const tools = [{ function: { name: "read" } }];
+  const payload = { messages: [], tools };
+  hooks.before_agent_start();
+  for (let i = 0; i < 12; i++) complete(ctx, ["read", { offset: i }, "empty"]);
+  assert.deepEqual(hooks.before_provider_request({ payload }, ctx).tools, tools);
+  const event = { toolName: "edit", input: { path: "a.cs" }, isError: true };
+  for (let i = 0; i < 3; i++) hooks.tool_result(event);
+  assert.ok(hooks.tool_call(event).block);
+  hooks.message_start({ message: { role: "user" } });
+  assert.equal(hooks.tool_call(event), undefined);
+});

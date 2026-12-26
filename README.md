@@ -282,6 +282,10 @@ py -3.11 scripts/clean_sessions_auto.py
 
 </details>
 
+### 通用任务与工具循环
+
+本地模型会在长时间查找后重新评估目标。重复的只读结果和连续错误会触发换方法提示，继续停滞时会暂时收起部分查询工具，最后要求模型交代已核实的内容和阻塞原因。新的结果、成功写入或新的用户指令会重置停滞判断。用 `/progress` 查看本次任务的工具调用、失败、写入和连续无新证据次数。
+
 ### Unity 脚本检查
 
 把含有 `Assets` 和 `ProjectSettings` 的 Unity 项目设为工作区。本地 Pi 使用 `edit` 或 `write` 保存 `Assets` 内的 C# 脚本后，会把当前程序集的快速编译结果和首批错误送回模型。也可以手动输入 `/unity-check Assets/Shop.cs`。不指定路径时检查默认运行时程序集。启动前设置 `PIHARNESS_UNITY_CHECK=0` 可关闭自动检查。
