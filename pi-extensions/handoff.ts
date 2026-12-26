@@ -14,7 +14,7 @@ function remember(list: string[], value: string, max: number) {
   if (list.length > max) list.shift();
 }
 
-export function buildHandoff(entries: any[], next: string) {
+export function buildHandoff(entries: any[], next: string, cwd?: string) {
   let goal = "", pending = "";
   const progress: string[] = [], files: string[] = [], failures: string[] = [];
   const constraints: string[] = [], limits: string[] = [];
@@ -26,9 +26,9 @@ export function buildHandoff(entries: any[], next: string) {
       remember(constraints, text, 6);
     }
   };
-  const work = new BranchWork();
+  const work = new BranchWork(cwd);
   const addProgress = (value: unknown) => remember(progress, clean(value, 360), 3);
-  const addFile = (value: unknown) => remember(files, clean(value, 240), 16);
+  const addFile = (value: unknown) => remember(files, work.file(value), 16);
 
   // buildContextEntries() supplies the active branch in context order, with retained turns
   // after the latest compaction. Earlier handoffs contribute structured fields only.
@@ -88,7 +88,8 @@ export function buildHandoff(entries: any[], next: string) {
       notes.forEach(addProgress);
     }
   }
-  return { goal, progress: progress.join("\n"), files, failures, next: clean(next) || (pending !== goal ? pending : ""),
+  return { goal, progress: work.progress(progress).join("\n"), files: work.files(files, 16), failures,
+    next: clean(next) || (pending !== goal ? pending : ""),
     ...work.snapshot(),
     ...(constraints.length ? { constraints: [...new Set([...limits, ...constraints])] } : {}) };
 }
@@ -184,7 +185,7 @@ function saveRecord(file: string, record: RecordV1 | ProjectMemory) {
   }
 }
 
-function readRecord(file: string, workspace: string): RecordV1 {
+function readRecord(file: string, workspace: string, cwd: string): RecordV1 {
   if (statSync(file).size > 65536) throw new Error("Invalid handoff size");
   const record = JSON.parse(readFileSync(file, "utf8"));
   const data = record?.handoff;
@@ -197,10 +198,14 @@ function readRecord(file: string, workspace: string): RecordV1 {
   // Pi persists custom message details as well as visible text. Reapply current field
   // selection and redaction to older records before either can reach a session.
   const entry = { type: "custom_message", customType: "piharness-handoff", details: { handoff: data } };
-  const handoff = buildHandoff([entry], data.next);
-  if (record.stamps.length !== data.files.length || handoff.files.length !== data.files.length)
-    throw new Error("Invalid project handoff");
-  return { ...record, handoff };
+  const handoff = buildHandoff([entry], data.next, cwd);
+  const work = new BranchWork(cwd);
+  const files = data.files.map((name: string) => work.file(name));
+  if (record.stamps.length !== files.length || files.includes("")) throw new Error("Invalid project handoff");
+  // Older records may contain both the absolute and relative path. Keep the
+  // stamp belonging to the last spelling of each file instead of shifting it.
+  const stamps = handoff.files.map(name => record.stamps[files.lastIndexOf(name)]);
+  return { ...record, handoff, stamps };
 }
 
 function projectIdentity(cwd: string) {
@@ -303,7 +308,7 @@ function registerMemory(pi: ExtensionAPI, root: string) {
         included++;
       }
       const room = bytes - (included ? Buffer.byteLength(text) + 32 : 0);
-      const hint = resume && room >= 192 ? resumeHint(buildHandoff(ctx.sessionManager.buildContextEntries(), ""), room) : "";
+      const hint = resume && room >= 192 ? resumeHint(buildHandoff(ctx.sessionManager.buildContextEntries(), "", ctx.cwd), room) : "";
       if (!included && !hint) return;
       const messages = event.messages.slice();
       if (included) messages.unshift({ role: "custom", customType: "piharness-memory", content: text,
@@ -330,7 +335,7 @@ export function registerHandoff(pi: ExtensionAPI, root: string) {
         const file = path.join(root, ".local", "handoffs", workspace + ".json");
         if (action === "save") {
           await ctx.waitForIdle();
-          const handoff = buildHandoff(ctx.sessionManager.buildContextEntries(), words.join(" "));
+          const handoff = buildHandoff(ctx.sessionManager.buildContextEntries(), words.join(" "), ctx.cwd);
           if (!handoff.goal && !handoff.progress && !handoff.next) {
             return notify("当前分支没有可保存的任务 · No task to save on this branch.");
           }
@@ -347,7 +352,7 @@ export function registerHandoff(pi: ExtensionAPI, root: string) {
           return notify("已清除本地接力 · Saved handoff cleared.");
         }
         if (action === "resume") await ctx.waitForIdle();
-        const record = readRecord(file, workspace);
+        const record = readRecord(file, workspace, ctx.cwd);
         const { handoff, stamps } = record;
         const changed = handoff.files.filter((name, i) => fileStamp(folder, name) !== stamps[i]);
         const note = changed.length ? "\n保存后有变化 · Changed since save\n" + changed.map(name => clean(name, 240)).join("\n") : "";

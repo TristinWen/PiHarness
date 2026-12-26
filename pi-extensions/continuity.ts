@@ -42,16 +42,50 @@ const key = (file: string) => process.platform === "win32" ? path.normalize(file
 // Read only the active prefix or branch passed by Pi. No disk lookups, replay or
 // sidecar. A requested operation is not evidence that a file was changed.
 export class BranchWork {
+  private cwd: string;
   private calls = new Map<string, Call>();
   private checks = new Map<string, Save>();
   private open: string[] = [];
   private uncertain = new Set<string>();
 
+  constructor(cwd = process.cwd()) {
+    this.cwd = cwd;
+  }
+
+  // Pi records direct calls as written. Codemode checks use workspace-relative
+  // paths. Resolve aliases before clipping so both refer to one file version.
+  file(raw: unknown) {
+    if (typeof raw !== "string" || !raw.trim()) return "";
+    const relative = path.relative(this.cwd, path.resolve(this.cwd, raw));
+    const outside = relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative);
+    return clean(outside ? raw : relative.split(path.sep).join("/"), 240);
+  }
+
+  files(values: unknown[], limit: number) {
+    const seen = new Map<string, string>();
+    for (const value of values) {
+      const file = this.file(value);
+      if (!file) continue;
+      seen.delete(key(file));
+      seen.set(key(file), file);
+    }
+    return [...seen.values()].slice(-limit);
+  }
+
+  progress(lines: string[]) {
+    return lines.filter(line => {
+      const match = /^At save \(([^)]+)\) (.+)$/.exec(line);
+      if (!match || !statuses.has(match[1])) return true;
+      const current = this.checks.get(key(this.file(match[2])));
+      return !current || current.piHarnessCheck === match[1];
+    });
+  }
+
   restore(work?: Work) {
     if (!work) return;
     if (Array.isArray(work.open)) this.open = work.open.slice(0, 6).map(item => clean(item, 100)).filter(Boolean);
     if (Array.isArray(work.checks)) for (const row of work.checks.slice(-12)) {
-      if (row?.piHarnessCheck && statuses.has(row.piHarnessCheck)) this.save(clean(row.path, 240), row);
+      if (row?.piHarnessCheck && statuses.has(row.piHarnessCheck)) this.save(this.file(row.path), row);
     }
     if (Array.isArray(work.uncertain)) for (const row of work.uncertain.slice(-6)) {
       const value = clean(row, 260);
@@ -63,7 +97,7 @@ export class BranchWork {
     if (typeof block.id !== "string" || typeof block.name !== "string" || !/^[\w.-]{1,64}$/.test(block.name)) return;
     const name = block.name;
     this.calls.set(block.id, { name,
-      path: writing(name) || name === "read" ? clean(block.arguments?.path, 240) : "",
+      path: writing(name) || name === "read" ? this.file(block.arguments?.path) : "",
       plan: name === "update_plan" ? block.arguments?.plan : undefined });
   }
 
@@ -106,7 +140,7 @@ export class BranchWork {
       // per-file checks, with Pi's own nested call statuses for older sessions.
       const files = new Map<string, Save>();
       const collect = (raw: unknown, details?: Save) => {
-        const file = clean(raw, 240);
+        const file = this.file(raw);
         if (!file || path.win32.isAbsolute(file) || file.includes(":") || file.split(/[\\/]/).includes("..")) return;
         files.set(key(file), this.save(file, details));
       };

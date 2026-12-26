@@ -112,7 +112,7 @@ function render(state: Checkpoint, context: number): string {
   return lines.join("") || clip(state.goal, limit);
 }
 
-export function durableCompaction(event: SessionBeforeCompactEvent, context = 4096) {
+export function durableCompaction(event: SessionBeforeCompactEvent, context = 4096, cwd?: string) {
   const { preparation, branchEntries = [] } = event;
   const last = branchEntries.findLast(e => e.type === "compaction");
   const prior = (last?.details ?? {}) as Partial<Checkpoint>;
@@ -122,7 +122,7 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
   // Pi's fileOps records attempted calls, including rejected edits. Keep legacy
   // file records but require a result for writes we can match by call ID.
   const reported = new Set([...(preparation.fileOps?.written ?? []), ...(preparation.fileOps?.edited ?? [])]);
-  const work = new BranchWork();
+  const work = new BranchWork(cwd);
   work.restore(prior.work);
   const files: string[] = [];
   let goal = line(prior.goal, 900) || line(previous.match(/^(?:Goal: |## Goal\r?\n)(.+)$/m)?.[1], 900);
@@ -144,7 +144,7 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
         if (block?.type !== "toolCall") continue;
         work.start(block);
         const path = block.arguments?.path;
-        tools.push(typeof path === "string" ? block.name + " path=" + path : block.name);
+        tools.push(typeof path === "string" ? block.name + " path=" + work.file(path) : block.name);
         if ((block.name === "write" || block.name === "edit") && typeof path === "string") reported.delete(path);
       }
     } else if (message.role === "toolResult") {
@@ -180,10 +180,10 @@ export function durableCompaction(event: SessionBeforeCompactEvent, context = 40
     focus,
     requests: recent(prior.requests, requests, 24, 900),
     constraints: recent(prior.constraints, notes, 12, 280),
-    progress: recent(prior.progress, progress, 6, 1000),
+    progress: work.progress(recent(prior.progress, progress, 6, 1000)),
     failures: recent(prior.failures, failures, 3, 320),
     tools: recent(prior.tools, tools, 12, 240),
-    modifiedFiles: recent(prior.modifiedFiles, [...reported, ...files], 32, 320),
+    modifiedFiles: work.files([...(Array.isArray(prior.modifiedFiles) ? prior.modifiedFiles : []), ...reported, ...files], 32),
     readFiles: recent(prior.readFiles, preparation.fileOps?.read ?? [], 16, 320),
   };
   return { compaction: {

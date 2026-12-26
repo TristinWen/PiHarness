@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { durableCompaction } from "../pi-extensions/compaction.ts";
@@ -10,9 +10,9 @@ const user = content => ({ role: "user", content });
 const start = (id, name, args) => ({ role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] });
 const result = (toolCallId, toolName, fields) => ({ role: "toolResult", toolCallId, toolName, ...fields });
 const entries = messages => messages.map(message => ({ type: "message", message }));
-function checkpoint(messages, previous, fileOps) {
+function checkpoint(messages, previous, fileOps, cwd) {
   const preparation = { messagesToSummarize: messages, turnPrefixMessages: [], fileOps, previousSummary: previous?.summary };
-  const { compaction } = durableCompaction({ preparation, branchEntries: previous ? [previous] : [] }, 4096);
+  const { compaction } = durableCompaction({ preparation, branchEntries: previous ? [previous] : [] }, 4096, cwd);
   return { type: "compaction", ...compaction };
 }
 const plan = [
@@ -87,8 +87,68 @@ test("nested writes survive a failed parent without treating rejected or unfinis
     start("b", "edit", { path: "./one.js" }), result("b", "edit", { details: { piHarnessCheck: "syntax passed" } }),
     start("c", "write", { path: "four.js" }), result("c", "write"),
   ], saved);
-  assert.deepEqual(changed.details.work.checks, [{ path: "./one.js", piHarnessCheck: "syntax passed" }]);
+  assert.deepEqual(changed.details.work.checks, [{ path: "one.js", piHarnessCheck: "syntax passed" }]);
   assert.doesNotMatch(changed.summary, /Recheck:/);
+});
+
+test("a codemode fix supersedes an absolute direct check in the current workspace", () => {
+  const cwd = join(tmpdir(), "actual-project");
+  const file = join(cwd, "sub", "one.js");
+  const direct = [start("a", "write", { path: file }),
+    result("a", "write", { details: { piHarnessCheck: "syntax failed" } })];
+  const nested = [start("b", "codemode", {}), result("b", "codemode", {
+    nestedCalls: { calls: [{ name: "edit", status: "ok", arguments: { path: file } }] },
+    details: { piHarnessFiles: [{ path: "sub/one.js", piHarnessCheck: "syntax passed" }] },
+  })];
+  const previous = checkpoint(direct, undefined, undefined, cwd);
+  // Simulate an older checkpoint retaining absolute spellings.
+  previous.details.modifiedFiles = [file];
+  previous.details.work.checks[0].path = file;
+  previous.details.progress = ["At save (syntax failed) " + file];
+  const saved = checkpoint(nested, previous, { edited: [file] }, cwd);
+  const checks = [{ path: "sub/one.js", piHarnessCheck: "syntax passed" }];
+  assert.deepEqual(saved.details.work.checks, checks);
+  assert.deepEqual(saved.details.modifiedFiles, ["sub/one.js"]);
+  assert.doesNotMatch(saved.summary, /Recheck|syntax failed|actual-project/);
+  for (const source of [entries([...direct, ...nested]), [previous, ...entries(nested)], [saved]]) {
+    const handoff = buildHandoff(source, "", cwd);
+    assert.deepEqual(handoff.work.checks, checks);
+    assert.deepEqual(handoff.files, ["sub/one.js"]);
+    assert.doesNotMatch(renderHandoff(handoff, 4096), /Recheck|syntax failed|actual-project/);
+  }
+  // An unchecked absolute nested write still invalidates the previous pass.
+  const legacy = result("c", "codemode", { nestedCalls: { calls: [
+    { name: "write", status: "ok", arguments: { path: file } },
+    { name: "write", status: "ok", arguments: { path: join(cwd + "-other", "sub", "one.js") } },
+  ] } });
+  const changed = checkpoint([legacy], saved, undefined, cwd);
+  assert.equal(changed.details.work, undefined);
+  assert.deepEqual(changed.details.modifiedFiles, ["sub/one.js"]);
+});
+
+test("a legacy handoff with path aliases keeps the right stamp for each file", async t => {
+  const root = mkdtempSync(join(tmpdir(), "piharness-aliases-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const file of ["one.js", "two.js"]) writeFileSync(join(root, file), file);
+  const source = entries([user("Fix both"), start("a", "write", { path: "one.js" }), result("a", "write"),
+    start("b", "edit", { path: "two.js" }), result("b", "edit")]);
+  let run, notice;
+  registerHandoff({ registerCommand(name, value) { if (name === "handoff") run = value.handler; } }, root);
+  const ctx = { cwd: root, ui: { notify: text => { notice = text; } }, waitForIdle: async () => {},
+    sessionManager: { buildContextEntries: () => source } };
+  await run("save", ctx);
+  const directory = join(root, ".local", "handoffs");
+  const filename = join(directory, readdirSync(directory)[0]);
+  const record = JSON.parse(readFileSync(filename, "utf8"));
+  record.handoff.files.unshift(join(root, "one.js"));
+  record.stamps.unshift("stale");
+  writeFileSync(filename, JSON.stringify(record));
+  await run("show", ctx);
+  assert.match(notice, /Fix both/);
+  assert.doesNotMatch(notice, /Changed since save/);
+  writeFileSync(join(root, "two.js"), "different size");
+  await run("show", ctx);
+  assert.match(notice, /Changed since save\ntwo.js/);
 });
 
 test("a bare continue offers a bounded inspection hint solely from the active, persisted local branch", async t => {
