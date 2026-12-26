@@ -20,6 +20,9 @@ export class Research {
   private explicitUrls=new Set<string>();
   private seen=new Set<string>();
   private unverifiedRequests=0;
+  private recent:Set<string>[]=[];
+  private redundant=0;
+  private rejected={websearch:0,webfetch:0};
   private failed=new Set<string>();
   private deniedHosts=new Set<string>();
   private counts={websearch:0,webfetch:0};
@@ -34,6 +37,9 @@ export class Research {
     this.checkedMetadata=false;
     this.seen.clear();
     this.unverifiedRequests=0;
+    this.recent=[];
+    this.redundant=0;
+    this.rejected={websearch:0,webfetch:0};
     this.failed.clear();
     this.deniedHosts.clear();
     this.counts={websearch:0,webfetch:0};
@@ -79,7 +85,10 @@ export class Research {
   }
   check(name:string,input:Record<string,unknown>){
     if(name!=="websearch" && name!=="webfetch")return;
-    const stop=(reason:string)=>({block:true,reason:reason+" Use existing evidence and report gaps. Do not repeat."});
+    const stop=(reason:string)=>{
+      if(++this.rejected[name]>=2)this.limits[name]=this.counts[name];
+      return {block:true,reason:reason+" Use existing evidence and report gaps. Do not repeat."};
+    };
     if(this.exhausted(name))return stop("Research limit reached.");
     const {url,host}=this.page(input);
     if(this.formatTask && name==="webfetch" && !this.explicitUrls.has(String(input.url)) &&
@@ -113,6 +122,24 @@ export class Research {
     const key=name==="websearch" ? JSON.stringify([query,input.region??"wt-wt",input.numResults??3]) :
       JSON.stringify([url,input.offset??0,input.maxChars??16000]);
     if(this.seen.has(key))return stop("Already requested this lookup.");
+    if(name==="websearch"){
+      // Compare a short window only. Retain versions and leave short,
+      // unrelated queries alone. Han text also gets adjacent character pairs.
+      const terms=new Set(query.match(/[\p{L}\d]+(?:\.\d+)*/gu)??[]);
+      for(const run of query.match(/[\u4e00-\u9fff]{3,}/g)??[])
+        for(let i=1;i<run.length;i++)terms.add(run.slice(i-1,i+1));
+      const similar=this.recent.filter(prev=>{
+        const common=[...terms].filter(t=>prev.has(t)).length;
+        return common>=5 && common*2 >= .75*(prev.size+terms.size);
+      });
+      if(similar.length>=3){
+        if(++this.redundant>=2)this.limits.websearch=this.counts.websearch;
+        return stop("Three similar searches already ran. Only pursue a different unresolved question.");
+      }
+      this.recent.push(terms);
+      if(this.recent.length>6)this.recent.shift();
+    }
+    this.rejected[name]=0;
     this.seen.add(key);
     this.counts[name]++;
   }

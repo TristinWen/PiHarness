@@ -31,12 +31,29 @@ test("reserve parallel calls, honor separate limits and avoid failed hosts",()=>
   assert.equal(r.check("webfetch",{url:"https://example.org"}),undefined);
   assert.ok(r.exhausted("webfetch"));
   r.start("web search");
+  assert.equal(search("test"),undefined);
+  assert.ok(search("test").block);
+  assert.ok(search("test").block);
+  assert.ok(r.exhausted("websearch"));
+  r.start("web search");
   assert.equal(r.check("webfetch",{url}),undefined);
   assert.equal(r.check("webfetch",{url,offset:100}),undefined);
   assert.ok(search("C:\\Users\\private").block);
   for(let i=0;i<3;i++) r.result("websearch",{},true,"timeout");
   assert.ok(r.exhausted("websearch"));
   assert.ok(!r.exhausted("read"));
+});
+test("bound repeated variants while allowing a genuinely different query",()=>{
+  const r=new Research();
+  r.start("联网搜索");
+  const ask=query=>r.check("websearch",{query});
+  for(const suffix of ["alpha","beta","gamma"])
+    assert.equal(ask("example app supported file types editor "+suffix),undefined);
+  assert.ok(ask("editor supported file types example app delta").block);
+  assert.equal(ask("release notes for version 3.2"),undefined);
+  assert.ok(ask("example app supported file types editor epsilon").block);
+  assert.ok(r.exhausted("websearch"));
+  assert.equal(r.exhausted("webfetch"),false);
 });
 test("research unknown formats without sending private filenames or constructing search pages",()=>{
   const r=new Research();
