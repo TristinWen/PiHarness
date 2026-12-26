@@ -1,6 +1,13 @@
 import type { ExtensionAPI, AgentBeforeSettleEvent } from "@earendil-works/pi-coding-agent";
 import { normalizeText, repeatedSegment } from "./repetition.ts";
 
+const PASSIVE = new Set(["ls", "find", "read", "grep", "list_sessions", "set_on_exit", "update_plan"]);
+function localCheck(tool: string, details: unknown) {
+  if (!["write", "edit", "read", "codemode"].includes(tool)) return;
+  const status = (details as { piHarnessCheck?: unknown } | undefined)?.piHarnessCheck;
+  return typeof status === "string" ? status : undefined;
+}
+
 // Only trust structured signals from local checks, never phrases in file contents.
 // A subsequent mutation or user turn invalidates an older diagnostic.
 function review(event: AgentBeforeSettleEvent) {
@@ -8,13 +15,13 @@ function review(event: AgentBeforeSettleEvent) {
   for (let i = messages.length - 2; i >= 0; i--) {
     const message = messages[i];
     if (message.role === "user") break;
-    if (message.role !== "toolResult" || message.isError) continue;
-    const check = (message.details as { piHarnessCheck?: string } | undefined)?.piHarnessCheck;
+    if (message.role !== "toolResult") continue;
+    const check = localCheck(message.toolName, message.details);
     if (check === "review table comparison")
       return "The last source comparison flagged possible discrepancies. Reconcile matched sums and exception IDs using that evidence. Keep valid derived values, correct any actual errors and revise your answer.";
     if (check === "syntax failed" || check === "Unity check failed")
       return "The latest saved file failed a local check. Address the reported failure within the authorized scope. Never claim it passed unless a new check confirms it.";
-    if (check || !["ls", "find", "read", "grep"].includes(message.toolName)) break;
+    if (check || !PASSIVE.has(message.toolName)) break;
   }
 }
 
@@ -23,10 +30,29 @@ function review(event: AgentBeforeSettleEvent) {
 export function registerRecovery(pi: ExtensionAPI) {
   let continued = false;
   let direct = false;
-  pi.on("message_start", event => {
-    if (event.message.role === "user") continued = direct = false;
+  // Only the enclosing codemode result reaches the transcript. Preserve a
+  // nested check even if the script prints nothing or throws after saving.
+  const checks = new Map<string, string>();
+  pi.on("tool_result", (event, ctx) => {
+    if (ctx.model?.provider !== "piharness" || process.env.PIHARNESS_RECOVERY === "0") return;
+    const parent = event.parentToolCallId;
+    if (parent) {
+      const check = localCheck(event.toolName, event.details);
+      if (check) checks.set(parent, check);
+      else if (!PASSIVE.has(event.toolName)) checks.delete(parent);
+    } else if (event.toolName === "codemode") {
+      const check = checks.get(event.toolCallId);
+      checks.delete(event.toolCallId);
+      if (check) return { details: { ...(event.details ?? {}), piHarnessCheck: check } };
+    }
   });
-  pi.on("agent_settled", () => { direct = false; });
+  pi.on("message_start", event => {
+    if (event.message.role === "user") {
+      continued = direct = false;
+      checks.clear();
+    }
+  });
+  pi.on("agent_settled", () => { direct = false; checks.clear(); });
   pi.on("agent_before_settle", (event, ctx) => {
     if (continued || ctx.model?.provider !== "piharness" || process.env.PIHARNESS_RECOVERY === "0" ||
         event.outcome !== "completed" || event.continue || ctx.signal?.aborted ||

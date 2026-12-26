@@ -64,3 +64,30 @@ test("only a current structured local failure can request one final review", () 
   assert.equal(direct(),false);
   assert.equal(check(failed),undefined);
 });
+
+test("codemode preserves one nested save failure across status checks and script errors", () => {
+  const {hooks,ctx,last,event,settle} = fixture();
+  last.stopReason = "stop";
+  const child = (parentToolCallId, toolName, piHarnessCheck) =>
+    hooks.tool_result({parentToolCallId, toolName, details:{piHarnessCheck}}, ctx);
+  const result = toolCallId => hooks.tool_result({toolName:"codemode",toolCallId,details:{calls:[{id:"1"}]}},ctx);
+  child("a","write","syntax failed");
+  child("a","list_sessions");
+  child("b","edit","Unity check failed");
+  child("b","exec_command");
+  child("c","exec_command","syntax failed");
+  assert.equal(result("b"), undefined);
+  assert.equal(result("c"), undefined);
+  const parent = result("a");
+  assert.equal(result("a"),undefined);
+  assert.deepEqual(parent.details.calls,[{id:"1"}]);
+  event.context.contextMessages = [
+    {role:"toolResult",toolName:"codemode",isError:true,...parent},
+    {role:"toolResult",toolName:"update_plan"},last,
+  ];
+  assert.match(settle().entries.at(-1).content,/failed a local check/);
+  assert.equal(settle(),undefined);
+  child("d","edit","Unity check failed");
+  hooks.message_start({message:{role:"user"}});
+  assert.equal(result("d"),undefined);
+});
