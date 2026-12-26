@@ -1,3 +1,4 @@
+import { originalCommand } from "./windows.ts";
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import path from "node:path";
@@ -39,7 +40,7 @@ function testCommand(cmd: unknown) {
 }
 
 function testKey(input: Record<string, unknown>) {
-  const cmd = input?.cmd ?? input?.command;
+  const cmd = originalCommand(input?.cmd ?? input?.command);
   if (testCommand(cmd))
     return createHash("sha256").update(JSON.stringify([cmd, input.workdir, input.shell])).digest("hex");
 }

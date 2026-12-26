@@ -1,3 +1,4 @@
+import { originalCommand } from "./windows.ts";
 import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -51,7 +52,7 @@ function review(event: ToolCallEvent, root: string) {
     return;
   }
   if (!["exec_command", "bash", "powershell"].includes(event.toolName)) return;
-  const cmd = input.cmd ?? input.command;
+  const cmd = originalCommand(input.cmd ?? input.command);
   if (typeof cmd !== "string") return;
   if (destructive(cmd)) return cmd;
   const cwd = typeof input.workdir === "string" ? path.resolve(root, input.workdir) : root;

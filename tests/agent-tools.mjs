@@ -124,6 +124,11 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
   assert.equal(poll.details.exit_code, 0, poll.content[0].text);
   assert.match(poll.content[0].text, /job-finished/);
 
+  const unicode = await call("exec_command", {
+    cmd: 'powershell -NoProfile -Command "Get-Item one.txt | ForEach-Object { $_.Name + \'中文\' }"',
+    yield_time_ms: 10000,
+  });
+  assert.match(unicode.content[0].text, /one\.txt中文/);
   const batch = await call("codemode", {
     code: 'return await Promise.all(["one.txt", "two.txt"].map(path => tools.read({path})));',
   });

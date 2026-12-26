@@ -1,3 +1,4 @@
+import { originalCommand } from "./windows.ts";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
@@ -83,7 +84,7 @@ function targetOf(event: ToolCallEvent) {
   const input = event.input as Record<string, unknown>;
   if (event.toolName === "edit" || event.toolName === "write") return input.path;
   if (!["powershell", "bash", "exec_command"].includes(event.toolName) || input.workdir) return;
-  const cmd = input.cmd ?? input.command;
+  const cmd = originalCommand(input.cmd ?? input.command);
   if (typeof cmd !== "string" || /[;&|$<>@{}()\r\n\x60]/.test(cmd.replace(/>>?/, ""))) return;
   const target = cmd.match(/^\s*(?:Set-Content|Add-Content|Out-File)\s+(?:-(?:LiteralPath|Path|FilePath)\s+)?('[^']+'|"[^"]+"|[^\s'"]+)/i)?.[1]
     ?? cmd.match(/\s+>>?\s*('[^']+'|"[^"]+"|[^\s'"]+)\s*$/)?.[1];

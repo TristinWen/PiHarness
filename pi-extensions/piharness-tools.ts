@@ -22,6 +22,7 @@ import { registerFallback } from "./fallback.ts";
 import { registerProject } from "./project.ts";
 import { confirmRisk } from "./permissions.ts";
 import { registerAdaptive } from "./adaptive.ts";
+import { windowsCommand } from "./windows.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -268,6 +269,10 @@ export default function (pi: ExtensionAPI) {
     if (ctx.model?.provider === "piharness") return compactLookups(event.messages);
   });
   registerHandoff(pi, ROOT);
+  pi.on("tool_call", (event, ctx) => {
+    if (process.platform === "win32" && ctx?.model?.provider === "piharness" && event.toolName === "exec_command")
+      return windowsCommand(event.input);
+  });
   const pendingReport = registerFileChecks(pi, python);
   registerUnity(pi, ROOT);
   registerSemantic(pi, ROOT, python);

@@ -1,3 +1,4 @@
+import { originalCommand } from "./windows.ts";
 import { createHash } from "node:crypto";
 import type { ContextEvent, ToolResultEvent, TurnEndEvent } from "@earendil-works/pi-coding-agent";
 
@@ -35,6 +36,7 @@ export function compactLookups(messages: ContextEvent["messages"]) {
 // This only classifies observations, never permissions. All pipeline stages
 // and statements must be simple lookups. Leave scripts and redirects opaque.
 function inspecting(name: string, command: unknown) {
+  command = originalCommand(command);
   if (READ_ONLY.has(name)) return true;
   if (!["powershell", "bash", "exec_command"].includes(name) ||
       typeof command !== "string" || /[&<>$`#(){}]/.test(command)) return false;
