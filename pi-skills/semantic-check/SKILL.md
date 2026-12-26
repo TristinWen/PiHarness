@@ -14,4 +14,6 @@ Use this skill when a user requests semantic checks. First confirm that the sess
 
 Start with one definition or file. Use forward slashes for paths, limit results with `max_answer_chars` and avoid a full repository dump. Keep edits in Pi's normal editing tools and validate with the project's actual tests. Unity projects still require compilation and EditMode verification.
 
+For C#, check a known cross-file reference. A runtime-only dotnet installation can start Roslyn yet leave the project unloaded. Empty diagnostics under those conditions are inconclusive. The setup guide covers selecting an existing SDK with `--dotnet-root`.
+
 If the tools are absent, use existing code navigation, search and compiler checks. Explain the optional setup in `../../docs/semantic-check.md` relative to this skill directory when relevant. Do not enable servers, install dependencies or change configuration for a read-only task.

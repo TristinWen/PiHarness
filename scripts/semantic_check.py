@@ -48,10 +48,23 @@ def install():
                     f"serena-agent=={VERSION}"], cwd=ROOT, env=env, check=True)
 
 
-def snippet(project):
+def sdk_environment(root):
+    root = root.resolve(strict=True)
+    host = root / "dotnet.exe"
+    if not host.is_file() or not any((root / "sdk").glob("*/MSBuild.dll")):
+        raise ValueError("Select a .NET SDK root containing dotnet.exe and sdk/<version>/MSBuild.dll.")
+    # Pi expands the reference at MCP startup. Do not capture the current PATH
+    # in a shareable snippet, or change the shell running Pi.
+    return {"PATH": str(root) + ";${PATH}", "DOTNET_ROOT": str(root), "DOTNET_HOST_PATH": str(host),
+            "DOTNET_CLI_HOME": str(ROOT / "dotnet"), "DOTNET_GENERATE_ASPNET_CERTIFICATE": "false",
+            "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "false", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+
+
+def snippet(project, dotnet_root=None):
     project = project.resolve(strict=True)
     if not project.is_dir():
         raise ValueError("Expected a project directory.")
+    sdk = sdk_environment(dotnet_root) if dotnet_root else {}
     server = ROOT / "env/Scripts/serena.exe"
     if not server.is_file():
         raise ValueError("Run semantic_check.py --install first.")
@@ -80,7 +93,7 @@ def snippet(project):
                  "--context", "ide", "--mode", "no-memories", "--agent-interface", "tools",
                  "--enable-web-dashboard", "false", "--enable-gui-log-window", "false"],
         "cwd": str(ROOT),
-        "env": {**environment(), "SERENA_HOME": str(home)},
+        "env": {**environment(), "SERENA_HOME": str(home), **sdk},
         "exposure": "hidden",
         "toolExposure": {query: "direct" for query in QUERIES},
         "timeout": 120,
@@ -92,12 +105,20 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--install", action="store_true")
     group.add_argument("--project", type=Path)
+    parser.add_argument("--dotnet-root", type=Path, help="Use a specific .NET SDK for C# language queries.")
     args = parser.parse_args()
+    if args.install and args.dotnet_root:
+        parser.error("--dotnet-root requires --project.")
     try:
         if args.install:
             install()
         else:
-            print(json.dumps(snippet(args.project), indent=2))
+            if not args.dotnet_root and any(any(args.project.glob(mask)) for mask in ("*.csproj", "*.sln", "*.slnx")):
+                host = shutil.which("dotnet")
+                if not host or not any((Path(host).parent / "sdk").glob("*/MSBuild.dll")):
+                    print("No .NET SDK found next to dotnet on PATH. Use --dotnet-root for C# projects. "
+                          "References and diagnostics can be empty when project loading fails.", file=sys.stderr)
+            print(json.dumps(snippet(args.project, args.dotnet_root), indent=2))
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
 

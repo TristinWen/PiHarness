@@ -13,6 +13,23 @@ from piharness import config, runtime
 
 
 class SerenaTests(unittest.TestCase):
+    def test_select_sdk_without_capturing_or_modifying_path(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        sdk = root / "portable dotnet"
+        sdk.mkdir()
+        (sdk / "dotnet.exe").touch()
+        with self.assertRaisesRegex(ValueError, "SDK"):
+            semantic_check.sdk_environment(sdk)
+        binaries = sdk / "sdk/10.0.405"
+        binaries.mkdir(parents=True)
+        (binaries / "MSBuild.dll").touch()
+        with patch.dict(os.environ, PATH="private search path"):
+            env = semantic_check.sdk_environment(sdk)
+            self.assertEqual(env["PATH"], str(sdk) + ";${PATH}")
+            self.assertEqual(env["DOTNET_HOST_PATH"], str(sdk / "dotnet.exe"))
+            self.assertEqual(env["DOTNET_ROOT"], str(sdk))
+            self.assertEqual(os.environ["PATH"], "private search path")
+
     def test_disabled_project_scoped_server_with_query_tools_only(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(config, "LOCAL", root))
