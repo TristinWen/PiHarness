@@ -30,7 +30,17 @@ Choose a `win-cuda-…-x64` build compatible with your driver. If PrismML ships 
 
 ### 2. Add a model
 
-Already have a compatible GGUF? Use it directly. To try [Bonsai 2 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf), choose **one** of the first two files below. Download sizes exclude the memory needed for caches and computation.
+Already have a compatible GGUF? Use it directly. For a first run, try **Bonsai 2.5 27B Uncensored**. Choose one community build below and keep its original filename under `models/source/`.
+
+| Direct model download | File size | Suggested text window | Use case |
+| --- | ---: | --- | --- |
+| [Bonsai 2.5 27B Uncensored · PTQ1_0](https://huggingface.co/MECHANISIS/Ternary-Bonsai-2.5-27B-Uncensored-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf?download=true) | 5.99 GB | 64K | Primary model for coding, multi-file edits and offline tasks |
+| [Bonsai 2 27B Abliterated · PTQ1_0](https://huggingface.co/BoldingBuilds/Ternary-Bonsai-2-27B-Abliterated-PTQ1_0-GGUF/resolve/main/Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf?download=true) | 5.95 GB | 64K | Fallback and reproducing earlier results |
+| [Ornith 1.5 9B Heretic · Q4_K_M](https://huggingface.co/Thunder13240/Ornith-1.5-9B-heretic-GGUF/resolve/main/Ornith-1.5-9B-heretic-Q4_K_M.gguf?download=true) | 5.63 GB | 64K, try 128K for long documents | Quick answers and long-document retrieval |
+
+These windows reflect text-only runs on an **RTX 4070 Laptop GPU with 8 GB VRAM**. Allow extra VRAM for the KV cache, compute buffers and optional vision projector. Start with automatic estimation or try 32K if memory is tight. Both Bonsai builds require the PrismML runtime.
+
+**Optional official builds.** For [original Bonsai 2 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf), choose one of the first two files below.
 
 | File | Download | When to use it |
 | --- | ---: | --- |
@@ -47,8 +57,7 @@ PiHarness/
 │   ├── llama-cli.exe
 │   └── ggml-cuda.dll       …and the remaining runtime DLLs
 └── models/source/
-    ├── Ternary-Bonsai-2-27B-PTQ1_0.gguf
-    └── Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf
+    └── Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf
 ```
 
 Bonsai 2 PTQ1_0 and PQ2_0 require the PrismML runtime. Files with a separate `mmproj` marker in their names appear in the vision projector list. If you browse for a projector manually, confirm it matches your model.

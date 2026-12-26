@@ -30,7 +30,17 @@ PiHarness 把模型选择、视觉投影、Pi Agent 和 llama.cpp 放在同一�
 
 ### 2. 放入模型
 
-已有兼容的 GGUF 可以直接使用。初次尝试 [Bonsai 2 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf) 时，从下表前两项中**任选一个主模型**即可。文件大小仅供下载参考，运行时还需要缓存和计算空间。
+已有兼容的 GGUF 可直接使用。首次使用推荐 **Bonsai 2.5 27B Uncensored**。以下社区版本任选一个，保留原文件名放入 `models/source/`。
+
+| 主模型直链 | 下载大小 | 建议文本窗口 | 适用场景 |
+| --- | ---: | --- | --- |
+| [Bonsai 2.5 27B Uncensored · PTQ1_0](https://huggingface.co/MECHANISIS/Ternary-Bonsai-2.5-27B-Uncensored-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf?download=true) | 5.99 GB | 64K | 主力模型，日常开发、多文件修改与离线任务 |
+| [Bonsai 2 27B Abliterated · PTQ1_0](https://huggingface.co/BoldingBuilds/Ternary-Bonsai-2-27B-Abliterated-PTQ1_0-GGUF/resolve/main/Ternary-Bonsai-2-27B-Abliterated-PTQ1_0.gguf?download=true) | 5.95 GB | 64K | 备用模型，复现旧版结果 |
+| [Ornith 1.5 9B Heretic · Q4_K_M](https://huggingface.co/Thunder13240/Ornith-1.5-9B-heretic-GGUF/resolve/main/Ornith-1.5-9B-heretic-Q4_K_M.gguf?download=true) | 5.63 GB | 64K，长文可试 128K | 快速问答与长文检索 |
+
+以上窗口参考 **RTX 4070 Laptop（8 GB 显存）** 纯文本实测。下载大小不等于显存需求，KV 缓存、计算缓冲区和视觉投影还会占用显存。首次启动建议使用自动估算，显存不足时可降至 32K。两款 Bonsai 都需要 PrismML 运行时。
+
+**官方原版可选。** 如需 [Bonsai 2 27B 官方版](https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf)，从下表前两项中任选一个。
 
 | 文件 | 下载大小 | 用途 |
 | --- | ---: | --- |
@@ -47,8 +57,7 @@ PiHarness/
 │   ├── llama-cli.exe
 │   └── ggml-cuda.dll       …以及其余运行时 DLL
 └── models/source/
-    ├── Ternary-Bonsai-2-27B-PTQ1_0.gguf
-    └── Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf
+    └── Ternary-Bonsai-2.5-27B-Uncensored-PTQ1_0.gguf
 ```
 
 Bonsai 2 的 PTQ1_0 和 PQ2_0 需要 PrismML 运行时。文件名中带独立 `mmproj` 标记的文件会出现在视觉投影列表。手动指定投影时，请核对它是否与主模型匹配。
