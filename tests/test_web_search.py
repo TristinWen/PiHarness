@@ -18,10 +18,20 @@ class SearchDependencyTests(unittest.TestCase):
             web_search.main()
         ensure.assert_not_called()
 
+    def test_redirects_duplicates_and_fallback(self):
+        for failure in (TimeoutError(), [{"href": "/go/v1/opaque"}]):
+            client = MagicMock()
+            client.text.side_effect = [failure, [
+                {"href": "javascript:void(0)"}, {"href": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa"},
+                {"href": "https://example.org/a"}]]
+            rows = web_search.search(client, "中文", "wt-wt", 3)
+            self.assertEqual([row["url"] for row in rows], ["https://example.org/a"])
+            self.assertEqual(client.text.call_count, 2)
+
     def test_first_search_keeps_installer_output_out_of_json(self):
         module = MagicMock()
         client = module.DDGS.return_value.__enter__.return_value
-        client.text.return_value = [{"title": "one", "href": "url"}]
+        client.text.return_value = [{"title": "one", "href": "https://example.org"}]
         with patch.object(sys, "argv", ["search", "test"]), patch.dict(sys.modules, ddgs=module), \
                 patch.object(runtime.importlib.util, "find_spec", side_effect=[None, object()]), \
                 patch.object(runtime.subprocess, "run") as install:
