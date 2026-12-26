@@ -7,10 +7,13 @@ from itertools import islice
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
+import subprocess
 import time
 import zipfile
 
+from .config import CREATE_NO_WINDOW
 from .documents import office
 from .knowledge import pages, terms
 from .unity import linked
@@ -95,6 +98,30 @@ def _inventory(root: Path, deadline: float):
         except OSError:
             partial = True
     return files, skipped, partial
+
+
+def _filter_ignored(root: Path, files: list[Path]) -> list[Path]:
+    """Let Git interpret nested ignore files and tracked exceptions in one call."""
+    if not files or not any((p / ".git").is_file() or (p / ".git/HEAD").is_file()
+                            for p in (root, *root.parents)):
+        return files
+    git = shutil.which("git")
+    if not git:
+        raise ValueError("Git is required to respect repository exclusions. Select individual files instead.")
+    paths = [p.as_posix().encode("utf8") for p in files]
+    try:
+        result = subprocess.run(
+            [git, "--no-optional-locks", "-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
+            cwd=root, input=b"\0".join(paths) + b"\0", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")},
+            timeout=2, creationflags=CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError("Git ignore check unavailable. No project files sampled.") from exc
+    if result.returncode not in (0, 1):
+        raise ValueError("Could not verify Git exclusions. No project files sampled.")
+    ignored = set(result.stdout.split(b"\0"))
+    return [file for file, encoded in zip(files, paths) if encoded not in ignored]
 
 
 def _candidates(files, keywords):
@@ -217,7 +244,9 @@ def brief(root: Path, query: str = "", max_bytes: int = 12000) -> str:
     root = root.resolve(strict=True)
     budget = max(0, min(max_bytes, 24000))
     deadline = time.monotonic() + 4
-    files, skipped, partial = _inventory(root, deadline - 2)
+    candidates, skipped, partial = _inventory(root, deadline - 2)
+    files = _filter_ignored(root, candidates)
+    skipped += len(candidates) - len(files)
     keywords = list(islice(dict.fromkeys(w for w in terms(query[:256], query=True) if len(w) >= 2), 12))
     rows, unread = _sample(root, files, keywords, max(2, min(12, budget // 850)), deadline)
     types = Counter(p.suffix.lower() or "(none)" for p in files)

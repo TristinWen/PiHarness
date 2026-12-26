@@ -1,4 +1,6 @@
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -28,6 +30,25 @@ class ProjectBriefTests(unittest.TestCase):
         with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("word/document.xml",
                              f'<document xmlns="urn:test"><p><t>{text}</t></p></document>')
+
+    @unittest.skipUnless(shutil.which("git"), "Git integration")
+    def test_native_git_ignore_handles_nested_exceptions_and_unicode(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.put(".gitignore", "*.txt\n")
+        self.put("docs/.gitignore", "!公开 文档.txt\n")
+        self.put("docs/不展示.txt", "HIDDEN_SAMPLE")
+        self.put("docs/公开 文档.txt", "VISIBLE_SAMPLE")
+        self.put("docs/tracked.txt", "TRACKED_SAMPLE")
+        subprocess.run(["git", "add", "--force", "docs/tracked.txt"], cwd=self.root, check=True)
+        for directory in (self.root, self.root / "docs"):
+            text = project_brief.brief(directory)
+            self.assertIn("VISIBLE_SAMPLE", text)
+            self.assertIn("TRACKED_SAMPLE", text)
+            self.assertNotIn("HIDDEN_SAMPLE", text)
+            self.assertNotIn("不展示", text)
+        with patch("piharness.project_brief.shutil.which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "Git is required"):
+                project_brief.brief(self.root)
 
     def test_cached_document_reader_can_resume_office_text(self):
         import extract_content

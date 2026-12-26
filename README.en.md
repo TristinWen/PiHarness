@@ -288,7 +288,7 @@ Local sessions revisit the goal during extended lookups. Repeated read-only resu
 
 **Folder overview.** Ask for a brief overview of a project by name. Local Pi can use `project_brief` to select a unique child directory by partial name and sample reports, README files, source and configuration. Short overviews can finish directly from enough evidence. Specify the scope for deeper verification or comparisons. Use `/brief path` to preview the sample.
 
-Sampling skips links, common dependency folders and sensitive filenames. It scans up to 12,000 entries and samples up to 12 files, using the first three pages of PDFs. Sampling and secret detection can miss information. Choose only directories you are willing to share with the model. Use `document_read` for resumable PDF, DOCX, XLSX and text excerpts cached in `.local/content-cache/`.
+Git worktrees use a single local Git call to exclude ignored files. Sampling skips links, common dependency folders and sensitive filenames. It scans up to 12,000 entries and samples up to 12 files, using the first three pages of PDFs. Sampling and secret detection can miss information. Choose only directories you are willing to share with the model. Use `document_read` for resumable PDF, DOCX, XLSX and text excerpts cached in `.local/content-cache/`.
 
 **Managed Pi version.** Run `/pi-version` for the installed version or `/pi-version latest` to query npm without installing. To upgrade, enter `/pi-version install x.y.z` with an exact version. The installer stages and checks package metadata and the executable, then switches directories and retains the previous installation. Restart Pi to use the new version. The command runs only on explicit input and never publishes PiHarness.
 
