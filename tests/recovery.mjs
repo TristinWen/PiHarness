@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { registerRecovery } from "../pi-extensions/recovery.ts";
+
+function fixture(content = [{ type: "text", text: "partial response" }]) {
+  const hooks = {};
+  const direct = registerRecovery({ on(name, hook) { hooks[name] = hook; } });
+  const ctx = {model:{provider:"piharness"}, hasPendingMessages:()=>false, getContextUsage:()=>({tokens:100, contextWindow:4096})};
+  const last = {role:"assistant",stopReason:"length",content};
+  const event = {entries:[{type:"custom",customType:"earlier"}],outcome:"completed",
+    context:{pendingMessages:[],contextMessages:[last]}};
+  const settle = (options={}, context=ctx) => hooks.agent_before_settle({...event,...options},context);
+  return {hooks,direct,ctx,last,event,settle};
+}
+
+test("Pi boundary resumes a truncated answer once, preserving other proposals and fresh steering", () => {
+  const {hooks,direct,ctx,event,settle} = fixture();
+  for (const outcome of ["aborted","error"]) assert.equal(settle({outcome}),undefined);
+  assert.equal(settle({continue:true}),undefined);
+  assert.equal(settle({}, {...ctx,signal:AbortSignal.abort()}),undefined);
+  assert.equal(settle({}, {...ctx,model:{provider:"openai"}}),undefined);
+  assert.equal(settle({}, {...ctx,hasPendingMessages:()=>true}),undefined);
+  assert.equal(settle({}, {...ctx,getContextUsage:()=>({tokens:3900,contextWindow:4096})}),undefined);
+  assert.equal(settle({context:{...event.context,pendingMessages:[{}]}}),undefined);
+  const answer = settle();
+  assert.ok(answer.continue && direct());
+  assert.equal(answer.entries[0],event.entries[0]);
+  assert.match(answer.entries.at(-1).content,/Resume/);
+  assert.equal(settle(),undefined);
+  hooks.agent_settled();
+  assert.equal(direct(),false);
+  hooks.message_start({message:{role:"user"}});
+  assert.ok(settle().continue);
+});
+
+test("detect repeated prose in both languages without echoing internal reasoning or retrying tools", () => {
+  for (const sample of ["现在我需要再一次检查当前所有可用的文件。","I should really look at all the files again. "]) {
+    const {settle} = fixture([{type:"thinking",thinking:sample.repeat(5)},{type:"text",text:"Incomplete"}]);
+    const hint = settle().entries.at(-1).content;
+    assert.match(hint,/direct answer/);
+    assert.ok(!hint.includes(sample));
+  }
+  for (const content of [[],[{type:"toolCall"}],[{type:"text",text:" "} ]])
+    assert.equal(fixture(content).settle(),undefined);
+  const {last,settle} = fixture();
+  last.stopReason="stop";
+  assert.equal(settle(),undefined);
+});

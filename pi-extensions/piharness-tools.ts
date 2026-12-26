@@ -10,6 +10,7 @@ import { projectRoot, registerUnity, unityBridge } from "./unity.ts";
 import { hostQuestion, registerPiVersion, runtimeHint } from "./pi-version.ts";
 import { registerFileChecks } from "./file-checks.ts";
 import { ToolLoop } from "./tool-loop.ts";
+import { registerRecovery } from "./recovery.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -238,6 +239,7 @@ export default function (pi: ExtensionAPI) {
   registerFileChecks(pi, python);
   registerUnity(pi, ROOT);
   registerPiVersion(pi, ROOT);
+  const directRecovery = registerRecovery(pi);
   pi.on("session_start", (_event, ctx) => {
     const project = projectRoot(ctx.cwd);
     if (!project) return;
@@ -356,6 +358,10 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_provider_request", (event, ctx) => {
     if (ctx.model?.provider !== "piharness") return;
     const original = event.payload as Record<string, unknown>;
+    if (directRecovery() && ctx.model.id === "bonsai-2-27b") {
+      return { ...original, thinking_budget_tokens: 0,
+        chat_template_kwargs: { ...(original.chat_template_kwargs ?? {}), enable_thinking: false } };
+    }
     if (firstLookup === "host_status" && !toolCallsThisRequest && Array.isArray(original.messages) &&
         (!original.tool_choice || original.tool_choice === "auto")) {
       const facts = runtimeHint(ROOT);
