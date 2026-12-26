@@ -148,7 +148,9 @@ const documentRead = defineTool({
     const data = await python("extract_content.py", args, signal, 120000);
     const ocr = data.needsVisionOcr ? `\nLow text density. First cached image: ${data.renderedPages[0]}. Set startPage and endPage to inspect one page at a time.` : "";
     const range = data.totalPages ? `; pages=${data.startPage}-${data.endPage}/${data.totalPages}` : "";
-    const resume = data.nextOffset === null ? "complete" : `continue with offset=${data.nextOffset}`;
+    const resume = data.nextOffset != null ? `keep this range and continue with offset=${data.nextOffset}`
+      : data.nextPage != null ? `continue with startPage=${data.nextPage}, offset=0` +
+        (params.endPage == null ? "" : `, endPage=${params.endPage}`) : "complete";
     return { content: [{ type: "text" as const, text: `[cache=${data.cache}; hit=${data.cacheHit}${range}; ${resume}]${ocr}\n${data.text}` }], details: data };
   },
 });

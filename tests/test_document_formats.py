@@ -82,6 +82,74 @@ class LocalDocumentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, message):
                 documents.markdown_document(source.read_bytes(), ".pptx")
 
+    def test_pdf_text_and_unsupported_inputs_rejected_before_hashing(self):
+        for name, size in [("huge.txt", 17 << 20), ("huge.pdf", 65 << 20), ("unsupported.bin", 10)]:
+            source = self.root / name
+            with source.open("wb") as stream:
+                stream.truncate(size)
+            with self.subTest(name=name), patch.object(Path, "open", side_effect=AssertionError):
+                with self.assertRaisesRegex(ValueError, "MiB|no content adapter"):
+                    extract_content.cache_key(source)
+
+    def test_pdf_range_and_offset_resume_without_extracting_other_pages(self):
+        try:
+            from pypdf import PageObject, PdfWriter
+        except ImportError:
+            self.skipTest("pypdf is optional")
+        source = self.root / "text.pdf"
+        writer = PdfWriter()
+        for _ in range(9):
+            writer.add_blank_page(width=160, height=100)
+        writer.write(source)
+        with patch.object(PageObject, "extract_text", return_value="word " * 40) as extract:
+            first = self.read(source, "--start-page", "3", "--end-page", "8", "--max-chars", "23")
+            self.assertEqual(extract.call_count, 4)
+            self.assertEqual((first["startPage"], first["endPage"], first["totalPages"]), (3, 6, 9))
+            self.assertEqual(first["nextOffset"], 23)
+            self.assertIsNone(first["nextPage"])
+            self.assertIn("Page 3", first["text"])
+            rest = self.read(source, "--start-page", "3", "--end-page", "8", "--offset", "23")
+            self.assertTrue(rest["cacheHit"])
+            self.assertTrue(rest["truncated"])
+            self.assertIsNone(rest["nextOffset"])
+            self.assertEqual(rest["nextPage"], 7)
+            self.assertIn("Page 6", rest["text"])
+            self.assertNotIn("Page 7", rest["text"])
+            self.assertEqual(extract.call_count, 4)
+            last = self.read(source, "--start-page", "7", "--end-page", "8")
+            self.assertNotEqual(last["cache"], first["cache"])
+            self.assertEqual(extract.call_count, 6)
+            self.assertIn("Page 7", last["text"])
+            self.assertFalse(last["truncated"])
+            self.assertIsNone(last["nextPage"])
+            through_end = self.read(source, "--start-page", "7")
+            self.assertEqual(through_end["endPage"], 9)
+            self.assertIsNone(through_end["nextPage"])
+            with self.assertRaisesRegex(ValueError, "range"):
+                extract_content.load_or_extract(source, extract_content.cache_key(source), 4, 2)
+
+    def test_pdf_renders_selected_pages_only_with_pixel_limit(self):
+        try:
+            from pypdf import PdfWriter
+            import pypdfium2
+            from PIL import Image
+        except ImportError:
+            self.skipTest("PDF rendering is optional")
+        source = self.root / "scans.pdf"
+        writer = PdfWriter()
+        for _ in range(8):
+            writer.add_blank_page(width=400, height=400)
+        writer.write(source)
+        with patch.object(extract_content, "PDF_PIXELS", 100000):
+            result = self.read(source, "--start-page", "5", "--end-page", "5")
+        self.assertEqual(len(result["renderedPages"]), 1)
+        path = Path(result["renderedPages"][0])
+        self.assertEqual(path.name, "page-0005.png")
+        self.assertEqual(list(self.root.rglob("*.png")), [path])
+        with Image.open(path) as image:
+            self.assertLessEqual(image.width * image.height, 100000)
+        self.assertIsNone(result["nextPage"])
+
     def test_low_density_pdf_uses_installed_renderer_or_reports_missing_dependency(self):
         try:
             from pypdf import PdfWriter
