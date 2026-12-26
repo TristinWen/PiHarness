@@ -67,3 +67,12 @@ test("install waits for idle, verifies activated metadata and reports restart", 
   assert.match(await run("install 1.13.0"), /locked/i);
   assert.match(await run(""), /1\.12\.0/);
 });
+
+test("host version hints are confined to local informational prompts", async () => {
+  const {hostQuestion} = await import("../pi-extensions/pi-version.ts");
+  for (const prompt of ["告诉我当前 Pi 版本及如何升级，暂时不安装，不联网。", "What version of Pi is installed?",
+    "当前 Pi Agent 版本是多少", "当前 Node.js 版本"]) assert.ok(hostQuestion(prompt),prompt);
+  for (const prompt of ["更新当前Pi版本", "当前 Pi 版本与最新版本对比", "Update installed Pi version", "What version of pip?",
+    "修改项目依赖里的 Node 版本", "current project node version", "What Pi version should I install?"])
+    assert.equal(hostQuestion(prompt),false,prompt);
+});

@@ -141,6 +141,9 @@ Task progress: ${this.calls} calls, ${this.errors} errors, ${this.changes} succe
     }
     // Change just this outbound completion. Pi's session tool list stays intact.
     const { tools, tool_choice, parallel_tool_calls, ...rest } = body;
+    if (messages.at(-1)?.role === "tool") {
+      messages.push({ role: "user", content: "End of available evidence. Answer in plain language. Do not emit tool markup or claim an unverified result." });
+    }
     const template = body.chat_template_kwargs;
     return { ...rest, messages, ...(template && typeof template === "object"
       ? { chat_template_kwargs: { ...template, enable_thinking: false }, thinking_budget_tokens: 0 }

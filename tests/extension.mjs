@@ -331,3 +331,18 @@ test("short overviews finish on adequate evidence while mixed or partial tasks k
   assert.ok(hooks.tool_call({toolName:"read",input:{path:"report.docx"}},ctx).block);
   assert.equal(hooks.tool_call({toolName:"read",input:{path:"report.txt"}},ctx),undefined);
 });
+
+test("redirect blocked overwrites to edit without forcing another read of unchanged files", () => {
+  const ctx = { cwd: process.cwd(), model: {provider:"piharness",id:"local"} };
+  const payload = {messages:[],tools:["read","edit","write"].map(name=>({function:{name}}))};
+  const input = {path:"README.md",content:"never written"};
+  hooks.before_agent_start();
+  hooks.tool_result({toolName:"read",input,isError:false},ctx);
+  const blocked=hooks.tool_call({toolName:"write",input},ctx);
+  assert.equal(blocked.block,true);
+  assert.match(blocked.reason,/already read/);
+  assert.deepEqual(hooks.before_provider_request({payload},ctx).tools,payload.tools.slice(0,2));
+  hooks.message_start({message:{role:"user",content:"next task"}});
+  assert.equal(hooks.before_provider_request({payload},ctx),undefined);
+  assert.match(hooks.tool_call({toolName:"write",input},ctx).reason,/MUST be read/);
+});
