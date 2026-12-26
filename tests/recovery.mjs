@@ -46,3 +46,21 @@ test("detect repeated prose in both languages without echoing internal reasoning
   last.stopReason="stop";
   assert.equal(settle(),undefined);
 });
+
+test("only a current structured local failure can request one final review", () => {
+  const {last, event, settle, direct} = fixture();
+  last.stopReason = "stop";
+  const result = {role:"toolResult",toolName:"edit",content:[{type:"text",text:"syntax failed"}]};
+  const failed = {...result,details:{piHarnessCheck:"syntax failed"}};
+  const check = (...history) => {
+    event.context.contextMessages = [...history,last];
+    return settle();
+  };
+  assert.equal(check(result),undefined);
+  assert.equal(check(failed,{role:"user"}),undefined);
+  assert.equal(check(failed,result),undefined);
+  assert.equal(check(failed,{...result,details:{piHarnessCheck:"syntax passed"}}),undefined);
+  assert.match(check(failed,{...result,toolName:"read"}).entries.at(-1).content,/failed a local check/);
+  assert.equal(direct(),false);
+  assert.equal(check(failed),undefined);
+});
