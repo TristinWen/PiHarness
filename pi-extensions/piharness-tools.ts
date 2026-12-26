@@ -13,6 +13,7 @@ import { ToolLoop, compactLookups } from "./tool-loop.ts";
 import { registerRecovery } from "./recovery.ts";
 import { Evidence } from "./evidence.ts";
 import { installWriteGuard } from "./write.ts";
+import { registerActivity } from "./activity.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -304,10 +305,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   const loop = new ToolLoop();
-  pi.registerCommand?.("progress", {
-    description: "Local task activity · 查看当前任务的操作与停滞次数",
-    async handler(_args, ctx) { ctx.ui.notify(loop.status(), "info"); },
-  });
+  registerActivity(pi, () => loop.status());
   const failedTargets = new Map<string, number>();
   const reads = new Map<string, number>();
   const saved = new Set<string>();
