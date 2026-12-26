@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "@playwright/cli": "0.1.27"
+  },
+  "name": "piharness-browser-check",
+  "private": true
+}
