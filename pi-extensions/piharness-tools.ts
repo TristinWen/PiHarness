@@ -270,7 +270,8 @@ export default function (pi: ExtensionAPI) {
   registerUnity(pi, ROOT);
   registerSemantic(pi, ROOT, python);
   registerBrowser(pi, python);
-  const directRecovery = registerRecovery(pi);
+  const checkpoint = registerCheckpoint(pi);
+  const directRecovery = registerRecovery(pi, checkpoint.readReview);
   const entry = fileURLToPath(import.meta.url);
   const discovery = taskDiscovery(pi, entry);
   // Register once before Pi applies CLI filters and restores the branch. SDK
@@ -319,9 +320,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   const loop = new ToolLoop();
-  registerActivity(pi, () => loop.status());
+  registerActivity(pi, () => loop.status(), directRecovery.checks);
   const guardPlan = registerPlanMode(pi, entry);
-  const checkpoint = registerCheckpoint(pi);
   registerProject(pi, guardPlan);
   registerFallback(pi, guardPlan);
   const failedTargets = new Map<string, number>();
