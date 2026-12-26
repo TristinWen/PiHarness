@@ -41,6 +41,10 @@ test("reserve parallel calls, honor separate limits and avoid failed hosts",()=>
 test("mixed research inspects local evidence before online lookup and preserves explicit restrictions",()=>{
   const r=new Research();
   const names=()=> (r.narrow(payload)??payload).tools.map(t=>t.function.name);
+  r.start("修改D盘某游戏存档");
+  assert.deepEqual(names(),["read"]);
+  r.start("仅用本地解决依赖冲突");
+  assert.equal(r.active,false);
   r.start("结合本地 game.txt 搜索现成工具");
   assert.deepEqual(names(),["read"]);
   r.observe("read");

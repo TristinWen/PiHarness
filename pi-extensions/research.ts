@@ -2,6 +2,14 @@
 export const webIntent = /联网|上网|网上|全网|搜索引擎|搜一下|查一下官网|查(?:找|询)?官方文档|搜索.{0,20}(?:现成|开源|解决方案|工具|资料|攻略|官网)|有没有现成的?|现成的?(?:工具|方案)|\b(?:web search|search (?:online|the web)|look up|browse the web|research online|official docs|existing tools?)\b/i;
 export const localOnly = /(?:不(?:要|能|可|用|许)?|无需|禁止|别)\s*(?:联网|上网|搜索网络|使用网络)|(?:完全|保持|仅限)离线|仅(?:用|查)本地|\b(?:offline only|fully offline|no (?:network|internet|web) access|do not (?:browse|search online)|without (?:internet|network))\b/i;
 
+// Expose reference lookups when handling an unfamiliar format. No network request
+// is made by discovery. Explicit offline instructions still take precedence.
+export function needsReferences(prompt:string){
+  return !localOnly.test(prompt) && (webIntent.test(prompt) ||
+    /存档|二进制格式|不支持的格式|未知格式|兼容性问题|依赖冲突|unsupported format|unknown file format|dependency conflict|save file/i.test(prompt) &&
+    /修改|编辑|转换|修复|解析|解决|排查|\b(?:edit|convert|fix|parse|resolve|diagnose)\b/i.test(prompt));
+}
+
 export class Research {
   private sources=new Set<string>();
   private missedDiscovery=false;
@@ -27,8 +35,8 @@ export class Research {
       websearch:limit(prompt.match(/(?:最多|至多|只|限制|上限)\s*(?:搜索|查询|联网搜索)?\s*(\d+|[一二两三四五六七八九十])\s*次(?:联网)?(?:搜索|查询)|(?:最多|至多|只)(?:联网)?搜索\s*(\d+|[一二两三四五六七八九十])次|(?:at most|up to|only)\s+(\d+)\s+(?:web )?searches?\b/i)?.slice(1).find(Boolean)),
       webfetch:limit(prompt.match(/(?:最多|至多|只)?(?:读|读取|打开|抓取)\s*(\d+|[一二两三四五六七八九十])\s*(?:次|个)?(?:网页|页面)|(?:at most|up to|only)\s+(\d+)\s+(?:pages|fetches)\b/i)?.slice(1).find(Boolean)),
     };
-    this.active=webIntent.test(prompt) && !localOnly.test(prompt);
-    this.localFirst=this.active && /本地|当前目录|本机|先读|先看|先检查|结合.{0,15}文件|\b(?:local files?|installed version|read first|workspace)\b|\.(?:txt|json|ini|toml|log|md)\b/i.test(prompt) &&
+    this.active=needsReferences(prompt);
+    this.localFirst=this.active && /本地|当前目录|本机|先读|先看|先检查|结合.{0,15}文件|存档|[a-z]盘|\b(?:local files?|installed version|read first|workspace|save file)\b|\.(?:txt|json|ini|toml|log|md)\b/i.test(prompt) &&
       !/先(?:联网|上网|搜索)|search first/i.test(prompt);
     this.attempted=false;
   }
@@ -43,7 +51,7 @@ export class Research {
   }
   policy(){
     return "Use websearch for online facts. tool_search only discovers callable tools. " +
-      (this.localFirst?"Check local metadata before searching. ":"") +
+      (this.localFirst?"Check local identity and version metadata first. Read small manifests before large or binary files. For unknown formats verify documented support before changing data. ":"") +
       "Keep product names, versions and ambiguous abbreviations verbatim in the first search. Verify their meaning in the original language before translating. Never send private paths, documents or tokens. Check source applicability against local facts.";
   }
   exhausted(name:string){

@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { webIntent, localOnly } from "./research.ts";
+import { webIntent, localOnly, needsReferences } from "./research.ts";
 
 // Hints save a round trip on common tasks. Pi's tool_search handles everything
 // else, including tools that become relevant only after reading a file.
@@ -43,7 +43,7 @@ export function taskDiscovery(pi: ExtensionAPI, entry: string) {
       for (const name of available) {
         if (next.includes(name) || denied(name)) continue;
         if (localOnly.test(prompt) && ["websearch","webfetch","browser_check"].includes(name)) continue;
-        if (preferred === name || hints[name].test(prompt) || (name==="webfetch" && webIntent.test(prompt))) {
+        if (preferred === name || hints[name].test(prompt) || (["webfetch","websearch"].includes(name) && needsReferences(prompt))) {
           next.push(name);
           temporary.add(name);
         }
