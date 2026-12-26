@@ -49,7 +49,7 @@ type Job = {
   session_id?: number; exit_code?: number; signal?: string; failure_message?: string;
   wake_armed?: boolean; found?: boolean; killed?: boolean; output_replayed?: boolean; sessions?: Job[];
 };
-type Result = Pick<ToolResultEvent, "toolName" | "isError" | "content" | "details">;
+type Result = Pick<ToolResultEvent, "toolName" | "isError" | "content"> & { details?: unknown };
 
 // Match just a standalone catalog query (optionally printed or returned).
 // Scripts doing calculations or working with stored data also have no child
@@ -94,6 +94,9 @@ function observation(name: string, input: Record<string, unknown>, result: Resul
   } else if (name === "kill_session" || name === "set_on_exit") {
     if (!failed && (name === "kill_session" || !job?.status?.startsWith("already_"))) return;
     output = JSON.stringify([job?.found, job?.status, job?.wake_armed]);
+  } else if (!failed && name === "update_plan") {
+    // The acknowledgement is constant even when a step actually advances.
+    output = JSON.stringify(input.plan);
   } else if (!failed && name !== "codemode" && !inspecting(name, input.command)) return;
 
   const hash = createHash("sha256");
@@ -147,7 +150,7 @@ function fingerprint({ message, toolResults }: TurnEndEvent, nested: Map<string,
     if (!sample) return;
     samples.push(sample);
   }
-  return { catalogOnly, key: samples.map(s => s.key).sort().join(""), evidence: samples.flatMap(s => s.evidence ? [s.evidence] : []),
+  return { catalogOnly, key: samples.map(s => s.key).sort().join(""), evidence: catalogOnly ? [] : samples.flatMap(s => s.evidence ? [s.evidence] : []),
     tools: new Set(samples.map(s => s.name)), allFailed: samples.every(s => s.failed), polling: samples.some(s => s.poll) };
 }
 
@@ -231,23 +234,23 @@ export class ToolLoop {
     }
   }
 
+  private guidance(final: boolean, browsing: boolean) {
+    if (final) return "No further progress. Answer now without tools. State what is verified, what remains unfinished and the exact blocker. Do not claim unperformed actions.";
+    if (browsing) return "Only tool descriptions were retrieved. Stop searching APIs. Use an available file tool directly with workspace-relative paths (read, ls, find or grep). If only codemode is available, call tools.read or the relevant tool inside it.";
+    if (this.polling) return "Session status is unchanged. Collect required output with an empty write_stdin using a positive yield_time_ms. Avoid immediate polls or restarting jobs. A running process is unfinished.";
+    if (this.failures >= 3) return "Multiple tools failed. Identify the common cause (path, permissions, missing dependency or invalid input). Do not repeat the failing action. Use a supported alternative or report the blocker.";
+    if (this.repeats && this.lastTools.has("update_plan")) return "The plan is unchanged. Work on the next authorized step or report what blocks it. Update the plan only when progress changes.";
+    if (this.repeats || this.stale >= 3) return "Results are unchanged or empty. Stop repeating searches. Switch method, use the evidence to complete the authorized task, or report what is missing.";
+    return "Review the evidence collected. Identify the remaining gap, then take the smallest permitted step that resolves it. If complete, answer now.";
+  }
+
   recover(body: Record<string, unknown>) {
     if (!Array.isArray(body?.messages)) return;
     const checkpoint = this.inspected > 0 && this.inspected % 6 === 0;
     const browsing = this.catalogTurns >= 3;
     if (!browsing && !this.repeats && this.stale < 3 && !checkpoint) return;
     const final = this.catalogTurns ? this.catalogTurns >= 6 : (!this.polling && this.repeats === 3) || this.stale >= 6;
-    const hint = final
-      ? "No further progress. Answer now without tools. State what is verified, what remains unfinished and the exact blocker. Do not claim unperformed actions."
-      : browsing
-        ? "Only tool descriptions were retrieved. Stop searching APIs. Use an available file tool directly with workspace-relative paths (read, ls, find or grep). If only codemode is available, call tools.read or the relevant tool inside it."
-      : this.polling
-        ? "Session status is unchanged. Collect required output with an empty write_stdin using a positive yield_time_ms. Avoid immediate polls or restarting jobs. A running process is unfinished."
-      : this.failures >= 3
-        ? "Multiple tools failed. Identify the common cause (path, permissions, missing dependency or invalid input). Do not repeat the failing action. Use a supported alternative or report the blocker."
-        : this.repeats || this.stale >= 3
-          ? "Results are unchanged or empty. Stop repeating searches. Switch method, use the evidence to complete the authorized task, or report what is missing."
-          : "Review the evidence collected. Identify the remaining gap, then take the smallest permitted step that resolves it. If complete, answer now.";
+    const hint = this.guidance(final, browsing);
     const checkpointText = `
 Task progress: ${this.calls} calls, ${this.errors} errors, ${this.changes} successful write/edit calls, ${this.stale} turns without new evidence. ` + hint;
     const messages = [...body.messages];

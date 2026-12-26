@@ -138,3 +138,12 @@ test("catalog guard ignores calculations and real tool batches and bounds repeat
   lookup("await api('write')");
   assert.equal(lookup("return api('edit');").tools,undefined);
 });
+
+test("a changed plan advances work but repeated identical plans cannot reset the guard", () => {
+  const {turn} = fixture();
+  const update = status => turn("update_plan", {plan:[{step:"Check code",status}]}, {}, "Plan updated.");
+  for (const status of ["pending","in_progress","completed"]) assert.equal(update(status),undefined);
+  assert.match(update("completed").messages[0].content,/plan is unchanged/);
+  assert.equal(update("completed").tools,undefined);
+  assert.equal(turn("edit",{path:"app.js"},{},"saved"),undefined);
+});
