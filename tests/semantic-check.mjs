@@ -124,6 +124,9 @@ test("Trusted Pi sessions connect on a semantic query and drop the idle server",
     await query("references", /final_cost/);
     await delay(1500);
     assert.deepEqual(api.getMcpServers(), []);
+    await query("diagnostics", /missing_value/);
+    await delay(1500);
+    assert.deepEqual(api.getMcpServers(), []);
     assert.ok(!existsSync(join(clean, ".pi")));
     assert.ok(!existsSync(join(clean, ".serena")));
 });
