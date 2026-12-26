@@ -30,6 +30,35 @@ class SerenaTests(unittest.TestCase):
             self.assertEqual(env["DOTNET_ROOT"], str(sdk))
             self.assertEqual(os.environ["PATH"], "private search path")
 
+    def test_runtime_only_path_does_not_hide_an_installed_sdk(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        runtime_only, portable = root / "runtime", root / "portable"
+        for folder in (runtime_only, portable):
+            folder.mkdir()
+            (folder / "dotnet.exe").touch()
+        (portable / "sdk/10").mkdir(parents=True)
+        (portable / "sdk/10/MSBuild.dll").touch()
+        with patch.dict(os.environ, DOTNET_ROOT=str(runtime_only), PATH=os.pathsep.join(map(str, (runtime_only, portable)))):
+            self.assertEqual(semantic_check.find_sdk(), portable)
+
+    def test_transient_server_is_discoverable_and_requires_an_sdk_for_csharp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(config, "LOCAL", root))
+        self.enterContext(patch.object(semantic_check, "ROOT", root / "serena"))
+        fake = root / "serena/env/Scripts/serena.exe"
+        fake.parent.mkdir(parents=True)
+        fake.touch()
+        project = root / "src"
+        project.mkdir()
+        server = semantic_check.automatic(project)
+        self.assertTrue(server["enabled"])
+        self.assertEqual(server["exposure"], "hidden")
+        self.assertEqual(server["toolExposure"], dict.fromkeys(semantic_check.QUERIES, "deferred"))
+        (project / "Unity.csproj").touch()
+        with patch.object(semantic_check, "find_sdk", return_value=None), self.assertRaisesRegex(ValueError, "SDK"):
+            semantic_check.automatic(project)
+        self.assertFalse((project / ".pi").exists())
+
     def test_disabled_project_scoped_server_with_query_tools_only(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(config, "LOCAL", root))

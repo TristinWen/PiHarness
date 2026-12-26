@@ -1,22 +1,33 @@
 # Optional Serena language server
 
-Use this for symbol lookup, cross-file references and diagnostics in trusted source trees. The ordinary PiHarness launch does not install Serena or start a server. [Pi's native MCP integration](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/mcp.md#control-tool-exposure) supplies the three queries when you opt in. The explicit `/skill:semantic-check` command is a short usage guide. No extra model is required.
+In a trusted source workspace, ask Pi a question such as “Which functions call subtotal in billing.py?” or “Find the compiler errors in Checkout.cs.” No slash command is required. On an existing installation with Serena, PiHarness makes `semantic_check` discoverable when it finds source files, project manifests, `src` or `Assets` among the first 256 entries at the project root.
 
-## Set up a workspace
+The model chooses when to query definitions, cross-file references or diagnostics. Only the first query starts a server through [Pi's native MCP registration](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/extensions.md#mcp-servers). Queries reuse the connection until the session ends or the server has been idle for 120 seconds. Set `PIHARNESS_SERENA_IDLE_SECONDS` to 1–600 to change this interval. Set `PIHARNESS_SERENA=0` to disable automatic registration. An untrusted project, missing runtime, disabled MCP integration or explicit Serena configuration leaves the automatic tool out. Pi can still use file search and project checks.
 
-From the PiHarness directory, use Python 3.11 and [uv](https://docs.astral.sh/uv/). The first command installs [serena-agent 2.1.0](https://github.com/oraios/serena/releases/tag/v2.1.0) into `.local/serena/env`. The second prepares separate metadata in `.local/serena/projects` and prints a disabled configuration for one existing project.
+## One-time installation
+
+For a new machine without [Serena 2.1.0](https://github.com/oraios/serena/releases/tag/v2.1.0), use Python 3.11 and [uv](https://docs.astral.sh/uv/) from the PiHarness directory. This installs the optional package into `.local/serena/env`. Restart PiHarness after installation.
 
 ```powershell
 py -3.11 scripts/semantic_check.py --install
+```
+
+## Optional manual configuration
+
+Only use this if you want Pi to manage a persistent configuration. Existing Serena configurations, including disabled entries, take precedence over automatic connections. This command prepares separate metadata in `.local/serena/projects` and prints a disabled entry for one project.
+
+```powershell
 py -3.11 scripts/semantic_check.py --project 'D:\Code\MyProject'
 ```
 
 1. Merge the printed `mcpServers.serena` entry into the trusted project's `.pi/mcp.json`. For a new file use the entire printed JSON. Preserve any existing servers. The helper does not edit Pi settings. Keep machine-specific absolute paths out of commits. Generate a new entry if either directory moves.
 2. Launch Pi in that project and trust it only if you have reviewed it. If Pi is already running, use `/reload`. Open `/mcp` and enable `serena` when needed. The first connection may download the selected language backend.
-3. Use `/skill:semantic-check` with a question about a specific symbol. For a Python project, for example, ask which functions call `subtotal` in `billing.py`.
+3. Ask about a specific symbol. The optional `/skill:semantic-check` command shows usage guidance.
 4. Disable the server in `/mcp` after use. Pi saves this choice. If left enabled, Pi will start the server again in future sessions for that workspace. Closing Pi stops the stdio connection.
 
 ## C# and Unity
+
+Automatic connections check `DOTNET_ROOT`, the executable search path, a portable `dotnet` directory beside PiHarness and the user's `.dotnet` installation. Only the child server receives the selected SDK path. If an SDK is missing, the agent can inspect source files and use available project checks.
 
 [Roslyn](https://github.com/oraios/serena/blob/v2.1.0/docs/02-usage/050_configuration.md) needs the .NET 10 runtime to start. Loading a project also requires a compatible SDK and MSBuild. If `dotnet --list-sdks` is empty, simple symbol lookup may work while reference searches and diagnostics incorrectly return no results. When a suitable SDK is installed elsewhere, pass its root directory, replacing both paths in the example.
 
@@ -34,7 +45,7 @@ The generated configuration selects that SDK for the Serena subprocess only. It 
 
 ## Verify locally
 
-Run this opt-in test in a separate PowerShell session with Pi and Serena installed. It creates an isolated Python fixture, loads the disabled entry through Pi, enables only the test connection in memory and checks all three query results without inference.
+Run this opt-in test in a separate PowerShell session with Pi and Serena installed. It checks a manual configuration and an isolated automatic session with a scripted model, a real language server and a one-second idle timeout. It also verifies the untrusted and explicitly disabled cases.
 
 ```powershell
 $env:PIHARNESS_TEST_SERENA='1'

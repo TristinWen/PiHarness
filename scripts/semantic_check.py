@@ -1,4 +1,4 @@
-"""Install an optional Serena environment or print a disabled Pi MCP entry."""
+"""Prepare project-local Serena servers for Pi's native MCP client."""
 import argparse
 import hashlib
 import json
@@ -60,6 +60,19 @@ def sdk_environment(root):
             "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "false", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
 
 
+def find_sdk():
+    # Prefer a developer's configured SDK. A runtime-only dotnet.exe early on
+    # PATH must not mask an installed SDK later in PATH or beside PiHarness.
+    candidates = [os.environ.get("DOTNET_ROOT"), *os.get_exec_path(),
+                  config.ROOT.parent / "dotnet", Path.home() / ".dotnet"]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_absolute():
+            root = Path(candidate)
+            if (root / "dotnet.exe").is_file() and any((root / "sdk").glob("*/MSBuild.dll")):
+                return root
+    return None
+
+
 def snippet(project, dotnet_root=None):
     project = project.resolve(strict=True)
     if not project.is_dir():
@@ -100,18 +113,32 @@ def snippet(project, dotnet_root=None):
     }}}
 
 
+def automatic(project):
+    csharp = any(any(project.glob(mask)) for mask in ("*.csproj", "*.sln", "*.slnx", "*.cs"))
+    sdk = find_sdk() if csharp else None
+    if csharp and sdk is None:
+        raise ValueError("C# references require a .NET SDK, not just the runtime.")
+    server = snippet(project, sdk)["mcpServers"]["serena"]
+    server.update(enabled=True, toolExposure={query: "deferred" for query in QUERIES},
+                  description="Read source definitions, references and diagnostics")
+    return server
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--install", action="store_true")
     group.add_argument("--project", type=Path)
+    group.add_argument("--session", type=Path, help="Prepare a transient server for a trusted Pi workspace.")
     parser.add_argument("--dotnet-root", type=Path, help="Use a specific .NET SDK for C# language queries.")
     args = parser.parse_args()
-    if args.install and args.dotnet_root:
+    if not args.project and args.dotnet_root:
         parser.error("--dotnet-root requires --project.")
     try:
         if args.install:
             install()
+        elif args.session:
+            print(json.dumps(automatic(args.session)))
         else:
             if not args.dotnet_root and any(any(args.project.glob(mask)) for mask in ("*.csproj", "*.sln", "*.slnx")):
                 host = shutil.which("dotnet")
