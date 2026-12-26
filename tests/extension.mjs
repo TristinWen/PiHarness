@@ -67,6 +67,67 @@ test("aggregate nested edits and reset failure guards after reading", () => {
   assert.equal(hooks.tool_call(edit), undefined);
 });
 
+test("identical and alternating tool turns warn, then allow a final local answer without tools", () => {
+  const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
+  const payload = { messages: [{ role: "system", content: "rules" }], tools: [{ type: "function" }],
+    tool_choice: "auto", parallel_tool_calls: true, chat_template_kwargs: { enable_thinking: true } };
+  for (const sequence of [["ls"], ["ls", "read"], ["grep", "ls", "read", "find"]]) {
+    hooks.before_agent_start();
+    let count = 0;
+    const next = () => hooks.before_provider_request({ payload }, ctx);
+    for (let pass = 1; pass <= 3; pass++) {
+      for (const name of sequence) {
+        const args = pass % 2 ? { path: ".", limit: 3 } : { limit: 3, path: "." };
+        complete(ctx, [name, args, "empty"], String(++count));
+      }
+      const body = next();
+      if (pass < 3) assert.deepEqual(body.tools, payload.tools);
+      if (pass === 2) assert.match(body.messages[0].content, /unchanged/);
+    }
+    const final = next();
+    for (const key of ["tools", "tool_choice", "parallel_tool_calls"]) assert.ok(!(key in final));
+    assert.equal(final.chat_template_kwargs.enable_thinking, false);
+    assert.match(final.messages[0].content, /unfinished/);
+    assert.equal(payload.messages[0].content, "rules");
+    assert.equal(payload.tools.length, 1);
+    assert.equal(hooks.before_provider_request({ payload }, { model: { provider: "openai" } }), undefined);
+    hooks.before_agent_start();
+    assert.deepEqual(next().tools, payload.tools);
+  }
+});
+
+function complete(ctx, [name, args, text, error = false], id = "t") {
+  hooks.turn_end({
+    message: { role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] },
+    toolResults: [{ toolName: name, toolCallId: id, isError: error, content: [{ type: "text", text }] }],
+  }, ctx);
+}
+
+test("changing results, pagination, real edits and parallel requests preserve access to tools", () => {
+  hooks.before_agent_start();
+  const ctx = { model: { provider: "piharness", id: "another-local-model" } };
+  const payload = { tools: [1], messages: [] };
+  const next = () => hooks.before_provider_request({ payload }, ctx);
+  const read = ["read", { path: "Build.txt" }, "running"];
+  for (let i = 0; i < 12; i++) complete(ctx, ["read", read[1], "progress " + i]);
+  for (let offset = 0; offset < 12; offset++) complete(ctx, ["read", { offset }, "empty"]);
+  for (let i = 0; i < 3; i++) {
+    complete(ctx, read);
+    complete(ctx, ["edit", { path: "Shop.cs" }, "edited"]);
+  }
+  assert.equal(next(), undefined);
+  const ids = ["a", "b", "c"];
+  hooks.turn_end({
+    message: { role: "assistant", content: ids.map(id => ({ type: "toolCall", id, name: "ls", arguments: {} })) },
+    toolResults: ids.map(toolCallId => ({ toolCallId, toolName: "ls", content: [{ type: "text", text: "" }] })),
+  }, ctx);
+  assert.equal(next(), undefined);
+  for (let i = 0; i < 3; i++) complete(ctx, ["edit", { path: "a" }, "blocked", true]);
+  assert.equal(next().tools, undefined);
+  hooks.message_start({ message: { role: "user" } });
+  assert.equal(next(), undefined);
+});
+
 test("keep early user restrictions after ten rounds of noisy focus matches", () => {
   const branchEntries = [];
   for (let i = 0; i < 10; i++) {

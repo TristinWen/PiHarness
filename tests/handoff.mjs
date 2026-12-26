@@ -72,7 +72,7 @@ test("Pi SDK loads the installed extension and transfers only the active branch 
   });
   Object.assign(process.env, env);
   for (const dir of [cwd, agentDir, extensions]) mkdirSync(dir);
-  for (const name of ["piharness-tools.ts", "handoff.ts", "compaction.ts"]) {
+  for (const name of readdirSync(new URL("../pi-extensions/", import.meta.url)).filter(file => file.endsWith(".ts"))) {
     const url = new URL("../pi-extensions/" + name, import.meta.url);
     copyFileSync(url, join(extensions, name));
   }

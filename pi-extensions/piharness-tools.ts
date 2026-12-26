@@ -6,6 +6,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { durableCompaction, messageText } from "./compaction.ts";
 import { redactHistory, registerHandoff } from "./handoff.ts";
+import { ToolLoop } from "./tool-loop.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -222,6 +223,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool(documentRead);
   pi.registerTool(knowledgeSearch);
 
+  const loop = new ToolLoop();
   const failedTargets = new Map<string, number>();
   let lastFailed = "";
   let consecutiveFailures = 0;
@@ -232,6 +234,7 @@ export default function (pi: ExtensionAPI) {
     `${toolName}:${JSON.stringify(input)}`.replace(/\s+/g, " ").trim();
 
   pi.on("before_agent_start", () => {
+    loop.reset();
     toolCallsThisRequest = 0;
     inspections = 0;
     inspected.clear();
@@ -240,11 +243,22 @@ export default function (pi: ExtensionAPI) {
     failedTargets.clear();
   });
 
+  pi.on("message_start", event => {
+    // Steering can arrive between turns without another before_agent_start.
+    if (event.message.role === "user") loop.reset();
+  });
+  pi.on("turn_end", (event, ctx) => {
+    if (ctx.model?.provider === "piharness") loop.observe(event);
+    else loop.reset();
+  });
+
   pi.on("before_provider_request", (event, ctx) => {
-    if (ctx.model?.provider !== "piharness" || ctx.model.id !== "bonsai-2-27b") return;
-    const body = event.payload as Record<string, unknown>;
+    if (ctx.model?.provider !== "piharness") return;
+    const recovery = loop.recover(event.payload as Record<string, unknown>);
+    if (ctx.model.id !== "bonsai-2-27b") return recovery;
+    const body = (recovery ?? event.payload) as Record<string, unknown>;
     const template = body?.chat_template_kwargs as Record<string, unknown> | undefined;
-    if (template?.enable_thinking !== true) return;
+    if (template?.enable_thinking !== true) return recovery;
     // The Bonsai template treats missing effort as xhigh. Pi's smaller
     // budgets should use medium rather than the unsupported low preset.
     const level = pi.getThinkingLevel();
@@ -261,7 +275,7 @@ export default function (pi: ExtensionAPI) {
           const { reasoning_content, reasoning, ...visible } = message;
           return visible;
         }
-        if (stalled && message.role === "system" && typeof message.content === "string") {
+        if (stalled && !recovery && message.role === "system" && typeof message.content === "string") {
           return { ...message, content: message.content +
             "\nUse the evidence already collected. Stop repeating searches. Complete the requested action if supported, or answer concisely and identify any specific missing information." };
         }
