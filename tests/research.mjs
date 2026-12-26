@@ -43,6 +43,21 @@ test("reserve parallel calls, honor separate limits and avoid failed hosts",()=>
   assert.ok(r.exhausted("websearch"));
   assert.ok(!r.exhausted("read"));
 });
+test("settle when both user limits expire on failure and a gap report was requested",()=>{
+  const r=new Research();
+  r.start("联网最多搜索一次，读一个网页，不能验证则说明");
+  r.check("websearch",{query:"example"});
+  r.result("websearch",{},false,"[1] URL: https://example.org");
+  const body={...payload,messages:[]};
+  assert.equal(r.narrow(body),undefined);
+  const input={url:"https://example.org"};
+  r.check("webfetch",input);
+  r.result("webfetch",input,true,"HTTP 403");
+  assert.equal(r.narrow(body).tools,undefined);
+  assert.equal(r.narrow({...body,tool_choice:"required"}),undefined);
+  r.start("read file");
+  assert.equal(r.narrow(body),undefined);
+});
 test("bound repeated variants while allowing a genuinely different query",()=>{
   const r=new Research();
   r.start("联网搜索");

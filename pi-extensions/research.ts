@@ -15,6 +15,7 @@ export class Research {
   private missedDiscovery=false;
   private formatTask=false;
   private checkedMetadata=false;
+  private stopOnGap=false;
   private workspaceInventory=false;
   private originalLanguage=false;
   private explicitUrls=new Set<string>();
@@ -35,6 +36,7 @@ export class Research {
     this.sources.clear();
     this.missedDiscovery=false;
     this.checkedMetadata=false;
+    this.stopOnGap=/不能验证|无法验证|无法确认|不能确认|不确定就|if (?:unverified|unable to verify)/i.test(prompt);
     this.seen.clear();
     this.unverifiedRequests=0;
     this.recent=[];
@@ -171,6 +173,12 @@ export class Research {
       (this.errors>=3?"Stop web calls and report what remains unknown.":"Use another source or state the limitation.");
   }
   narrow(body:Record<string,unknown>){
+    if(this.stopOnGap && this.attempted && this.exhausted("websearch") && this.exhausted("webfetch") &&
+       this.errors>0 && Array.isArray(body.messages) && (!body.tool_choice || body.tool_choice==="auto")){
+      const {tools,tool_choice,parallel_tool_calls,...rest}=body;
+      return {...rest,messages:[...body.messages,{role:"user",content:
+        "Research limits reached after an unsuccessful lookup. Give a concise final answer in the original language. Separate verified evidence from unknowns. Do not speculate about fields or claim unverified changes."}]};
+    }
     if(!this.active || (this.attempted && (!this.formatTask || this.sources.size)) ||
       !Array.isArray(body.tools) || (body.tool_choice && body.tool_choice!=="auto"))return;
     const tools=body.tools;
