@@ -142,4 +142,22 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
   assert.equal(readFileSync(join(cwd, "one.txt"), "utf8"), "edited-marker\n");
   assert.equal(readFileSync(join(cwd, "added.txt"), "utf8"), "created-marker\n");
   assert.deepEqual(receipts().map(e => e.data.entries.map(f => f.path)), [["one.txt"], ["added.txt"]]);
+
+  // The real runner must apply the same permission gate to Codemode children.
+  const outside = await call("write", { path:"../outside.txt", content:"outside" }, true);
+  assert.match(outside.content[0].text, /Approval required/);
+  await call("codemode", {
+    code: 'try { await tools.write({path:"../outside.txt",content:"outside"}); } catch { return "denied"; }',
+  });
+  assert.equal(existsSync(join(root, "outside.txt")), false);
+
+  const before = requests.length;
+  const files = await call("codemode", {
+    code: 'await tools.write({path:"bad.json",content:"{"}); return await tools.write({path:"good.json",content:"{}"});',
+  });
+  assert.deepEqual(files.details.piHarnessFiles.map(row => [row.path, row.piHarnessCheck]),
+    [["bad.json", "syntax failed"], ["good.json", "syntax passed"]]);
+  assert.equal(files.details.piHarnessCheck, "syntax failed");
+  assert.equal(requests.length - before, 3, "one call, one completion and exactly one shared review");
+  assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /bad\.json/);
 });

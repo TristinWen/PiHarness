@@ -45,4 +45,10 @@ test("outside files and junction children require a separate interactive decisio
   }
   assert.equal(confirmations,6);
   assert.equal(captures,3);
+  for (const confirm of [()=>{throw Error("no dialog");}, async()=>{throw Error("closed");}]) {
+    assert.equal((await gate(run("git reset --hard"),{cwd,hasUI:true,ui:{confirm}})).block,true);
+  }
+  const ctx = {cwd,hasUI:true,ui:{confirm:async()=>true}};
+  await assert.rejects(confirmRisk(run("git reset --hard"),ctx,async()=>{throw Error("capture");}), /capture/);
+  assert.equal((await gate(run("git reset --hard"),{...ctx,signal:AbortSignal.abort()})).block,true);
 });

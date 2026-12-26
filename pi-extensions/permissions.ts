@@ -66,6 +66,16 @@ export function confirmRisk(event: ToolCallEvent, ctx: ExtensionContext, proceed
   if (!target) return proceed();
   const blocked = { block: true as const, reason: "Approval required for this action. Do not retry through another tool." };
   if (!ctx?.hasUI || !ctx.ui?.confirm) return blocked;
-  return ctx.ui.confirm("高风险操作或工作区外写入 · Approve once?",
-    event.toolName + "\n" + target.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, " ")).then(ok => ok === true ? proceed() : blocked);
+  // An SDK host may expose Pi's UI wrapper without a working confirm dialog.
+  // Only handle UI errors here. Capture or execution errors must propagate.
+  async function ask(action: string) {
+    try {
+      return await ctx.ui.confirm("高风险操作或工作区外写入 · Approve once?",
+        event.toolName + "\n" + action.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, " "));
+    } catch { return false; }
+  }
+  return ask(target).then(async ok => {
+    if (ok !== true || ctx.signal?.aborted) return blocked;
+    await proceed();
+  });
 }
