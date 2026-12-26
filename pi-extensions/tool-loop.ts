@@ -52,7 +52,7 @@ type Job = {
 type Result = Pick<ToolResultEvent, "toolName" | "isError" | "content" | "details">;
 
 // pi-shell-jobs can return a successful tool invocation with a failed process.
-function failedCall({ toolName, isError, details }: Result) {
+export function failedCall({ toolName, isError, details }: Omit<Result, "content">) {
   if (isError) return true;
   const job = details as Job | undefined;
   if (toolName === "exec_command" || toolName === "write_stdin")

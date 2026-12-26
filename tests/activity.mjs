@@ -79,6 +79,21 @@ test("plans are per request, preserve incomplete steps and reject ambiguous upda
   assert.doesNotMatch(notices.at(-1), /Verify/);
 });
 
+test("job status counts failed exits once and leaves running jobs and intentional kills alone", () => {
+  const {hooks,ctx,panel} = fixture();
+  for (const [toolName, details, isError = false] of [
+    ["exec_command", {running:true}],
+    ["write_stdin", {running:false,exit_code:1}],
+    ["exec_command", {exit_code:0}],
+    ["kill_session", {killed:true,signal:"SIGTERM"}],
+    ["kill_session", {killed:false}, true],
+  ]) {
+    hooks.tool_execution_start({toolName,toolCallId:"job"},ctx);
+    hooks.tool_execution_end({toolName,toolCallId:"job",isError,result:{details}},ctx);
+  }
+  assert.match(panel(), /Calls 5 .*Errors 2/);
+});
+
 test("native questions allow free text, propagate cancellation and degrade without UI", async () => {
   const { ctx, run } = fixture();
   const args = { question: "Target?", options: ["A", "B"] };

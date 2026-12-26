@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { failedCall } from "./tool-loop.ts";
 
 const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
@@ -73,7 +74,7 @@ export function registerActivity(pi: ExtensionAPI, loopStatus: () => string) {
   pi.on("tool_execution_end", (event, ctx) => {
     const item = active.get(event.toolCallId);
     active.delete(event.toolCallId);
-    if (event.isError) errors++;
+    if (failedCall({ toolName: event.toolName, isError: event.isError, details: event.result?.details })) errors++;
     else if (item?.file) {
       const changed = item.name === "edit" || item.name === "write";
       (changed ? writes : reads).add(item.file);
