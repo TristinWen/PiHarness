@@ -28,6 +28,35 @@ def native_tools(settings: dict) -> dict:
     }
 
 
+def agent_tools(data: Path, settings: dict) -> dict:
+    """Use the shared, offline install via Pi's local package loader."""
+    result = native_tools(settings)
+    packages = result["packages"]
+    modules = platform.PI_DIR.parent / "agent-tools" / "node_modules"
+    for name in ("pi-shell-jobs", "pi-file-diff"):
+        folder = modules / name
+        # Use portable relative paths where possible, including nested workspaces.
+        try:
+            source = Path(os.path.relpath(folder, data)).as_posix()
+        except ValueError:  # Different Windows drives
+            source = str(folder)
+        packages[:] = [p for p in packages if p != source]
+        if not (folder / "src/index.ts").is_file():
+            continue
+        if name == "pi-shell-jobs" and result["defaultTools"] != [*BASE_TOOLS, "codemode"]:
+            continue  # This extension exposes commands even with a read-only defaultTools list.
+        sources = [p.get("source") if isinstance(p, dict) else p for p in packages]
+        if any(s == source or str(s).split("@", 1)[0] == "npm:" + name for s in sources):
+            continue  # Keep a user's pinned version or Pi resource filters.
+        if name == "pi-file-diff" and not (data / "file-diff.json").exists():
+            save_config(data / "file-diff.json", {
+                "bashTracking": "off",
+                "ignore": [".local", "node-bin", "models", "Library", "Temp", "Logs", "obj"],
+            })
+        packages.append(source)
+    return result
+
+
 def self_update_command() -> list[str]:
     """Pi owns release discovery. Only activation needs our portable installer."""
     return ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -160,7 +189,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         if settings[key][0] not in items:
             items = [*items, *settings[key]]
         settings[key] = items
-    merged = settings | previous_settings | native_tools(previous_settings)
+    merged = settings | previous_settings | agent_tools(data, previous_settings)
     for key in ("shellPath", "sessionDir"):
         if isinstance(merged[key], str) and not Path(merged[key]).exists() and Path(merged[key]).is_absolute():
             if key == "shellPath" or Path(merged[key]).parts[-2:] == ("pi-data-bonsai", "sessions"):
@@ -234,7 +263,7 @@ def run_openai() -> int:
         "selfUpdateCommand": self_update_command(),
         "enableInstallTelemetry": False,
     }
-    save_config(data / "settings.json", defaults | settings | native_tools(settings))
+    save_config(data / "settings.json", defaults | settings | agent_tools(data, settings))
     print(f"[OK] OpenAI / {openai_login.MODEL}  (/model to switch)")
     return run_cli(data, "openai", openai_login.MODEL)
 

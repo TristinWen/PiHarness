@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "pi-file-diff": "0.1.8",
+    "pi-shell-jobs": "0.1.2"
+  }
+}

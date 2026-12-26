@@ -9,7 +9,7 @@ from launch_pi_web import pin_pi_web_workspace
 
 def activate(root: Path, name: str, candidate: Path) -> None:
     root = root.resolve(strict=True)
-    if name not in ("pi", "pi-web"):
+    if name not in ("pi", "pi-web", "agent-tools"):
         raise ValueError("Unknown runtime")
     current = root / name
     candidate = candidate.absolute()
@@ -17,9 +17,11 @@ def activate(root: Path, name: str, candidate: Path) -> None:
         raise ValueError("Runtime directories must be direct local children")
     if not candidate.name.startswith((name + ".stage-", name + ".backup-")):
         raise ValueError("Expected a staged install or backup")
-    entry = candidate / "node_modules" / ".bin" / (name + ".cmd")
-    if not entry.is_file():
-        raise RuntimeError(f"Missing {entry}")
+    entries = (["pi-shell-jobs/src/index.ts", "pi-file-diff/src/index.ts", "diff/package.json"]
+               if name == "agent-tools" else [f".bin/{name}.cmd"])
+    for entry in entries:
+        if not (candidate / "node_modules" / entry).is_file():
+            raise RuntimeError(f"Missing runtime entry: {entry}")
     if name == "pi-web":
         pin_pi_web_workspace(candidate)
     backup = root / (name + ".backup-" + uuid.uuid4().hex)
@@ -37,7 +39,7 @@ def activate(root: Path, name: str, candidate: Path) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("name", choices=["pi", "pi-web"])
+    parser.add_argument("name", choices=["pi", "pi-web", "agent-tools"])
     parser.add_argument("candidate", type=Path)
     args = parser.parse_args()
     activate(config.LOCAL, args.name, args.candidate)

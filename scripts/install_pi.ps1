@@ -96,6 +96,8 @@ foreach ($registry in $registries) {
         if ($LASTEXITCODE -ne 0) { throw 'Pi executable self-check failed.' }
         & py.exe -3.11 (Join-Path $PSScriptRoot 'runtime_swap.py') pi $stage
         if ($LASTEXITCODE -ne 0) { throw 'Failed to activate staged runtime.' }
+        try { & (Join-Path $PSScriptRoot 'install_agent_tools.ps1') }
+        catch { Write-Warning "Pi is ready. Optional tools can be retried with scripts/install_agent_tools.ps1. $_" }
         Write-Host 'PI_AGENT_READY' -ForegroundColor Green
         exit 0
     }
