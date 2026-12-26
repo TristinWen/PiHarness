@@ -56,13 +56,13 @@ def load_or_extract(source: Path, key: str) -> tuple[dict, bool]:
         pages, rendered_pages = extract_pdf(source, key)
         data = {"kind": "pdf", "pages": pages, "renderedPages": rendered_pages}
     elif source.suffix.lower() in {".docx", ".xlsx"}:
-        from piharness.project_brief import checked_office
+        from piharness.documents import office
         with source.open("rb") as stream:
             raw = stream.read((16 << 20) + 1)
         if len(raw) > 16 << 20:
             raise ValueError("Office document exceeds the 16 MiB reader limit")
         parts = [f"[Sheet {i}]\n{text}" if i else text
-                 for i, text in checked_office(raw, source.suffix.lower())]
+                 for i, text in office(raw, source.suffix.lower(), bounded=True)]
         data = {"kind": "office", "text": "\n".join(parts), "renderedPages": []}
     elif source.suffix.lower() in {".txt", ".md", ".json", ".csv", ".js", ".ts", ".py", ".html", ".xml"}:
         raw = source.read_bytes()

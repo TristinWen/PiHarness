@@ -18,7 +18,7 @@ MAX_XML = 16 * 1024 * 1024
 
 
 def _log_errors(log: Path) -> str:
-    if not log.is_file() or unity.linked(log):
+    if not log.is_file() or config.linked(log):
         return ""
     with log.open("rb") as stream:
         stream.seek(max(0, log.stat().st_size - 131072))
@@ -38,7 +38,7 @@ def _failure(node: ET.Element) -> str:
 
 def _report(results: Path, log: Path, code: int) -> str:
     try:
-        if not results.is_file() or unity.linked(results):
+        if not results.is_file() or config.linked(results):
             raise ValueError("no test result XML. Check Unity Test Framework and editor access")
         with results.open("rb") as stream:
             data = stream.read(MAX_XML + 1)
@@ -91,7 +91,7 @@ def run(root: Path) -> str:
         # Only retry our known scratch files, under the per-project lock.
         for old in folder.glob("run-*"):
             try:
-                if unity.linked(old) or not old.is_dir():
+                if config.linked(old) or not old.is_dir():
                     continue
                 for filename in ("editor.log", "results.xml"):
                     (old / filename).unlink(missing_ok=True)

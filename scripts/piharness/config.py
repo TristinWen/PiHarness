@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import hashlib
 import os
+import stat
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +32,13 @@ GPU_FIT_FALLBACK_TARGET_MB = 2560
 LLAMA_PORT = 18080
 PI_WEB_PORT = 30141
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def linked(item: Path | os.stat_result) -> bool:
+    """Accept an existing lstat during directory walks to avoid a second filesystem call."""
+    info = item.lstat() if isinstance(item, Path) else item
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) &
+                                             stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def pi_workspace() -> Path:

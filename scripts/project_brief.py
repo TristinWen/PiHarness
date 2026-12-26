@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 import sys
 
-from piharness.project_brief import brief, linked
+from piharness.config import linked
+from piharness.project_brief import brief
 
 
 def select_folder(folder: Path, match: str = "") -> Path:

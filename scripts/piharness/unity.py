@@ -5,11 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import tempfile
 
 from . import config
+from .config import linked
 
 
 def project(path: Path) -> Path:
@@ -20,12 +20,6 @@ def project(path: Path) -> Path:
                 raise ValueError("Linked Unity project directories are unsupported")
             return root
     raise ValueError("Open the Unity project (Assets and ProjectSettings) as the Pi workspace")
-
-
-def linked(path: Path) -> bool:
-    info = path.lstat()
-    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) &
-                                             stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def editor(root: Path) -> Path:

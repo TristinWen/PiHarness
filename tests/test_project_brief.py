@@ -135,11 +135,20 @@ class ProjectBriefTests(unittest.TestCase):
         self.put("binary.txt", "not\0text")
         self.put("broken.docx", "no zip")
         self.put("safe.txt", "still works")
-        with patch.object(project_brief, "office") as office:
+        with patch("piharness.documents.ElementTree.fromstring") as parse:
             text = project_brief.brief(self.root)
-            office.assert_not_called()
+            parse.assert_not_called()
         self.assertIn("still works", text)
         self.assertIn("unread samples: 5", text)
+
+    def test_shared_string_expansion_is_bounded_even_for_small_sheets(self):
+        file = self.root / "report.xlsx"
+        with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("xl/sharedStrings.xml", "<sst><si><t>" + "x" * 32767 + "</t></si></sst>")
+            cells = '<c t="s"><v>0</v></c>' * 257
+            archive.writestr("xl/worksheets/sheet1.xml", f"<sheet><row>{cells}</row></sheet>")
+        with self.assertRaisesRegex(ValueError, "expansion limit"):
+            project_brief._extract(file, file.read_bytes())
 
     def test_inventory_stops_at_budget_and_does_not_invoke_ocr(self):
         for i in range(9):

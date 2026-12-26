@@ -10,7 +10,6 @@ import stat
 import time
 
 from . import config
-from .unity import linked
 
 
 _ENTRY_LIMIT = 100_000
@@ -58,15 +57,9 @@ def _extract(path: Path, kind: str, size: int) -> list[str]:
     return symbols
 
 
-def _link(info) -> bool:
-    return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    )
-
-
 def _files(root: Path):
     assets = root / "Assets"
-    if not assets.is_dir() or _link(assets.lstat()):
+    if not assets.is_dir() or config.linked(assets):
         raise ValueError("Select a Unity project with an Assets directory")
     pending = [assets]
     entries = _ENTRY_LIMIT
@@ -86,7 +79,7 @@ def _files(root: Path):
                     if not kind and not entry.is_dir(follow_symlinks=False):
                         continue
                     info = entry.stat(follow_symlinks=False)
-                    if _link(info):
+                    if config.linked(info):
                         continue
                     path = Path(entry.path)
                     if stat.S_ISDIR(info.st_mode):
@@ -119,7 +112,7 @@ def _refresh(root: Path):
     files, partial = _files(root)
     key = hashlib.sha256(os.path.normcase(str(root)).encode()).hexdigest()[:20]
     cache = config.LOCAL / "unity-index" / f"v1-{key}.json"
-    safe_cache = not any(d.exists() and linked(d) for d in (config.LOCAL, cache.parent, cache))
+    safe_cache = not any(d.exists() and config.linked(d) for d in (config.LOCAL, cache.parent, cache))
     previous = _load(cache) if safe_cache else {}
     records = {}
     remaining, items = _READ_LIMIT, _ITEM_LIMIT

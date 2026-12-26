@@ -11,12 +11,10 @@ import shutil
 import stat
 import subprocess
 import time
-import zipfile
 
-from .config import CREATE_NO_WINDOW
+from .config import CREATE_NO_WINDOW, linked
 from .documents import office
 from .knowledge import pages, terms
-from .unity import linked
 
 
 _ENTRIES = 12000
@@ -161,39 +159,10 @@ def _candidates(files, keywords):
                 yield group, groups[group].popleft()
 
 
-def checked_office(raw: bytes, suffix: str):
-    # Inspect only bounded XML before the shared parser. Never expand embedded media.
-    if raw.count(b"PK\x01\x02") > 1024:
-        raise ValueError("Too many Office entries")
-    with zipfile.ZipFile(BytesIO(raw)) as archive:
-        entries = archive.infolist()
-        if len(entries) > 1024 or sum(i.file_size for i in entries) > 64 << 20:
-            raise ValueError("Office package too large")
-        budget = 2 << 20
-        shared = cells = 0
-        for item in entries:
-            if not item.filename.endswith(".xml"):
-                continue
-            budget -= item.file_size
-            if budget < 0 or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                raise ValueError("Office XML too large or unsupported")
-            xml = archive.read(item).replace(b"\0", b"").upper()
-            if b"<!DOCTYPE" in xml or b"<!ENTITY" in xml:
-                raise ValueError("Unsupported Office XML")
-            if item.filename == "xl/sharedStrings.xml":
-                shared = item.file_size
-            elif item.filename.startswith("xl/worksheets/"):
-                cells += xml.count(b"<")
-        # A tiny worksheet can reference a large shared string repeatedly.
-        if shared * cells > 32 << 20:
-            raise ValueError("Large shared-string expansion")
-    return office(raw, suffix)
-
-
 def _extract(path: Path, raw: bytes) -> str:
     suffix = path.suffix.lower()
     if suffix in {".docx", ".xlsx"}:
-        return "\n".join(text[:_TEXT_BYTES] for _, text in islice(checked_office(raw, suffix), 3))
+        return "\n".join(text[:_TEXT_BYTES] for _, text in islice(office(raw, suffix, bounded=True), 3))
     if suffix == ".pdf":
         # Never invoke the knowledge library's optional external OCR or install packages.
         from pypdf import PdfReader
