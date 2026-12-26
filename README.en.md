@@ -226,7 +226,7 @@ $zip = "PiHarness-v0.1.0-windows-x64.zip"
 Get-Content -LiteralPath "$zip.sha256"
 ```
 
-`deploy.cmd` initializes the environment and attempts to start the model and Web proxy. The installers verify the Node.js 24.20.0 x64 ZIP and pin Pi Agent 1.11.0 and Pi Web 0.25.0. The Pi Web workspace patch depends on that version. Successful upgrades retain the previous runtime under `.local/`.
+`deploy.cmd` initializes the environment and attempts to start the model and Web proxy. The installers verify the Node.js 24.20.0 x64 ZIP and pin Pi Agent 1.12.0 and Pi Web 0.25.0. The Pi Web workspace patch depends on that version. Successful upgrades retain the previous runtime under `.local/`.
 
 Stop related services first. Run `py -3.11 scripts/runtime_swap.py pi .local/pi.backup-ID` with the actual backup path printed by the installer. For Pi Web, use `pi-web` and `.local/pi-web.backup-ID`.
 
@@ -294,9 +294,21 @@ Local sessions revisit the goal during extended lookups. Repeated read-only resu
 
 Git worktrees use a single local Git call to exclude ignored files. Sampling skips links, common dependency folders and sensitive filenames. It scans up to 12,000 entries and samples up to 12 files, using the first three pages of PDFs. Sampling and secret detection can miss information. Choose only directories you are willing to share with the model. Use `document_read` for resumable PDF, DOCX, XLSX and text excerpts cached in `.local/content-cache/`.
 
-**Managed Pi version.** Run `/pi-version` for the installed version or `/pi-version latest` to query npm without installing. To upgrade, enter `/pi-version install x.y.z` with an exact version. The installer stages and checks package metadata and the executable, then switches directories and retains the previous installation. Restart Pi to use the new version. The command runs only on explicit input and never publishes PiHarness.
+#### Controlling a task in the Pi terminal
 
-In the shell launched by PiHarness through Pi, explicitly running `pi.cmd update --self` uses native Pi release discovery and the same portable installer by default. Existing `selfUpdateCommand` and `PI_SELF_UPDATE_COMMAND` overrides take precedence.
+| Goal | How to use it |
+| --- | --- |
+| Plan first | Enter `/plan on` before asking for a plan. Local inspection and questions remain available. This blocks agent writes, commands, network calls, MCP and scripts. Enter `/plan off` to exit. The restriction applies to agent tools only and provides no OS sandbox. |
+| Track progress | `/progress` shows steps, files, verification and context usage. The model can call `update_plan` to revise steps and `request_user_input` for decisions. |
+| Manage long commands | [pi-shell-jobs](https://github.com/wuchangming/pi-shell-jobs) provides `exec_command`, `write_stdin` and `/shell-jobs-sessions`. Specify `shell: "powershell"` for Windows commands. Git Bash may be the default. The lightweight install uses pipes and may display a notice about the missing optional PTY. |
+| Review changes | [pi-file-diff](https://github.com/wrc093/pi-file-diff) shows edits and writes from this session in `/file-diff`. Shell content snapshots are off by default. Use `git diff` for command-generated changes. |
+| Keep a rollback point | Use `/skill:checkpoint record the current state` before and after the task. Review the diff between the two IDs before explicitly requesting a single-file restore. This uses local Git, covers tracked files only and produces temporary objects that Git may prune. |
+
+Pi 1.12 supports native `codemode` for batched reads and filtered results. Manage servers with `/mcp`. Connecting a server with `deferred` exposure activates `tool_search`. If you previously configured servers for the retired automatic MCP bridge, review their native settings and trust scope. [Browser checks](docs/browser-check.md) and [Serena symbol queries](docs/semantic-check.md) run on demand.
+
+Fresh installs share one copy of the job and review extensions across workspaces. For existing Pi 1.12 installations, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install_agent_tools.ps1` in PiHarness and relaunch. Native Pi commands remain usable without the optional install. Manage extensions with `pi.cmd config`.
+
+In the Pi terminal launched by PiHarness, use `!pi.cmd --version` to check the running installation. Run `!pi.cmd update --self` only when you want to upgrade. Pi checks for a release and invokes the portable installer. Restart to switch versions. Existing `selfUpdateCommand` and `PI_SELF_UPDATE_COMMAND` overrides take precedence.
 
 **File verification.** Local Pi checks small writes in the workspace and validates JSON, TOML, XML and Python syntax after edits. Full reads of two CSV or TSV files in one directory can compare rows and numeric totals by a unique shared key. Duplicate or ambiguous keys prevent automatic alignment. Each table is limited to 2 MiB, 20,000 rows, 64 columns and 200,000 cells. Verify column meanings, units and scope before relying on the totals. Set `PIHARNESS_FILE_CHECKS=0` before launch to disable these extra checks.
 

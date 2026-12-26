@@ -32,6 +32,12 @@ The deployment command remains `restore.py`. The old benchmark and llama chat he
 
 ## Local agent integration
 
+Pi 1.12 owns MCP, deferred tool discovery, codemode and self-update checks. PiHarness supplies the portable update command. Installation stages the shared `pi-shell-jobs` and `pi-file-diff` packages separately under `.local/agent-tools`. Launch resolves existing local packages and respects custom tool selections and Pi package filters. It does not install packages on a task's first tool call.
+
+The job extension replaces the foreground shell in default sessions. Use PowerShell explicitly for Windows work. A yielded session is still running. A terminal exit code and the resulting files determine success. For nested codemode calls, tool checks consume Pi events and associate child IDs with the finished batch. File review uses edit and write receipts. Shell snapshots are off by default, though the review extension still enumerates filenames.
+
+`/plan` restricts model tools to identified read operations and planning controls, without modifying the session's tool selection. It cannot sandbox the host, stop a previously launched process or police manual terminal commands. Checkpoints use Git only when requested. Playwright CLI and Serena run separately on demand.
+
 `pi-extensions/piharness-tools.ts` registers Pi hooks. Pi owns scheduling, the session tree, the file mutation queue and context projection. On local requests, `tool-loop.ts` counts completed turns and drops redundant large lookup bodies only from the outbound context. `evidence.ts` can convert a complete, focused read into an answer request. `recovery.ts` uses Pi's final settlement boundary after native retries. It shares one continuation budget between length recovery and outstanding verification.
 
 Two MIT-licensed subsets retain their notices in source. `repetition.ts` uses the pure text detectors from [pi-anti-doom-loop 0.0.17](https://github.com/irfndi/pi-anti-doom-loop). `completeness.ts` uses patterns and path filters from [pi-vigilant 0.9.2](https://github.com/brunoj/pi-vigilant). Review both subsets when updating. Loading the full extensions as well can introduce parallel retry policies. PiHarness supplies a single compaction handler, so evaluate any replacement against the active-branch handoff and repeated compaction tests first.

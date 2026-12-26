@@ -226,7 +226,7 @@ $zip = "PiHarness-v0.1.0-windows-x64.zip"
 Get-Content -LiteralPath "$zip.sha256"
 ```
 
-`deploy.cmd` 用于初始化环境，会尝试启动模型和 Web 代理。安装脚本校验 Node.js 24.20.0 x64 压缩包，固定 Pi Agent 1.11.0 和 Pi Web 0.25.0。Pi Web 的工作区补丁依赖该版本。安装成功后，旧运行时保存在 `.local/`。
+`deploy.cmd` 用于初始化环境，会尝试启动模型和 Web 代理。安装脚本校验 Node.js 24.20.0 x64 压缩包，固定 Pi Agent 1.12.0 和 Pi Web 0.25.0。Pi Web 的工作区补丁依赖该版本。安装成功后，旧运行时保存在 `.local/`。
 
 回滚前先关闭相关服务，使用安装时输出的实际备份路径运行 `py -3.11 scripts/runtime_swap.py pi .local/pi.backup-实际编号`。Pi Web 对应 `pi-web` 和 `.local/pi-web.backup-实际编号`。
 
@@ -294,9 +294,21 @@ py -3.11 scripts/clean_sessions_auto.py
 
 Git 工作树会批量调用本机 Git 排除已忽略的文件。取样跳过链接、常见依赖目录和敏感文件名，最多扫描 12,000 个条目、采样 12 份文件，PDF 只取前三页。抽样不能证明全部内容，敏感信息过滤也可能漏检。只选你愿意交给模型的目录。需要原文时，用 `document_read` 分段读取 PDF、DOCX、XLSX 或文本，解析结果会缓存在 `.local/content-cache/`。
 
-**Pi 版本管理**。输入 `/pi-version` 查看本机托管的 Pi 版本，`/pi-version latest` 只查询 npm。需要升级时，由你在 Pi 输入 `/pi-version install x.y.z`，把版本号换成查询结果。安装器先在独立目录核对包名、版本并运行自检，切换时保留旧目录。重启 Pi 后生效。普通聊天不会通过这个命令自动更新，也不会发布 PiHarness。
+#### 在 Pi 终端里控制任务
 
-在 PiHarness 启动的 Pi 子进程中，显式运行终端命令 `pi.cmd update --self` 会使用 Pi 原生的版本检测，默认通过同一便携安装器切换版本。已有的 `selfUpdateCommand` 和 `PI_SELF_UPDATE_COMMAND` 自定义项优先。
+| 目标 | 用法 |
+| --- | --- |
+| 先看方案 | 输入 `/plan on`，再描述任务。允许本地检索和提问，拦截写入、命令、网络、MCP 和脚本调用。输入 `/plan off` 退出。只限制 Agent 工具，不能代替系统沙箱。 |
+| 查看进展 | `/progress` 显示本次任务的步骤、文件、检查结果和上下文用量。模型可用 `update_plan` 更新步骤，遇到关键选择可用 `request_user_input` 提问。 |
+| 管理长命令 | [pi-shell-jobs](https://github.com/wuchangming/pi-shell-jobs) 提供 `exec_command`、`write_stdin` 和 `/shell-jobs-sessions`。Windows 命令指定 `shell: "powershell"`。默认可能是 Git Bash。采用管道模式，未安装可选 PTY，启动时可能有提示。 |
+| 审阅改动 | [pi-file-diff](https://github.com/wrc093/pi-file-diff) 的 `/file-diff` 展示本次会话的编辑和写入。默认关闭 shell 内容快照，命令产生的改动请用 `git diff` 核对。 |
+| 保留回退点 | 动手前输入 `/skill:checkpoint 记录当前状态`，完成后再记一次。用两次记录审阅差异，明确指定文件后才恢复。依赖本地 Git，只覆盖已跟踪文件，临时对象可能被 Git 清理。 |
+
+Pi 1.12 原生提供 `codemode`，可批量读取和过滤结果。用 `/mcp` 管理服务。配置为 `deferred` 的服务连接后，Pi 会启用 `tool_search`。原先自动添加的 MCP 桥已移除。若以前手动配置过服务器，请核对原生配置和信任范围。需要时再启用[浏览器检查](docs/browser-check.md)或 [Serena 符号查询](docs/semantic-check.md)。
+
+新安装会共享一份任务和审阅插件。已有 1.12 环境可在 PiHarness 目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install_agent_tools.ps1`，然后重新启动 PiHarness。插件缺失时仍可使用 Pi 原生命令。用 `pi.cmd config` 管理扩展。
+
+在 PiHarness 启动的 Pi 终端里用 `!pi.cmd --version` 查看版本。需要升级时才运行 `!pi.cmd update --self`，由 Pi 原生检查版本并调用便携安装器，重启后生效。已有的 `selfUpdateCommand` 和 `PI_SELF_UPDATE_COMMAND` 自定义项优先。
 
 **文件核验**。本地 Pi 会核对工作区内的小文件写入，并在编辑后检查 JSON、TOML、XML 和 Python 语法。完整读取同一目录下的两份 CSV 或 TSV 时，可以按唯一公共键比对记录及数值列合计。遇到重复键或多个候选键时不自动对齐。每张表限制为 2 MiB、2 万行、64 列和 20 万个单元格。核对列名、单位和统计口径后再使用结果。启动前设置 `PIHARNESS_FILE_CHECKS=0` 可关闭这些附加检查。
 
