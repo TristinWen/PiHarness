@@ -1,15 +1,17 @@
 import type { ExtensionAPI, AgentBeforeSettleEvent } from "@earendil-works/pi-coding-agent";
 import { normalizeText, repeatedSegment } from "./repetition.ts";
+import { messageText } from "./compaction.ts";
+import { problems, statuses, TaskChecks } from "./verification.ts";
 
 const PASSIVE = new Set(["ls", "find", "read", "grep", "list_sessions", "set_on_exit", "update_plan"]);
 function localCheck(tool: string, details: unknown) {
   if (!["write", "edit", "read", "codemode"].includes(tool)) return;
   const status = (details as { piHarnessCheck?: unknown } | undefined)?.piHarnessCheck;
-  return typeof status === "string" ? status : undefined;
+  return typeof status === "string" && statuses.has(status) ? status : undefined;
 }
 
 // Only trust structured signals from local checks, never phrases in file contents.
-// A subsequent mutation or user turn invalidates an older diagnostic.
+// Fallback for prior sessions or anonymous tools without a file identity.
 function review(event: AgentBeforeSettleEvent) {
   const messages = event.context.contextMessages;
   for (let i = messages.length - 2; i >= 0; i--) {
@@ -27,31 +29,44 @@ function review(event: AgentBeforeSettleEvent) {
 
 // Pi has already handled retries, overflow and queued steering at this boundary.
 // Never schedule a separate prompt or repeat a tool call on behalf of the model.
-export function registerRecovery(pi: ExtensionAPI) {
+export function registerRecovery(pi: ExtensionAPI, readReview?: () => string | undefined) {
   let continued = false;
   let direct = false;
+  const task = new TaskChecks();
   // Only the enclosing codemode result reaches the transcript. Preserve a
   // nested check even if the script prints nothing or throws after saving.
   const checks = new Map<string, string>();
   pi.on("tool_result", (event, ctx) => {
-    if (ctx.model?.provider !== "piharness" || process.env.PIHARNESS_RECOVERY === "0") return;
+    if (ctx.model?.provider !== "piharness") return;
+    const files = task.observe(event, ctx.cwd);
     const parent = event.parentToolCallId;
     if (parent) {
       const check = localCheck(event.toolName, event.details);
       if (check) checks.set(parent, check);
       else if (!PASSIVE.has(event.toolName)) checks.delete(parent);
     } else if (event.toolName === "codemode") {
-      const check = checks.get(event.toolCallId);
+      const check = files?.find(file => problems.has(file.piHarnessCheck ?? ""))?.piHarnessCheck
+        ?? (files ? files.at(-1)?.piHarnessCheck : checks.get(event.toolCallId));
       checks.delete(event.toolCallId);
-      if (check) return { details: { ...(event.details ?? {}), piHarnessCheck: check } };
+      if (check || files) return { details: { ...(event.details ?? {}),
+        ...(check && { piHarnessCheck: check }), ...(files && { piHarnessFiles: files }) } };
     }
+  });
+  function reset(prompt = "") {
+    continued = direct = false;
+    task.reset(prompt);
+    checks.clear();
+  }
+  pi.on("before_agent_start", event => {
+    if (event.messageType !== "custom") reset(event.prompt);
   });
   pi.on("message_start", event => {
-    if (event.message.role === "user") {
-      continued = direct = false;
-      checks.clear();
-    }
+    if (event.message.role === "user") reset(messageText(event.message.content));
+    else if (event.message.role === "custom" && event.message.customType === "shell-jobs-completed")
+      task.wake(event.message.details);
   });
+  pi.on("session_tree", () => reset());
+  pi.on("session_shutdown", () => reset());
   pi.on("agent_settled", () => { direct = false; checks.clear(); });
   pi.on("agent_before_settle", (event, ctx) => {
     if (continued || ctx.model?.provider !== "piharness" || process.env.PIHARNESS_RECOVERY === "0" ||
@@ -62,7 +77,9 @@ export function registerRecovery(pi: ExtensionAPI) {
         last.content.some(part => part.type === "toolCall")) return;
     const usage = ctx.getContextUsage();
     if (usage?.tokens != null && usage.tokens + 512 >= usage.contextWindow) return;
-    const reminder = last.stopReason === "stop" ? review(event) : undefined;
+    const reminder = last.stopReason === "stop"
+      ? [task.review(), !task.hasFiles && review(event), readReview?.()].filter(Boolean).join(" ") || undefined
+      : undefined;
     if (!reminder && last.stopReason !== "length") return;
     const visible = last.content.filter(c => c.type === "text").map(c => c.text).join(" ");
     const thought = last.content.filter(c => c.type === "thinking").map(c => c.thinking).join(" ");
@@ -81,5 +98,5 @@ export function registerRecovery(pi: ExtensionAPI) {
       display: false,
     }] };
   });
-  return () => direct;
+  return Object.assign(() => direct, { checks: task });
 }

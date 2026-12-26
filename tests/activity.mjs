@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
+import { registerRecovery } from "../pi-extensions/recovery.ts";
 
 registerHooks({
   resolve(name, context, next) {
@@ -14,7 +15,10 @@ const { registerActivity } = await import("../pi-extensions/activity.ts");
 function fixture() {
   const tools = {}, commands = {}, hooks = {}, widgets = {}, notices = [];
   const pi = {
-    on(name, handler) { hooks[name] = handler; },
+    on(name, handler) {
+      const earlier = hooks[name];
+      hooks[name] = (...args) => { earlier?.(...args); return handler(...args); };
+    },
     registerTool(tool) { tools[tool.name] = tool; },
     registerCommand(name, cmd) { commands[name] = cmd.handler; },
   };
@@ -26,7 +30,8 @@ function fixture() {
     },
     getContextUsage() { return { tokens: 123, contextWindow: 65536 }; },
   };
-  registerActivity(pi, () => "loop counters");
+  const recovery = registerRecovery(pi);
+  registerActivity(pi, () => "loop counters", recovery.checks);
   hooks.before_agent_start({ messageType: "user", prompt: "Review the project" }, ctx);
   const run = (name, args, signal) => tools[name].execute("id", args, signal, undefined, ctx);
   return { commands, hooks, ctx, run, notices, panel: () => widgets["piharness-activity"]?.join("\n") };
@@ -51,12 +56,14 @@ test("show real tool and file counts without printing arguments or mistaking fai
   end("four", true);
   assert.match(panel(), /Calls 4 .*Errors 1 .*Files read 1 .*Changed 0/);
   start("five", "edit");
+  hooks.tool_result({ toolName: "edit", input: { path: "private.json" }, details: { piHarnessCheck: "syntax failed" } }, ctx);
   end("five", false, { piHarnessCheck: "syntax failed" });
   assert.match(panel(), /Changed 1 .*syntax failed .*123\/65536/);
   hooks.agent_settled({}, ctx);
   assert.equal(panel(), undefined);
   await commands.progress("", ctx);
   assert.match(notices.at(-1), /syntax failed.*\nloop counters/);
+  assert.match(notices.at(-1), /private.json · syntax failed/);
   hooks.session_tree({}, ctx);
   await commands.progress("", ctx);
   assert.match(notices.at(-1), /Calls 0/);

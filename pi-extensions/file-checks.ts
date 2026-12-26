@@ -1,9 +1,10 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { messageText } from "./compaction.ts";
 import { checkChanges, isScannablePath } from "./completeness.ts";
+import { fileVersion as version } from "./verification.ts";
 
 type Check = (script: string, args: string[], signal?: AbortSignal, timeout?: number) => Promise<string>;
 type Source = { path: string; stamp: number; size: number };
@@ -13,15 +14,6 @@ function unchanged(source: Source) {
     return realpathSync.native(source.path) === source.path && info.nlink === 1 &&
       info.mtimeMs === source.stamp && info.size === source.size;
   } catch { return false; }
-}
-
-// A job can create the requested report without invoking write. Notice the
-// change, but only compare content after a normal, in-project read or save.
-function version(file: string) {
-  try {
-    const info = lstatSync(file, { throwIfNoEntry: false });
-    return info ? [info.ino, info.ctimeMs, info.mtimeMs, info.size].join("/") : "missing";
-  } catch { return undefined; }
 }
 
 // Additional evidence is ephemeral. A user turn starts a new comparison and
@@ -99,13 +91,17 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
           }
         }
         const sources = pair;
+        const before = version(target);
         const report = await check("check_file.py", args, ctx.signal, 10000);
-        if (syntax && report.startsWith("Syntax ")) {
+        if (!before || before !== version(target)) {
+          verification = "changed since check";
+          feedback.push("File changed during verification. Check the current version before reporting success.");
+        } else if (syntax && report.startsWith("Syntax ")) {
           if (report.startsWith("Syntax FAIL")) verification = "syntax failed";
           if (report.startsWith("Syntax PASS")) verification = "syntax passed";
         }
-        feedback.push(report.slice(0, 2300));
-        if (table && deliverable && report.includes("shared=") && sources === pair && pair.length === 2 && pair.every(unchanged)) {
+        if (verification !== "changed since check") feedback.push(report.slice(0, 2300));
+        if (table && verification !== "changed since check" && deliverable && report.includes("shared=") && sources === pair && pair.length === 2 && pair.every(unchanged)) {
           const file = path.join(path.dirname(target), deliverable);
           reportTarget = { path: file, before: version(file) };
           if (!jobs.size) feedback.push("The two sources have been aligned. Use their exact sums now for " +
@@ -119,8 +115,13 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
           drafts.set(target, 1);
         const attempt = drafts.get(target);
         if (attempt) {
-          const proof = await check("check_file.py", [...pair.map(s => s.path), target], ctx.signal, 10000);
-          if (proof.includes("shared=")) {
+          const before = version(target);
+          const sources = pair;
+          const proof = await check("check_file.py", [...sources.map(s => s.path), target], ctx.signal, 10000);
+          if (!before || before !== version(target) || !sources.every(unchanged)) {
+            verification = "changed since check";
+            feedback.push("Report or sources changed during verification. Compare the current versions before reporting success.");
+          } else if (proof.includes("shared=")) {
             const review = proof.startsWith("Check draft.");
             const retry = review && attempt <= 2;
             verification = retry ? "review table comparison" : "table comparison available";

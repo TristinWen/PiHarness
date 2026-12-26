@@ -2,6 +2,7 @@ import path from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { failedCall } from "./tool-loop.ts";
+import type { TaskChecks } from "./verification.ts";
 
 const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim();
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }], details: {} });
@@ -9,11 +10,11 @@ const symbols = { pending: "○", in_progress: "▶", completed: "✓" };
 type Step = { step: string; status: keyof typeof symbols };
 
 // Keep only the current request in memory. Never save a sidecar, command, argument list or tool output.
-export function registerActivity(pi: ExtensionAPI, loopStatus: () => string) {
+export function registerActivity(pi: ExtensionAPI, loopStatus: () => string, checks?: TaskChecks) {
   const active = new Map<string, { name: string; file?: string }>();
   const reads = new Set<string>(), writes = new Set<string>();
   let plan: Step[] = [];
-  let checks = "", context = "";
+  let context = "";
   let calls = 0, errors = 0;
   let chinese = false;
   const tr = (en: string, zh: string) => chinese ? zh : en;
@@ -29,7 +30,7 @@ export function registerActivity(pi: ExtensionAPI, loopStatus: () => string) {
     const action = [...active.values()].at(-1);
     const current = action ? clean(action.name).slice(0, 36) + (active.size > 1 ? " +" + (active.size - 1) : "") : "";
     return [current, tr("Calls ", "调用 ") + calls, errors && tr("Errors ", "失败 ") + errors,
-      tr("Files read ", "读文件 ") + reads.size, tr("Changed ", "已改 ") + writes.size, checks, context]
+      tr("Files read ", "读文件 ") + reads.size, tr("Changed ", "已改 ") + writes.size, checks?.summary(), context]
       .filter(Boolean).join(" · ");
   }
 
@@ -45,7 +46,7 @@ export function registerActivity(pi: ExtensionAPI, loopStatus: () => string) {
 
   function clear(ctx: ExtensionContext) {
     plan = [];
-    checks = context = "";
+    context = "";
     calls = errors = 0;
     active.clear();
     reads.clear();
@@ -54,8 +55,9 @@ export function registerActivity(pi: ExtensionAPI, loopStatus: () => string) {
   }
 
   pi.on("before_agent_start", (event, ctx) => {
+    if (event.messageType === "custom") return;
     clear(ctx);
-    chinese = event.messageType === "user" && /\p{Script=Han}/u.test(event.prompt);
+    chinese = /\p{Script=Han}/u.test(event.prompt);
   });
   pi.on("session_shutdown", (_event, ctx) => clear(ctx));
   pi.on("session_tree", (_event, ctx) => clear(ctx));
@@ -78,8 +80,6 @@ export function registerActivity(pi: ExtensionAPI, loopStatus: () => string) {
     else if (item?.file) {
       const changed = item.name === "edit" || item.name === "write";
       (changed ? writes : reads).add(item.file);
-      const check = event.result?.details?.piHarnessCheck;
-      if (changed || typeof check === "string") checks = typeof check === "string" ? clean(check).slice(0, 40) : "";
     }
     render(ctx);
   });
@@ -92,7 +92,8 @@ export function registerActivity(pi: ExtensionAPI, loopStatus: () => string) {
     async handler(_args, ctx) {
       usage(ctx);
       const loop = ctx.model?.provider === "piharness" && calls ? loopStatus() : "";
-      ctx.ui.notify([summary(), ...steps(), loop].filter(Boolean).join("\n"), "info");
+      const details = checks?.lines() ?? [];
+      ctx.ui.notify([summary(), ...steps(), loop, ...details].filter(Boolean).join("\n"), "info");
     },
   });
 
