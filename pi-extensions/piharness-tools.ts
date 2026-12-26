@@ -335,6 +335,10 @@ export default function (pi: ExtensionAPI) {
   let consecutiveFailures = 0;
   let toolCallsThisRequest = 0;
   let firstLookup = "";
+  let noShell = false, offline = false;
+  const excluded = (name: string) =>
+    (noShell && ["bash","powershell","exec_command","write_stdin","codemode"].includes(name)) ||
+    (offline && ["webfetch","websearch","browser_check"].includes(name));
   let stableReads = false;
   let simpleOverview = false;
   let briefReady = false;
@@ -343,6 +347,8 @@ export default function (pi: ExtensionAPI) {
   // The provider still decides whether to call a tool. No capabilities are added.
   function preferredLookup(prompt: string) {
     adaptive.start(prompt);
+    noShell = /(?:不(?:要|能|可)?|禁止|别)(?:执行|运行)(?:任何|外部|本地)?(?:脚本|命令)|\b(?:(?:don't|do not|never) (?:run|execute) (?:any )?|no )(?:shell |terminal )?(?:scripts?|commands?)\b/i.test(prompt);
+    offline = /(?:不(?:要|能|可)?|禁止|别)(?:联网|上网)|完全离线|\b(?:offline only|fully offline|no (?:network|internet) access)\b/i.test(prompt);
     stableReads = process.env.PIHARNESS_STABLE_READS !== "0" && prompt.length <= 300 &&
       /只读|\bread[- ]only\b/i.test(prompt) &&
       !/修改|修复|编辑|生成|写|删除|创建|测试|运行|执行|保存|联网|浏览器|资料库|知识库|然后|并且|https?:\/\/|\.(?:pptx|docx|pdf|xlsx|epub)\b|\b(?:also|then|create|delete|edit|fix|write|save|test|browser|execute|web)\b/i.test(prompt);
@@ -374,6 +380,7 @@ export default function (pi: ExtensionAPI) {
     evidence.start();
     adaptive.start();
     firstLookup = "";
+    noShell = offline = false;
     stableReads = false;
     simpleOverview = briefReady = false;
     toolCallsThisRequest = 0;
@@ -402,12 +409,14 @@ export default function (pi: ExtensionAPI) {
       "If blocked, isolate the cause and switch method. Distinguish evidence, attempts and verified outcomes. Report any remaining blocker precisely.",
     ];
     const active = pi.getActiveTools?.() ?? [];
-    if (active.includes("tool_search") && !guardPlan("tool_search")) {
+    if (noShell) policy.push("The user forbids command execution. Do not search for command tools. Verify edits using read, reason through the example manually, and explicitly report that runtime verification was skipped.");
+    if (offline) policy.push("Keep this task offline. Use local evidence only and report what cannot be verified.");
+    if (!noShell && active.includes("tool_search") && !guardPlan("tool_search")) {
       policy.push("For missing capabilities use tool_search once with an English tool name or task. Use the loaded tool next. Prefer direct file tools for simple work.");
     }
     if (active.includes("semantic_check") && !guardPlan("semantic_check"))
       policy.push("Use semantic_check for symbol references or diagnostics in a known source file. Confirm text matches with read if unavailable.");
-    if (active.includes("exec_command")) {
+    if (active.includes("exec_command") && !noShell) {
       policy.push('For Windows commands pass shell: "powershell" to exec_command. The default may be Bash. Use pipes (tty: false).');
     }
     if (active.includes("document_read"))
@@ -436,7 +445,17 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("before_provider_request", (event, ctx) => {
     if (ctx.model?.provider !== "piharness") return;
-    const original = event.payload as Record<string, unknown>;
+    let original = event.payload as Record<string, unknown>;
+    let restricted: typeof original | undefined;
+    if ((noShell || offline) && Array.isArray(original.tools)) {
+      const tools = original.tools.filter(t => !excluded(t?.function?.name));
+      if (tools.length !== original.tools.length) {
+        const { tools: _, tool_choice, parallel_tool_calls, ...rest } = original;
+        const forced = (tool_choice as {function?:{name:string}})?.function?.name;
+        original = restricted = tools.length ? { ...original, tools, parallel_tool_calls,
+          tool_choice: forced && excluded(forced) ? "auto" : tool_choice } : rest;
+      }
+    }
     const bonsai = ctx.model.id === "bonsai-2-27b" || ctx.model.id === "bonsai-2.5-27b";
     if (bonsai && directRecovery()) {
       return { ...original, thinking_budget_tokens: 0,
@@ -487,8 +506,9 @@ export default function (pi: ExtensionAPI) {
         recovery = { ...original, tools };
       }
     }
+    recovery ??= restricted;
     if (!bonsai) return recovery;
-    const body = (recovery ?? event.payload) as Record<string, unknown>;
+    const body = recovery ?? original;
     const template = body?.chat_template_kwargs as Record<string, unknown> | undefined;
     const auto = template?.enable_thinking === false && !loop.limitThinking()
       ? adaptive.limit(ctx, body, toolCallsThisRequest) : 0;
@@ -539,6 +559,8 @@ export default function (pi: ExtensionAPI) {
     }
     const denied = guardPlan(event.toolName);
     if (denied) return denied;
+    if (ctx?.model?.provider === "piharness" && excluded(event.toolName))
+      return { block: true, reason: "Excluded by the user's task constraints. Do not retry through other tools." };
     blockedWrite = false;
     if (ctx?.model?.provider === "piharness" && event.toolName === "read" &&
         typeof event.input.path === "string" && /\.(?:docx|xlsx|pdf|pptx|epub)$/i.test(event.input.path)) {

@@ -93,6 +93,21 @@ test("adaptive Bonsai budgets are opt-in, bounded, and yield to user choices", a
   assert.equal(next(),undefined);
 });
 
+test("explicit offline and no-command requests restrict the local turn including nested calls", () => {
+  const ctx = {model:{provider:"piharness",id:bonsaiIds[1]}};
+  const tools = ["read","edit","exec_command","codemode","websearch","webfetch","browser_check"].map(name=>({function:{name}}));
+  const ask = content=>hooks.message_start({message:{role:"user",content}});
+  ask("完全离线修改文件，不能执行脚本");
+  const payload = {tools, messages:[]};
+  assert.deepEqual(hooks.before_provider_request({payload},ctx).tools,tools.slice(0,2));
+  const cmd={toolName:"exec_command",parentToolCallId:"batch",input:{cmd:"echo test"}};
+  assert.equal(hooks.tool_call(cmd,ctx).block,true);
+  assert.equal(hooks.tool_call({toolName:"webfetch",input:{}},ctx).block,true);
+  ask("run tests");
+  assert.equal(hooks.tool_call(cmd,ctx),undefined);
+  assert.equal(hooks.before_provider_request({payload},ctx),undefined);
+});
+
 function checkMedium(id) {
   level = "medium";
   hooks.before_agent_start();
