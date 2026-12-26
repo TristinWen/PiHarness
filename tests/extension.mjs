@@ -15,7 +15,6 @@ const tools = new Map();
 const bonsaiIds = ["bonsai-2-27b", "bonsai-2.5-27b"];
 let level = "medium";
 extension({ getThinkingLevel: () => level, registerTool(tool) { tools.set(tool.name, tool); }, on(name, callback) { hooks[name] = callback; } });
-hooks.session_start({}, { cwd: process.cwd() });
 
 test("offline version questions use the loaded Pi runtime and its native update command", () => {
   const ctx = { model: { provider: "piharness", id: bonsaiIds[1] } };

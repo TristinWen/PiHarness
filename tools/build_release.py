@@ -20,7 +20,8 @@ SCREENSHOTS = {
     for page in ("launch", "knowledge", "services", "benchmarks")
 }
 OPTIONAL = {"CHANGELOG.md", "CONTRIBUTING.md", "requirements-optional.txt", "docs/agent-evaluation.md"}
-OPTIONAL.update({"tools/repo-map/compress.mjs", "docs/browser-check.md", "docs/semantic-check.md"})
+OPTIONAL.update({"tools/repo-map/compress.mjs", "pi-skills/browser-check/runtime/render.mjs",
+                 "docs/browser-check.md", "docs/semantic-check.md", "docs/checkpoint.md"})
 for folder in ("tools/repo-map", "tools/agent-tools", "pi-skills/browser-check/runtime"):
     OPTIONAL.update(f"{folder}/{name}" for name in ("package.json", "package-lock.json"))
 SUFFIXES = {"scripts": {".py", ".ps1", ".bat"}, "pi-extensions": {".ts"}, "pi-skills": {".md"}}

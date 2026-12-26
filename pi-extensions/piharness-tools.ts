@@ -13,10 +13,11 @@ import { registerRecovery } from "./recovery.ts";
 import { Evidence, hostQuestion } from "./evidence.ts";
 import { installWriteGuard } from "./write.ts";
 import { registerActivity } from "./activity.ts";
-import { registerSemantic } from "./semantic.ts";
-import { registerCheckpoint } from "./checkpoint.ts";
 import { registerPlanMode } from "./plan.ts";
 import { nativeDiscovery, taskDiscovery } from "./discovery.ts";
+import { registerSemantic } from "./semantic.ts";
+import { registerBrowser } from "./browser.ts";
+import { registerCheckpoint } from "./checkpoint.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -120,7 +121,7 @@ const websearch = defineTool({
 
 const webfetch = defineTool({
   name: "webfetch", label: "Web Fetch",
-  description: "Fetch one public URL and extract bounded readable text. Search first; do not fetch many pages or use this for local files.",
+  description: "Read one public URL, preferring static text. Sparse JavaScript pages may be rendered offline. For an interactive page at a user-provided URL use browser_check.",
   parameters: Type.Object({
     url: Type.String({ description: "HTTP or HTTPS URL" }),
     maxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: 50000, default: 16000 })),
@@ -128,9 +129,9 @@ const webfetch = defineTool({
   }),
   async execute(_id, params, signal, _onUpdate, ctx) {
     const args = [...readLimits(ctx, params.maxChars ?? 16000), "--offset", String(params.offset ?? 0), params.url];
-    const data = await python("web_fetch.py", args, signal);
+    const data = await python("web_fetch.py", args, signal, 45000);
     const resume = data.nextOffset !== null ? `continue with offset=${data.nextOffset}` : data.truncated ? "download limit reached" : "complete";
-    return { content: [{ type: "text" as const, text: `[${data.contentType}; ${resume}; ${data.url}]\n${data.text}` }], details: data };
+    return { content: [{ type: "text" as const, text: `[${data.contentType}; ${data.rendering ?? "static"}; ${resume}; ${data.url}]\n${data.text}` }], details: data };
   },
 });
 
@@ -266,6 +267,7 @@ export default function (pi: ExtensionAPI) {
   const pendingReport = registerFileChecks(pi, python);
   registerUnity(pi, ROOT);
   registerSemantic(pi, ROOT, python);
+  registerBrowser(pi, python);
   const directRecovery = registerRecovery(pi);
   const entry = fileURLToPath(import.meta.url);
   const discovery = taskDiscovery(pi, entry);
