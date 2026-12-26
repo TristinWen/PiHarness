@@ -16,5 +16,14 @@ export function hostTools(run: Runner) {
         cached = {value:await run("host_probe.py",[],signal),until:Date.now()+60000};
       return output(cached.value);
     },
+  }), defineTool({
+    name:"windows_status", label:"Windows diagnostics",
+    description:"Read-only Windows file/directory handle owners, TCP listeners or processes. Open handles do not prove a lock. For missing paths check alternatives and retry the intended path only.",
+    parameters:Type.Object({kind:Type.Union([Type.Literal("handles"),Type.Literal("port"),Type.Literal("process")]),
+      value:Type.String({description:"Exact local path, TCP port, PID or process name"}),beforeToday:Type.Optional(Type.Boolean())}),
+    async execute(_id, p, signal, _update, ctx) {
+      const value = p.kind === "handles" ? path.resolve(ctx.cwd,p.value) : p.value;
+      return output(await run("windows_status.py",[p.kind,value,...(p.beforeToday?["--older"]:[])],signal,15000));
+    },
   })];
 }

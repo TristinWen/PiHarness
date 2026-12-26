@@ -361,6 +361,9 @@ export default function (pi: ExtensionAPI) {
     evidence.start(prompt);
     if (evidence.needsSpecification) stableReads = false;
     if (hostQuestion(prompt)) return "host_status";
+    if (process.platform === "win32" && /占用|文件锁|open handles?|file lock|listening port/i.test(prompt) &&
+        /文件夹|目录|文件|端口|folder|directory|file|port|[a-z]:[\\/]/i.test(prompt) &&
+        !/删除|结束进程|kill|delete/i.test(prompt)) return "windows_status";
     if (evidence.namedDocument) return "document_read";
     if (/\.(?:cs|py|[cm]?[jt]sx?|go|rs|java|cpp|rb|php)\b/i.test(prompt) &&
         /跨文件引用|查找引用|所有引用|符号定义|文件诊断|\b(?:references to|callers of|file diagnostics)\b/i.test(prompt) &&
