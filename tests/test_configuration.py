@@ -230,6 +230,7 @@ class BonsaiConfigurationTests(unittest.TestCase):
         self.assertEqual(prompt.call_count, 2)
 
     def test_model_discovery_does_not_require_bonsai(self) -> None:
+        self.enterContext(patch.object(config, "LOCAL", config.MODELS / "local"))
         with tempfile.TemporaryDirectory() as temporary:
             models = Path(temporary).resolve()
             other = models / "Another-Model-Q4.gguf"
@@ -238,6 +239,8 @@ class BonsaiConfigurationTests(unittest.TestCase):
             other.write_bytes(b"GGUF")
             projector.write_bytes(b"GGUF")
             suffix_projector.write_bytes(b"GGUF")
+            config.write_settings(config.LOCAL / "desktop.json",
+                                  {"default_model": str(config.MODELS / "Ornith-1.5-9B-heretic-Q4_K_M.gguf")})
             with (
                 patch.object(config, "MODELS", models),
                 patch.dict("os.environ", {}, clear=True),

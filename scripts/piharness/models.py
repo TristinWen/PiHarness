@@ -208,13 +208,14 @@ def resolve_models() -> tuple[Path, Path | None]:
     selected = os.getenv("PIHARNESS_MODEL")
     if selected:
         model = Path(selected).resolve()
-    elif pinned := launch_default()[0]:
-        model = pinned
     else:
         models = available_models()
         if not models:
             raise RuntimeError(f"No main GGUF model found in {config.MODELS}")
-        model = models[0]
+        # Unattended discovery stays within this installation's model library.
+        # Explicit selections from Browse GGUF arrive via PIHARNESS_MODEL.
+        pinned, _ = launch_default()
+        model = pinned if pinned in models else models[0]
     projector_value = os.getenv("PIHARNESS_MMPROJ")
     projector = Path(projector_value).resolve() if projector_value else None
     validate_weights(model, projector)
