@@ -315,6 +315,17 @@ test("distinct evidence gets a checkpoint without losing tools and steering rese
   assert.equal(hooks.tool_call(event), undefined);
 });
 
+test("anchor local tools to the current workspace when global instructions live elsewhere", () => {
+  const ctx = { cwd: "D:\\UOL\\实际 项目", model: { provider: "piharness" } };
+  const event = { systemPrompt: "Read C:\\data\\AGENTS.md", prompt: "读取 review.pptx" };
+  const { systemPrompt } = hooks.before_agent_start(event, ctx);
+  assert.ok(systemPrompt.startsWith(event.systemPrompt));
+  assert.ok(systemPrompt.includes('Workspace (.) = "D:/UOL/实际 项目"'));
+  assert.match(systemPrompt, /relative paths/);
+  assert.equal(hooks.before_agent_start(event, { ...ctx, model: { provider: "other" } }), undefined);
+  hooks.before_agent_start();
+});
+
 test("prefer a batch lookup once, only for supported local summaries with permission", () => {
   const ctx = { model: { provider: "piharness", id: "bonsai-2-27b" } };
   const payload = { messages: [], tools: ["project_brief", "repo_map", "ls", "read", "document_read"].map(name => ({ function: { name } })) };
