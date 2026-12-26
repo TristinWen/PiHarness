@@ -302,9 +302,17 @@ Git worktrees use a single local Git call to exclude ignored files. Sampling ski
 | Track progress | `/progress` shows steps, files, verification and context usage. The model can call `update_plan` to revise steps and `request_user_input` for decisions. |
 | Manage long commands | [pi-shell-jobs](https://github.com/wuchangming/pi-shell-jobs) provides `exec_command`, `write_stdin` and `/shell-jobs-sessions`. Specify `shell: "powershell"` for Windows commands. Git Bash may be the default. The lightweight install uses pipes and may display a notice about the missing optional PTY. |
 | Review changes | [pi-file-diff](https://github.com/wrc093/pi-file-diff) shows edits and writes from this session in `/file-diff`. Shell content snapshots are off by default. Use `git diff` for command-generated changes. |
-| Keep a rollback point | Use `/skill:checkpoint record the current state` before and after the task. Review the diff between the two IDs before explicitly requesting a single-file restore. This uses local Git, covers tracked files only and produces temporary objects that Git may prune. |
+| Preview or undo | Ask “Show what changed in config.json.” To restore, name the file and approve the diff in Pi. |
 
-Pi 1.12 supports native `codemode` for batched reads and filtered results. Manage servers with `/mcp`. Connecting a server with `deferred` exposure activates `tool_search`. If you previously configured servers for the retired automatic MCP bridge, review their native settings and trust scope. [Browser checks](docs/browser-check.md) and [Serena symbol queries](docs/semantic-check.md) run on demand.
+#### Describe the task in plain language
+
+Normal tasks need no extension commands. PiHarness offers relevant tools for the current request. The model can use Pi 1.12’s native `tool_search` for additional capabilities and `codemode` for batched reads and filtering. Automatically selected tools leave the model’s list when the next task no longer needs them. Manage manually configured MCP servers with `/mcp`.
+
+| Try asking | What happens |
+| --- | --- |
+| “Find cross-file references to Spend in Wallet.cs.” | [Serena](docs/semantic-check.md) starts on demand in trusted source trees and disconnects after 120 idle seconds by default. Existing server settings take precedence. If unavailable, the model can use local search and verify matches in source. |
+| “Read this page and tell me the status after loading.” | Include the full URL. Public pages use static extraction first, with offline inline script rendering when needed. [Playwright](docs/browser-check.md) can inspect the specified page and same-origin GETs in a disposable browser. Fills and clicks require confirmation. Authentication, cross-origin assets and form submissions can limit verification. |
+| “Fix the configuration and show what changed.” | [Automatic checkpoints](docs/checkpoint.md) save tracked text files before edits, including pre-existing uncommitted changes. Each session remembers up to 16 files of up to 512 KiB each. Prefer Pi editing tools. New files, deletions, renames, background jobs and arbitrary scripts may have no recoverable checkpoint. |
 
 Fresh installs share one copy of the job and review extensions across workspaces. For existing Pi 1.12 installations, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install_agent_tools.ps1` in PiHarness and relaunch. Native Pi commands remain usable without the optional install. Manage extensions with `pi.cmd config`.
 

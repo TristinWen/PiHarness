@@ -302,9 +302,17 @@ Git 工作树会批量调用本机 Git 排除已忽略的文件。取样跳过�
 | 查看进展 | `/progress` 显示本次任务的步骤、文件、检查结果和上下文用量。模型可用 `update_plan` 更新步骤，遇到关键选择可用 `request_user_input` 提问。 |
 | 管理长命令 | [pi-shell-jobs](https://github.com/wuchangming/pi-shell-jobs) 提供 `exec_command`、`write_stdin` 和 `/shell-jobs-sessions`。Windows 命令指定 `shell: "powershell"`。默认可能是 Git Bash。采用管道模式，未安装可选 PTY，启动时可能有提示。 |
 | 审阅改动 | [pi-file-diff](https://github.com/wrc093/pi-file-diff) 的 `/file-diff` 展示本次会话的编辑和写入。默认关闭 shell 内容快照，命令产生的改动请用 `git diff` 核对。 |
-| 保留回退点 | 动手前输入 `/skill:checkpoint 记录当前状态`，完成后再记一次。用两次记录审阅差异，明确指定文件后才恢复。依赖本地 Git，只覆盖已跟踪文件，临时对象可能被 Git 清理。 |
+| 预览或撤销 | 直接说“预览刚才对 config.json 的修改”。如需撤销，指明文件，在 Pi 中确认差异后才会恢复。 |
 
-Pi 1.12 原生提供 `codemode`，可批量读取和过滤结果。用 `/mcp` 管理服务。配置为 `deferred` 的服务连接后，Pi 会启用 `tool_search`。原先自动添加的 MCP 桥已移除。若以前手动配置过服务器，请核对原生配置和信任范围。需要时再启用[浏览器检查](docs/browser-check.md)或 [Serena 符号查询](docs/semantic-check.md)。
+#### 直接描述任务
+
+日常使用无需输入扩展命令。PiHarness 会按任务提供相关工具，模型也能通过 Pi 1.12 原生 `tool_search` 查找其他工具，用 `codemode` 批量读取和筛选结果。自动加载的工具会在切换任务时收起。用户配置的 MCP 服务仍由 `/mcp` 管理。
+
+| 可以这样说 | 工具如何工作 |
+| --- | --- |
+| “找出 Wallet.cs 里 Spend 的跨文件引用。” | [Serena](docs/semantic-check.md) 在可信代码项目中按需启动，默认空闲 120 秒后断开。已配置的服务保留原设置。语义服务不可用时，模型可改用搜索和源码核对。 |
+| “查看这个网页，告诉我加载后的状态。” | 附上完整网址。普通页面优先读取静态正文，必要时离线渲染内联脚本。[Playwright](docs/browser-check.md) 可以用临时浏览器检查指定页面和同源 GET 请求，填写和点击会先要求确认。需要登录、跨域资源或提交表单的页面可能无法完整验证。 |
+| “改好配置后让我看看改动。” | [自动检查点](docs/checkpoint.md) 在修改前保存 Git 已跟踪的小型文本文件，保留原有未提交内容。会话内最多 16 个文件，每个最多 512 KiB。优先用 Pi 编辑工具。新文件、删除、重命名、后台任务和任意脚本无法保证恢复。 |
 
 新安装会共享一份任务和审阅插件。已有 1.12 环境可在 PiHarness 目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install_agent_tools.ps1`，然后重新启动 PiHarness。插件缺失时仍可使用 Pi 原生命令。用 `pi.cmd config` 管理扩展。
 
