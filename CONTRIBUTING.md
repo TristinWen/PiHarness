@@ -4,7 +4,7 @@ Start with [the architecture guide](ARCHITECTURE.md). Use a focused branch and a
 
 For a new agent capability, compare Pi's installed APIs and maintained extensions with the current implementation on the same tasks. Prefer the solution that best preserves correctness, local resource limits, user permissions and maintainability. Replace existing code when the upstream solution performs better. Remove superseded hooks and cover the migration with a regression test. Record the source version and license for any extracted upstream code.
 
-Run the checks from a Windows checkout with Python 3.11 and Node.js 24.
+Run the checks from a Windows checkout with Python 3.11 and Node.js 24. Use the [local agent evaluation](docs/agent-evaluation.md) for comparisons that depend on model behavior.
 
 ```powershell
 py -3.11 -B -m unittest discover -s tests
