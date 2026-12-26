@@ -125,7 +125,11 @@ def repo_map(directory: Path, query: str = "", max_bytes: int = 12000):
             rows.append(name)
             continue
         rows.append(f"{name}\n  " + _excerpt(summary, keywords, share))
-    return {"root": str(root), "engine": engine, "evidence": _clip("\n".join([head, *rows]), budget)}
+    packet = "\n".join([head, *rows])
+    # A small complete source inventory lets Pi finish once all listed files were read.
+    complete = not partial and len(source) <= 12 and len(packet.encode()) <= budget
+    return {"root": str(root), "engine": engine, "evidence": _clip(packet, budget),
+            "sourceFiles": [str(root / p) for p in source] if complete else []}
 
 
 def main():

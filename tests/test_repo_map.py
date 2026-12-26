@@ -67,6 +67,7 @@ class RepoMapTests(unittest.TestCase):
         self.assertTrue(all(f["path"].startswith("模块") for f in sample))
         self.assertLessEqual(len(result["evidence"].encode()), 499)
         self.assertEqual(result["engine"], "paths")
+        self.assertEqual(result["sourceFiles"], [])
         self.assertNotIn("must not send", result["evidence"])
 
     def test_query_prioritizes_symbol_and_keeps_context_bounded(self):

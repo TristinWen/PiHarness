@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { Evidence } from "../pi-extensions/evidence.ts";
+
+function request(...names) {
+  return {tools:["read"], messages:[{role:"user",content:"original request"},
+    {role:"assistant",tool_calls:names.map((name,id)=>({id,function:{name,arguments:"{}"}}))},
+    ...names.map((name,tool_call_id)=>({role:"tool",content:name+" result",tool_call_id}))]};
+}
+
+test("a named document wins over words like project but partial and mixed tasks keep all tools", () => {
+  const scope = new Evidence();
+  const event = request("document_read");
+  const data = {nextOffset:null,text:"OK"};
+  for (const [prompt, ready] of [
+    ["只读总结 review.pptx 的项目名称",true],
+    ["只读总结 review.pptx 然后生成文件",false],
+    ["Read-only summary of review.pptx and book.epub",false],
+    ["只读总结 other.pptx",false],
+  ]) {
+    scope.start(prompt);
+    assert.equal(scope.namedDocument,true);
+    const check = (input={}, details=data) => {
+      scope.observe("document_read",{path:"review.pptx",...input},details,".","document_read","");
+      return scope.answer(event,false);
+    };
+    assert.equal(check({startPage:2}),undefined);
+    assert.equal(check({}, {...data,nextOffset:42}),undefined);
+    assert.equal(check({}, {...data,needsVisionOcr:true}),undefined);
+    assert.equal(!!check(), ready);
+  }
+  scope.start("只读总结 https://example.org/report.pdf");
+  assert.equal(scope.namedDocument,false);
+});
+
+test("only a complete read-only source map and all full reads can finish a small review", () => {
+  const scope = new Evidence();
+  const exercise = files => {
+    scope.start("只读分析项目代码结构，找出 run 入口如何计算");
+    scope.observe("repo_map",{}, {sourceFiles:files},".","repo_map","");
+    const read = (path, info={}, details={}, text="complete") =>
+      scope.observe("read",{path,...info},details,".","repo_map",text);
+    read("app.py");
+    read("ledger.py",{offset:2});
+    read("ledger.py",{limit:4},{},"[1 more lines in file. Use offset=5 to continue.]");
+    read("ledger.py",{}, {truncation:{truncated:true}});
+    const body = request("read","read");
+    assert.equal(scope.answer(body,false),undefined);
+    read("ledger.py",{offset:1,limit:999});
+    assert.equal(scope.answer(request("write"),false),undefined);
+    assert.equal(scope.answer({...body,tool_choice:"required"},false),undefined);
+    const answer = scope.answer(body,false);
+    assert.equal(body.messages.length,4);
+    return answer;
+  };
+  assert.equal(exercise([]),undefined);
+  const answer = exercise([resolve("app.py"),resolve("ledger.py")]);
+  assert.ok(!answer.tools);
+  assert.equal(answer.messages.length,2);
+  assert.match(answer.messages.at(-1).content,/read result/);
+});
