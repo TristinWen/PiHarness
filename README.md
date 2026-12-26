@@ -288,6 +288,8 @@ py -3.11 scripts/clean_sessions_auto.py
 
 使用 Unity Hub 注册的对应版本，或将 `PIHARNESS_UNITY_EDITOR` 设为受信任的 `Unity.exe` 绝对路径。已在 Windows Unity 2022.3 上验证。快速检查调用编辑器自带的 Roslyn，依赖其他程序集已有的编译产物，不执行项目生成器和分析器。首次导入、程序集引用变更、使用 asmref 或依赖生成代码时，请在 Unity 里复核。
 
+**行为测试**会启动 Unity 并执行项目代码。仅在可信项目中使用，先关闭该项目的编辑器并安装 Unity Test Framework。输入 `/unity-tests run` 运行一次已有 EditMode 测试。输入 `/unity-tests on` 后，本次本地会话每次保存脚本且快速检查通过时，模型会收到测试结果和失败断言。用 `/unity-tests off` 关闭。未发现测试、跳过、超时或项目被占用均不会报告通过。
+
 ## 开发与上游项目
 
 从源码目录执行测试。Python 测试使用模拟模型，扩展测试使用 Node.js 24 和模拟的 Pi 接口。模块边界和打包方式见 [架构说明](ARCHITECTURE.md)。

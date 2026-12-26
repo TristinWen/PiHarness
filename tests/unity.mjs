@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerUnity } from "../pi-extensions/unity.ts";
 
-function setup(t) {
+function setup(t, output = () => "Unity C# quick check FAIL CS0246") {
   const cwd = mkdtempSync(join(tmpdir(), "unity-test-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   for (const dir of ["Assets", "ProjectSettings"]) mkdirSync(join(cwd, dir));
@@ -16,7 +16,7 @@ function setup(t) {
   const ctx = { cwd, model: { provider: "piharness" }, ui: { notify: msg => notices.push(msg) } };
   const event = { toolName: "edit", input: { path: "Assets/Game.cs" }, content: [{ type: "text", text: "saved" }] };
   registerUnity({ on: (n, f) => hooks[n] = f, registerCommand: (n, c) => commands[n] = c }, cwd,
-    async (...args) => { calls.push(args); return "Unity C# quick check FAIL CS0246"; });
+    async (...args) => { calls.push(args); return output(args[2]); });
   return { hooks, ctx, event, commands, calls, notices };
 }
 
@@ -34,4 +34,27 @@ test("append compiler diagnostics to a successful local Unity edit only", async 
   assert.equal(calls[0][2], "check");
   await commands["unity-check"].handler("Assets/Game.cs", ctx);
   assert.match(notices[0], /CS0246/);
+});
+
+test("EditMode execution requires a trusted session and a passing quick check", async t => {
+  let pass = true;
+  const { hooks, event, ctx, commands, calls } = setup(t, action => action === "test"
+    ? "Unity EditMode FAIL ShopTests" : "Unity C# quick check " + (pass ? "PASS" : "FAIL"));
+  const cmd = action => commands["unity-tests"].handler(action, ctx);
+  await hooks.tool_result(event, ctx);
+  await cmd("");
+  assert.equal(calls.length, 1);
+  await cmd("on");
+  const result = await hooks.tool_result(event, ctx);
+  assert.match(result.content.at(-1).text, /FAIL ShopTests/);
+  pass = false;
+  await hooks.tool_result(event, ctx);
+  pass = true;
+  hooks.session_shutdown();
+  await hooks.tool_result(event, ctx);
+  await cmd("on");
+  await cmd("off");
+  await hooks.tool_result(event, ctx);
+  await cmd("run");
+  assert.deepEqual(calls.map(c => c[2]), ["check", "check", "test", "check", "check", "check", "test"]);
 });

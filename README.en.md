@@ -288,6 +288,8 @@ Choose a Unity project with `Assets` and `ProjectSettings` as the workspace. Whe
 
 Use the matching editor registered with Unity Hub or set `PIHARNESS_UNITY_EDITOR` to a trusted absolute `Unity.exe` path. Tested on Windows with Unity 2022.3. The check uses Unity's bundled Roslyn with existing compiled dependencies and skips project generators and analyzers. Verify in Unity after initial import, after assembly reference changes or when using asmref or generated code.
 
+**Behavior tests** launch Unity and execute project code. Use trusted projects only. Close the project in the editor and install Unity Test Framework first. Run existing EditMode tests once with `/unity-tests run`. Use `/unity-tests on` to send test results and failing assertions to the model after each script edit that passes the quick check in this local session. Disable with `/unity-tests off`. Missing tests, skipped tests, timeouts and busy projects never count as a pass.
+
 ## Development and upstream projects
 
 Run these checks from a source checkout. Python tests use model fixtures. Extension tests use Node.js 24 and a mock Pi interface. See [Architecture](ARCHITECTURE.md) for the module layout and release process.
