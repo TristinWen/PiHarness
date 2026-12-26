@@ -1,0 +1,9 @@
+# Automatic Git checkpoints
+
+In a Pi session, ask to change a tracked file. Ask “Show what changed in src/cart.ts” or “Undo your last edits to src/cart.ts”. The deferred `checkpoint_review` tool lists saved files, previews the diff and requests interactive approval before restoring one file. Declining leaves the file unchanged. No slash command is required.
+
+- PiHarness captures the file's working bytes immediately before its first eligible edit in a request. It keeps the last task's baseline per file, including uncommitted edits. Git identifies tracked paths with `ls-files --stage` and compares a preview against stdin with `diff --no-index`. This does not create a stash, commit, Git object, index entry or remote backup.
+- Eligible calls include Pi `edit` and `write`, including calls inside codemode. Shell coverage is best effort for simple literal PowerShell writes and output redirects completed in the foreground. Use Pi's editing tools for reliable coverage. Scripts, background jobs, external changes, new untracked files, deletions and renames have no automatic undo guarantee.
+- Only single-link, regular UTF-8 files inside the workspace, up to 512 KiB each, are eligible. Binary data, likely secrets and unresolved Git conflicts are skipped. Filtering cannot detect all secrets. Avoid sharing sensitive diffs. Set `PIHARNESS_CHECKPOINTS=0` before launch to disable capture.
+- The most recent 16 files are kept in session memory. Switching branches in the Pi session tree or ending the session clears checkpoints. Do not rely on them for backups.
+- Restoration requires an interactive Pi session, a complete preview of up to 6,000 characters, an unchanged target and matching Git index entry. PiHarness checks these again after confirmation and replaces only the selected working file. Never edit it concurrently during a restore. The restored checkpoint is consumed. The Git index stays untouched.
