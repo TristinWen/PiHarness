@@ -33,13 +33,15 @@ class ProjectBriefTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("git"), "Git integration")
     def test_native_git_ignore_handles_nested_exceptions_and_unicode(self):
-        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        # Never inherit a parent repository, index or inline Git config in the fixture.
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        subprocess.run(["git", "init", "-q"], cwd=self.root, env=env, check=True)
         self.put(".gitignore", "*.txt\n")
         self.put("docs/.gitignore", "!公开 文档.txt\n")
         self.put("docs/不展示.txt", "HIDDEN_SAMPLE")
         self.put("docs/公开 文档.txt", "VISIBLE_SAMPLE")
         self.put("docs/tracked.txt", "TRACKED_SAMPLE")
-        subprocess.run(["git", "add", "--force", "docs/tracked.txt"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "--force", "docs/tracked.txt"], cwd=self.root, env=env, check=True)
         for directory in (self.root, self.root / "docs"):
             text = project_brief.brief(directory)
             self.assertIn("VISIBLE_SAMPLE", text)
