@@ -13,6 +13,7 @@ import { registerRecovery } from "./recovery.ts";
 import { Evidence, hostQuestion } from "./evidence.ts";
 import { installWriteGuard } from "./write.ts";
 import { registerActivity } from "./activity.ts";
+import { registerSemantic } from "./semantic.ts";
 import { registerPlanMode } from "./plan.ts";
 import { nativeDiscovery, taskDiscovery } from "./discovery.ts";
 
@@ -263,6 +264,7 @@ export default function (pi: ExtensionAPI) {
   registerHandoff(pi, ROOT);
   const pendingReport = registerFileChecks(pi, python);
   registerUnity(pi, ROOT);
+  registerSemantic(pi, ROOT, python);
   const directRecovery = registerRecovery(pi);
   const entry = fileURLToPath(import.meta.url);
   const discovery = taskDiscovery(pi, entry);
