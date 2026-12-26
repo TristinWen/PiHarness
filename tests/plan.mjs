@@ -102,4 +102,12 @@ test("Pi blocks direct and nested mutations, and restores the original declarati
   assert.equal(await check("edit"), undefined);
   assert.deepEqual(await runner.emitBeforeProviderRequest(body), body);
   assert.deepEqual(session.getActiveToolNames(), initial);
+  const nested = { toolName: "read", toolCallId: "parent/1", parentToolCallId: "parent" };
+  const result = { isError: false, content: [{ type: "text", text: "sample" }], details: {} };
+  await runner.emit({ type: "tool_execution_start", ...nested, args: { path: "a.txt" } });
+  await runner.emitToolResult({ type: "tool_result", ...nested, ...result, input: { path: "a.txt" } });
+  await runner.emit({ type: "tool_execution_end", ...nested, isError: false, result });
+  await session.prompt("/progress");
+  assert.match(notices.at(-1), /Files read 1/);
+  assert.match(notices.at(-1), /Tools \/ 调用 1/);
 });

@@ -525,6 +525,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", (event, ctx) => {
+    if (ctx?.model?.provider === "piharness" && event.parentToolCallId) loop.nested(event);
     if (ctx?.model?.provider === "piharness" && !event.isError)
       evidence.observe(event.toolName, event.input, event.details, ctx.cwd, firstLookup,
         event.toolName === "read" && firstLookup === "repo_map" ? messageText(event.content) : "");
