@@ -51,6 +51,17 @@ type Job = {
 };
 type Result = Pick<ToolResultEvent, "toolName" | "isError" | "content" | "details">;
 
+// Match just a standalone catalog query (optionally printed or returned).
+// Scripts doing calculations or working with stored data also have no child
+// calls, so an empty codemode call list alone does not indicate a stall.
+function catalogQuery(code: unknown) {
+  if (typeof code !== "string" || code.length > 2048) return false;
+  const expression = code.trim().replace(/^\/\/ @options:[^\n]*\n/, "").trim()
+    .replace(/^(?:(?:const|let|var)\s+\w+\s*=\s*|return\s+|(?:text|console\.log)\(\s*)/, "")
+    .replace(/(?:[;\n]\s*(?:(?:text|console\.log)\(\s*\w+\s*\)|return\s+\w+))?;?$/, "");
+  return /^(?:await\s+)?(?:(?:api|searchTools|describeTool|describeNamespace)\s*\([^();]*\)|ALL_TOOLS)\s*\)?$/.test(expression);
+}
+
 // pi-shell-jobs can return a successful tool invocation with a failed process.
 export function failedCall({ toolName, isError, details }: Omit<Result, "content">) {
   if (isError) return true;
@@ -109,6 +120,7 @@ function fingerprint({ message, toolResults }: TurnEndEvent, nested: Map<string,
   if (calls.length !== toolResults.length) return;
   const results = new Map(toolResults.map(result => [result.toolCallId, result]));
   const samples = [];
+  let catalogOnly = true;
   for (const call of calls) {
     const result = results.get(call.id);
     if (!result) return;
@@ -116,6 +128,7 @@ function fingerprint({ message, toolResults }: TurnEndEvent, nested: Map<string,
       // Pi exposes only the enclosing script at turn_end. Match its rows to
       // the nested hooks, never parse truncated argument previews or JS.
       const rows = (result.details as { calls?: { id: string }[] } | undefined)?.calls;
+      catalogOnly &&= Array.isArray(rows) && !rows.length && catalogQuery(call.arguments.code);
       if (Array.isArray(rows) && rows.length) {
         let shell = false;
         for (const row of rows) {
@@ -129,12 +142,12 @@ function fingerprint({ message, toolResults }: TurnEndEvent, nested: Map<string,
         if (shell) continue;
       }
       if (!result.isError && !Array.isArray(rows)) return;
-    }
+    } else catalogOnly = false;
     const sample = observation(call.name, call.arguments, result);
     if (!sample) return;
     samples.push(sample);
   }
-  return { key: samples.map(s => s.key).sort().join(""), evidence: samples.flatMap(s => s.evidence ? [s.evidence] : []),
+  return { catalogOnly, key: samples.map(s => s.key).sort().join(""), evidence: samples.flatMap(s => s.evidence ? [s.evidence] : []),
     tools: new Set(samples.map(s => s.name)), allFailed: samples.every(s => s.failed), polling: samples.some(s => s.poll) };
 }
 
@@ -150,6 +163,7 @@ export class ToolLoop {
   private errors = 0;
   private changes = 0;
   private polling = false;
+  private catalogTurns = 0;
   private nestedCalls = new Map<string, ReturnType<typeof observation>>();
 
   nested(event: ToolResultEvent) {
@@ -169,7 +183,7 @@ export class ToolLoop {
   }
 
   limitThinking() {
-    return this.inspected >= 6 || this.stale >= 3 || this.repeats > 0;
+    return this.inspected >= 6 || this.stale >= 3 || this.catalogTurns >= 3 || this.repeats > 0;
   }
 
   reset() {
@@ -181,6 +195,7 @@ export class ToolLoop {
     this.turns = [];
     this.nestedCalls.clear();
     this.polling = false;
+    this.catalogTurns = 0;
     this.seen.clear();
     this.lastTools.clear();
     this.stale = this.inspected = this.failures = 0;
@@ -194,6 +209,7 @@ export class ToolLoop {
     for (const result of event.toolResults) this.count(result);
     if (!turn) return this.resetEvidence();
     this.polling = turn.polling;
+    this.catalogTurns = turn.catalogOnly ? this.catalogTurns + 1 : 0;
     this.inspected++;
     this.lastTools = turn.tools;
     this.stale = turn.evidence.some(digest => !this.seen.has(digest)) ? 0 : this.stale + 1;
@@ -218,10 +234,13 @@ export class ToolLoop {
   recover(body: Record<string, unknown>) {
     if (!Array.isArray(body?.messages)) return;
     const checkpoint = this.inspected > 0 && this.inspected % 6 === 0;
-    if (!this.repeats && this.stale < 3 && !checkpoint) return;
-    const final = (!this.polling && this.repeats === 3) || this.stale >= 6;
+    const browsing = this.catalogTurns >= 3;
+    if (!browsing && !this.repeats && this.stale < 3 && !checkpoint) return;
+    const final = this.catalogTurns ? this.catalogTurns >= 6 : (!this.polling && this.repeats === 3) || this.stale >= 6;
     const hint = final
       ? "No further progress. Answer now without tools. State what is verified, what remains unfinished and the exact blocker. Do not claim unperformed actions."
+      : browsing
+        ? "Only tool descriptions were retrieved. Stop searching APIs. Use an available file tool directly with workspace-relative paths (read, ls, find or grep). If only codemode is available, call tools.read or the relevant tool inside it."
       : this.polling
         ? "Session status is unchanged. Collect required output with an empty write_stdin using a positive yield_time_ms. Avoid immediate polls or restarting jobs. A running process is unfinished."
       : this.failures >= 3
@@ -241,9 +260,11 @@ Task progress: ${this.calls} calls, ${this.errors} errors, ${this.changes} succe
     if (!final) {
       // For one request, drop a stalled lookup only if another read tool
       // remains. Never turn an inspection into a forced write or shell call.
-      if (this.stale >= 3 && Array.isArray(body.tools) && (!body.tool_choice || body.tool_choice === "auto")) {
-        const tools = body.tools.filter(t => !this.lastTools.has(t?.function?.name) || !READ_ONLY.has(t?.function?.name));
-        if (tools.some(t => READ_ONLY.has(t?.function?.name))) return { ...body, messages, tools };
+      if ((browsing || this.stale >= 3) && Array.isArray(body.tools) && (!body.tool_choice || body.tool_choice === "auto")) {
+        const tools = body.tools.filter(t => browsing ? t?.function?.name !== "codemode"
+          : !this.lastTools.has(t?.function?.name) || !READ_ONLY.has(t?.function?.name));
+        if (tools.some(t => browsing ? ["read", "ls", "grep", "find"].includes(t?.function?.name)
+          : READ_ONLY.has(t?.function?.name))) return { ...body, messages, tools };
       }
       return { ...body, messages };
     }

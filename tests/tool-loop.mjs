@@ -100,3 +100,41 @@ test("codemode counts a parallel batch once, preserves changed transformations, 
   loop.reset();
   assert.equal(script(reads), undefined);
 });
+
+test("catalog-only churn temporarily gives direct file tools priority even as queries change", () => {
+  const {loop, turn} = fixture();
+  const tools = ["codemode", "read", "edit"].map(name => ({function:{name}}));
+  const payload = {messages:[], tools};
+  for (const query of ["exec", "list", "all tools"]) {
+    const code = `const r = await api({query: "${query}"});\ntext(r);`;
+    turn("codemode", {code}, {calls:[]}, "description for " + query);
+    if (query !== "all tools") assert.equal(loop.recover(payload), undefined);
+  }
+  const next = loop.recover(payload);
+  assert.deepEqual(next.tools,tools.slice(1));
+  assert.match(next.messages[0].content,/workspace-relative/);
+  assert.equal(loop.limitThinking(),true);
+  assert.deepEqual(loop.recover({...payload,tool_choice:"required"}).tools,tools);
+  for (const remaining of [[tools[0]], [tools[0],tools[2]]])
+    assert.deepEqual(loop.recover({...payload,tools:remaining}).tools,remaining);
+  turn("read",{path:"instructions.txt"},{},"new evidence");
+  assert.equal(loop.recover(payload),undefined);
+  assert.equal(tools.length,3);
+});
+
+test("catalog guard ignores calculations and real tool batches and bounds repeated discovery", () => {
+  const {loop, turn, script} = fixture();
+  const lookup = code => turn("codemode",{code},{calls:[]},code);
+  lookup("return await describeTool('ls')");
+  lookup("text(ALL_TOOLS)");
+  assert.equal(lookup("const r = await api('ls'); text(r.length * 2);"), undefined);
+  assert.equal(lookup("return Math.round(load('total'))"), undefined);
+  script([["read",{path:"a"},{},"content"]]);
+  loop.reset();
+  lookup("return await describeTool('ls')");
+  lookup("text(ALL_TOOLS)");
+  assert.match(lookup("text(await searchTools('read'));").messages[0].content,/Stop searching APIs/);
+  lookup("return await describeNamespace('tools')");
+  lookup("await api('write')");
+  assert.equal(lookup("return api('edit');").tools,undefined);
+});
