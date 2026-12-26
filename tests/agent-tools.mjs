@@ -104,6 +104,8 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
   const found = await call("tool_search", { query: "knowledge_search", limit: 1 });
   assert.deepEqual(found.details.loaded, ["knowledge_search"]);
   assert.ok(session.getActiveToolNames().includes("knowledge_search"));
+  await session.prompt("结合演示文稿的演讲者备注和最新决定总结项目");
+  assert.ok(session.getActiveToolNames().includes("document_read"));
   await session.prompt("请只读总结 report.pptx");
   assert.deepEqual(requests.at(-1).tools.map(t => t.function.name), ["document_read"]);
   assert.ok(!session.getActiveToolNames().includes("knowledge_search"));

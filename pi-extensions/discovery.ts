@@ -3,7 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 // Hints save a round trip on common tasks. Pi's tool_search handles everything
 // else, including tools that become relevant only after reading a file.
 const hints: Record<string, RegExp> = {
-  document_read: /\.(?:docx|xlsx|pdf|pptx|epub|ipynb)\b|文档|幻灯片|电子表格|\b(?:pdf|slides?|spreadsheets?|powerpoint)\b/i,
+  document_read: /\.(?:docx|xlsx|pdf|pptx|epub|ipynb)\b|文档|演示文稿|演讲者备注|幻灯片|电子表格|\b(?:pdf|pptx?|docx|xlsx|presentations?|speaker notes|slides?|spreadsheets?|powerpoint)\b/i,
   repo_map: /代码结构|源码|架构|代码库|\b(?:repo(?:sitory)? map|architecture|codebase|code structure)\b/i,
   knowledge_search: /知识库|资料库|已导入|\b(?:knowledge base|imported documents?|local library)\b/i,
   session_recall: /之前.{0,12}(?:说|提|聊|消息)|压缩前|回忆|聊天记录|\b(?:recall|earlier messages?|before compaction)\b/i,

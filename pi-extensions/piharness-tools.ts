@@ -410,6 +410,8 @@ export default function (pi: ExtensionAPI) {
     if (active.includes("exec_command")) {
       policy.push('For Windows commands pass shell: "powershell" to exec_command. The default may be Bash. Use pipes (tty: false).');
     }
+    if (active.includes("document_read"))
+      policy.push("Use document_read directly for presentations (including speaker notes), PDF, Office and EPUB. No shell or parser installation needed. A blocked command does not prove a dependency is missing.");
     if (active.includes("project_brief")) {
       policy.push("For a project or folder overview use project_brief first. For a partial folder name use its parent path and match words. Stay within the selected folder. Prefer actual work and reports over instructions. Cite sampled paths and stop when sufficient.");
     }
