@@ -354,3 +354,14 @@ test("redirect blocked overwrites to edit without forcing another read of unchan
   assert.equal(hooks.before_provider_request({payload},ctx),undefined);
   assert.match(hooks.tool_call({toolName:"write",input},ctx).reason,/MUST be read/);
 });
+
+test("readback review follows the actual saved target and ends with the task", () => {
+  const ctx = {cwd:process.cwd(),model:{provider:"piharness"}};
+  const result = (toolName, path) => hooks.tool_result({toolName,input:{path},content:[]},ctx);
+  hooks.before_agent_start();
+  result("edit","item.md");
+  assert.equal(result("read","notes.md"),undefined);
+  assert.match(result("read","./item.md").content[0].text,/original request/);
+  hooks.message_start({message:{role:"user"}});
+  assert.equal(result("read","item.md"),undefined);
+});

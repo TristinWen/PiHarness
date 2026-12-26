@@ -305,6 +305,7 @@ export default function (pi: ExtensionAPI) {
   });
   const failedTargets = new Map<string, number>();
   const reads = new Map<string, number>();
+  const saved = new Set<string>();
   let blockedWrite = false;
   let lastFailed = "";
   let consecutiveFailures = 0;
@@ -344,6 +345,7 @@ export default function (pi: ExtensionAPI) {
     consecutiveFailures = 0;
     failedTargets.clear();
     reads.clear();
+    saved.clear();
     blockedWrite = false;
   }
 
@@ -532,6 +534,17 @@ export default function (pi: ExtensionAPI) {
     } else {
       lastFailed = "";
       consecutiveFailures = 0;
+    }
+    if (ctx?.model?.provider === "piharness" && !event.isError && file && ctx.cwd) {
+      const target = path.resolve(ctx.cwd, file);
+      if (event.toolName === "write" || event.toolName === "edit") saved.add(target);
+      if (event.toolName === "read" && saved.has(target) && event.input.offset == null &&
+          event.input.limit == null && !event.details?.truncation) {
+        return { content: [...event.content, { type: "text" as const, text:
+          "This is the saved result. Compare it with the original request and source evidence now. " +
+          "If a requirement is still missing, address that specific gap. Otherwise finish now. " +
+          "Avoid unrelated files and unrequested verification scripts." }] };
+      }
     }
   });
 }
