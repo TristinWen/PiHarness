@@ -296,6 +296,26 @@ In the shell launched by PiHarness through Pi, explicitly running `pi.cmd update
 
 **File verification.** Local Pi checks small writes in the workspace and validates JSON, TOML, XML and Python syntax after edits. Full reads of two CSV or TSV files in one directory can compare rows and numeric totals by a unique shared key. Duplicate or ambiguous keys prevent automatic alignment. Each table is limited to 2 MiB, 20,000 rows, 64 columns and 200,000 cells. Verify column meanings, units and scope before relying on the totals. Set `PIHARNESS_FILE_CHECKS=0` before launch to disable these extra checks.
 
+### Source navigation, documents and verification
+
+| Goal | Example request | Scope |
+| --- | --- | --- |
+| Locate an implementation | Review this codebase architecture in read-only mode and verify the surcharge rate | `repo_map` uses [Repomix](https://repomix.com/guide/code-compress) to extract signatures before focused reads. It samples up to 48 sources and 1 MiB per call. Without the parser it lists paths. |
+| Read a slide deck | Give a read-only summary of review.pptx including speaker notes | `document_read` uses [MarkItDown](https://github.com/microsoft/markitdown) for PPTX, EPUB and IPYNB. Notebook cells are never executed. |
+| Check a large file | Review pages 26 through 30 of this PDF | PDFs have a 64 MiB limit and a four-page window. Follow `nextOffset` within the same range first. Then resume at `nextPage` with offset zero. Text and Office files have a 16 MiB limit. |
+| Reconcile data | Compare both CSVs and write missing IDs and differences to result.md | Saving a short Markdown or text report can recheck two unchanged tables in the same directory. Hints can miss issues or flag valid calculations. Verify units and business meaning. |
+
+For a fresh checkout, install the optional tools you need from the PiHarness root. Reading a file never installs a parser. PDF text requires `pypdf`. Rendering low-text pages also needs `pypdfium2` and `Pillow`. See the [tested versions](requirements-optional.txt).
+
+```powershell
+py -3.11 -B scripts/install_repo_tools.py
+py -3.11 -m pip install --only-binary=:all: --target .local/markitdown "markitdown[pptx]==0.1.10"
+```
+
+Local sessions use Pi's native settlement hook for truncated answers and unresolved checks. They share a limit of one extra continuation per request. Set `PIHARNESS_RECOVERY=0` to disable it. Large duplicate reads collapse in the outgoing model context while the original session retains each result. Compaction and handoffs can carry historical check outcomes. Recheck the current files before relying on them.
+
+Write protection applies to Pi's stock `write` tool. Use `edit` for focused changes to existing content. Shell commands and third-party extensions have separate file access. A read-only prompt does not enforce operating system permissions.
+
 ### Unity script checks
 
 Choose a Unity project with `Assets` and `ProjectSettings` as the workspace. When local Pi saves a C# script in `Assets` using `edit` or `write`, the tool result includes a quick compile of the affected assembly and the first diagnostics. Run `/unity-check Assets/Shop.cs` manually or omit the path to check the default runtime assembly. Set `PIHARNESS_UNITY_CHECK=0` before launch to disable automatic checks.

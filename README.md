@@ -296,6 +296,26 @@ Git 工作树会批量调用本机 Git 排除已忽略的文件。取样跳过�
 
 **文件核验**。本地 Pi 会核对工作区内的小文件写入，并在编辑后检查 JSON、TOML、XML 和 Python 语法。完整读取同一目录下的两份 CSV 或 TSV 时，可以按唯一公共键比对记录及数值列合计。遇到重复键或多个候选键时不自动对齐。每张表限制为 2 MiB、2 万行、64 列和 20 万个单元格。核对列名、单位和统计口径后再使用结果。启动前设置 `PIHARNESS_FILE_CHECKS=0` 可关闭这些附加检查。
 
+### 查源码、读文档与复核结果
+
+| 需求 | 实际用法 | 范围 |
+| --- | --- | --- |
+| 定位实现 | 只读分析当前项目代码结构，找出收费逻辑并核实费率 | `repo_map` 通过 [Repomix](https://repomix.com/guide/code-compress) 提取源码结构，再按需读取实现。一次最多 48 份源码，共 1 MiB。未安装解析器时返回路径。 |
+| 阅读演示文稿 | 只读总结 review.pptx，包含演讲者备注 | `document_read` 通过 [MarkItDown](https://github.com/microsoft/markitdown) 读取 PPTX、EPUB、IPYNB。不会执行笔记本代码。 |
+| 阅读大文件 | 从 PDF 第 26 页开始，核对第 26 至 30 页 | PDF 文件上限 64 MiB，每批最多 4 页。先按 `nextOffset` 续读当前范围，再按 `nextPage` 翻页并把偏移量归零。文本及 Office 文件上限 16 MiB。 |
+| 核对数据 | 核对两份 CSV，写入 result.md，指出缺失项和差额 | 对已读取且未变化的同目录表格，保存小型 Markdown 或文本报告时会再次核算。提示可能漏报或误报，需复核单位和业务含义。 |
+
+首次从源码安装时，可在 PiHarness 根目录按需执行下面的命令。读取文件不会自动安装解析器。PDF 文本读取需要 `pypdf`，渲染低文字密度页面另需 `pypdfium2` 和 `Pillow`，版本见 [可选依赖](requirements-optional.txt)。
+
+```powershell
+py -3.11 -B scripts/install_repo_tools.py
+py -3.11 -m pip install --only-binary=:all: --target .local/markitdown "markitdown[pptx]==0.1.10"
+```
+
+本地会话使用 Pi 原生接口处理截断与复核。每次用户请求最多自动追加一次回答或检查。设置 `PIHARNESS_RECOVERY=0` 可关闭。重复的大段只读结果在发送给模型时合并，会话历史保留原文。保存后的检查结论可随压缩和项目接力保留，历史检查通过不代表当前文件仍然有效。
+
+自动写入保护适用于 Pi 自带的 `write`。已有内容请用 `edit` 局部修改。Shell 命令和其他扩展仍有自己的文件访问能力。不要把“只读”提示当作系统级权限隔离。
+
 ### Unity 脚本检查
 
 把含有 `Assets` 和 `ProjectSettings` 的 Unity 项目设为工作区。本地 Pi 使用 `edit` 或 `write` 保存 `Assets` 内的 C# 脚本后，会把当前程序集的快速编译结果和首批错误送回模型。也可以手动输入 `/unity-check Assets/Shop.cs`。不指定路径时检查默认运行时程序集。启动前设置 `PIHARNESS_UNITY_CHECK=0` 可关闭自动检查。

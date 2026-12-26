@@ -13,6 +13,9 @@ The desktop and terminal are adapters. Shared Python code lives in `scripts/piha
 | benchmark | Measurements and per-model profiles |
 | launcher | Mode registry, selection validation, child environment and dispatch |
 | knowledge, documents, vectors | Named SQLite libraries, incremental migration, offline parsers and vector expansion |
+| project_brief, repo_map | Shared file inventory, Git exclusions, sampled documents and optional Repomix source signatures |
+| table_evidence, check_file | Exact decimal comparisons, draft feedback and non-executing file checks |
+| unity, unity_index, unity_tests | Assembly diagnostics, incremental symbol lookup and opt-in project tests |
 | engines | Loopback streaming adapters for desktop library answers |
 | lifecycle, telemetry | Exclusive transitions, rotating events and bounded runtime observations |
 | tasks, widgets, view_* | Worker dispatch, Tk components and separate page controllers |
@@ -26,6 +29,14 @@ Keep installation state, configuration, indexes and logs under the ignored `.loc
 
 The deployment command remains `restore.py`. The old benchmark and llama chat helper files remain compatibility entry points. To add a run mode, register its label and entry script in `launcher.MODES`, add any installation checks in `ensure_runtime`, and exercise the shared dispatch tests.
 
+
+## Local agent integration
+
+`pi-extensions/piharness-tools.ts` registers Pi hooks. Pi owns scheduling, the session tree, the file mutation queue and context projection. On local requests, `tool-loop.ts` counts completed turns and drops redundant large lookup bodies only from the outbound context. `evidence.ts` can convert a complete, focused read into an answer request. `recovery.ts` uses Pi's final settlement boundary after native retries. It shares one continuation budget between length recovery and outstanding verification.
+
+Two MIT-licensed subsets retain their notices in source. `repetition.ts` uses the pure text detectors from [pi-anti-doom-loop 0.0.17](https://github.com/irfndi/pi-anti-doom-loop). `completeness.ts` uses patterns and path filters from [pi-vigilant 0.9.2](https://github.com/brunoj/pi-vigilant). Review both subsets when updating. Loading the full extensions as well can introduce parallel retry policies. PiHarness supplies a single compaction handler, so evaluate any replacement against the active-branch handoff and repeated compaction tests first.
+
+Repomix receives filtered snapshots on stdin. Its Node worker runs outside the target project and never loads that project's Repomix configuration. MarkItDown receives local streams or the already fetched HTML response through named converters. Neither dependency is installed during a read. See the bilingual guides for setup and limits.
 
 ## Release builds
 
