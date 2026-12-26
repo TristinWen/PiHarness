@@ -365,6 +365,25 @@ py -3.11 -m pip install --only-binary=:all: --target .local/markitdown "markitdo
 
 自动写入保护适用于 Pi 自带的 `write`。已有内容请用 `edit` 局部修改。Shell 命令和其他扩展仍有自己的文件访问能力。不要把“只读”提示当作系统级权限隔离。
 
+### 离线诊断与 Unity MCP
+
+直接说“检查当前目录下资料文件夹被什么进程占用，列出文件名和 PID”。Pi 可以用 `host_probe` 查本机工具和近似路径，用 `windows_status` 查句柄、进程或 TCP 监听端口。打开句柄不一定代表独占锁。扫描有时间和数量上限，`partial: true` 表示未查全。不会关闭进程。
+
+本地模型会收到英文任务理解提示，原文仍保留。持久、受信会话可从当前分支最近 100 条记录复用成功的工具选择，设置 `PIHARNESS_EXPERIENCE=0` 可关闭。工具连续三次遇到可识别的同类命令或连接错误时，先补充证据再试。
+
+`local_mcp` 可发现 Pi、Codex、Cursor、Claude 和 VS Code 的部分配置。在受信项目确认后仅接入无认证的本机 HTTP 端点，不复制密钥或启动配置中的命令。已有 Pi 服务通过 `/mcp` 管理。
+
+**可选 Unity 集成**。项目需装有 [MCP for Unity](https://github.com/CoplayDev/unity-mcp/tree/v10.1.0)，Unity Hub 需有效授权。可复用运行中的服务。如需 Pi 按需启动本地服务，在仓库根目录联网准备一次，之后可离线使用。
+
+```powershell
+uv venv --python 3.11 .local/unity-mcp/env
+uv pip install --python .local/unity-mcp/env/Scripts/python.exe mcpforunityserver==10.1.0
+```
+
+在受信工作区说“打开当前 Unity 项目并连接 MCP”。确认编辑器和地址后，Pi 读取实例列表。默认地址为 `http://127.0.0.1:8080/mcp`。没有匹配实例时检查编辑器中的 Start Session。同名项目需核对实例 ID。不会自动安装项目插件。
+
+**手动离线回归**。在控制中心选定 Bonsai 2.5 27B、64K 并先停止模型服务。运行 `py -3.11 -B scripts/evaluate_agent.py --seed 73`。测试会启动独立模型，在临时工作区验证句柄、文件名纠错、配置编辑和求和。结果写入 `.local/agent-eval.json`，不含回答正文。更换种子可改变数据。
+
 ### Unity 脚本检查
 
 把含有 `Assets` 和 `ProjectSettings` 的 Unity 项目设为工作区。本地 Pi 使用 `edit` 或 `write` 保存 `Assets` 内的 C# 脚本后，会把当前程序集的快速编译结果和首批错误送回模型。也可以手动输入 `/unity-check Assets/Shop.cs`。不指定路径时检查默认运行时程序集。启动前设置 `PIHARNESS_UNITY_CHECK=0` 可关闭自动检查。

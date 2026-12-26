@@ -365,6 +365,25 @@ Local sessions use Pi's native settlement hook for truncated answers and unresol
 
 Write protection applies to Pi's stock `write` tool. Use `edit` for focused changes to existing content. Shell commands and third-party extensions have separate file access. A read-only prompt does not enforce operating system permissions.
 
+### Offline diagnostics and Unity MCP
+
+Ask “Which processes have files open under the current folder? Include filenames and PIDs.” Pi can use `host_probe` for installed tools and nearby paths, and `windows_status` for handles, processes or listening TCP ports. Open handles need not be exclusive. Time and item limits apply. A `partial: true` result is incomplete. No processes are terminated by the scan.
+
+Local models get guidance to interpret intent in English while retaining the original request. Trusted persistent sessions can reuse successful tool choices from the last 100 entries of the current branch. Set `PIHARNESS_EXPERIENCE=0` to opt out. Three recognized shell or connection failures of the same kind require new evidence before retrying.
+
+`local_mcp` discovers selected Pi, Codex, Cursor, Claude and VS Code settings. In trusted projects it can connect to unauthenticated loopback HTTP endpoints with confirmation. It never imports credentials or executes configuration commands. Manage existing Pi servers with `/mcp`.
+
+**Optional Unity support** requires an activated Editor and [MCP for Unity](https://github.com/CoplayDev/unity-mcp/tree/v10.1.0) in the project. Reuse an existing service or prepare the local server once online from the repository root for on-demand offline startup.
+
+```powershell
+uv venv --python 3.11 .local/unity-mcp/env
+uv pip install --python .local/unity-mcp/env/Scripts/python.exe mcpforunityserver==10.1.0
+```
+
+Ask “Open the current Unity project and connect via MCP” in a trusted workspace. Confirm the editor and endpoint. Pi checks the instance list, defaulting to `http://127.0.0.1:8080/mcp`. If no project matches, check Start Session in the Editor. Verify instance IDs for duplicate names. No project packages are installed automatically.
+
+**Manual offline regression**. Select Bonsai 2.5 27B at 64K in Control Center and stop the model service first. Run `py -3.11 -B scripts/evaluate_agent.py --seed 73`. A dedicated server runs handle lookup, filename recovery, config editing and addition in disposable workspaces. The summary in `.local/agent-eval.json` excludes response bodies. Change the seed to vary the data.
+
 ### Unity script checks
 
 Choose a Unity project with `Assets` and `ProjectSettings` as the workspace. When local Pi saves a C# script in `Assets` using `edit` or `write`, the tool result includes a quick compile of the affected assembly and the first diagnostics. Run `/unity-check Assets/Shop.cs` manually or omit the path to check the default runtime assembly. Set `PIHARNESS_UNITY_CHECK=0` before launch to disable automatic checks.
