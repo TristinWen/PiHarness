@@ -34,6 +34,7 @@ export function unityConnection(pi:ExtensionAPI,root:string,run:Runner,bridge:Re
       if(!url || rows.some(r=>r.url!==url)) throw Error("Check Unity HTTP endpoint and disabled servers in /mcp.");
       const port=Number(new URL(url).port||80);
       const managed=pi.getMcpServers().some(s=>s.name===name)&&!bridge.owned.has(name);
+      if(signal?.aborted) throw Error("Cancelled");
       let opened=false;
       let editorExit:number|null=null;
       const started=Date.now();
@@ -85,8 +86,12 @@ export function unityConnection(pi:ExtensionAPI,root:string,run:Runner,bridge:Re
             /No valid Unity Editor license found/i.test(readFileSync(log,"utf8"));
           throw Error(licensing?"No valid Unity license. Activate in Unity Hub before retrying.":"Unity exited with code "+editorExit+". Check Editor.log and Unity Hub license before retrying.");
         }
-        if(instances.length || !opened || i>=20)
-          return output({server:name,opened,instances,next:instances.length?"Verify project identity before editing.":"Ask for project path if unknown. Check MCP for Unity package and Start Session in the Editor."});
+        const target=opened || p.project ? path.basename(project).toLowerCase() : undefined;
+        const matches=target ? instances.filter(x=>typeof x?.name==="string" && x.name.toLowerCase()===target) : instances;
+        if(matches.length || !opened || i>=20)
+          return output({server:name,opened,instances,candidates:matches.map(x=>x.id),
+            next:matches.length===1?"Confirm the instance ID before editing. Project names alone do not verify paths.":
+              matches.length?"Ask which instance ID to use.":"No matching editor. Ask for project path if unknown. Check MCP for Unity package and Start Session in the Editor. Do not repeat until state changes."});
         await delay(1500,undefined,{signal});
       }
     }

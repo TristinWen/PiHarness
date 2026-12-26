@@ -348,7 +348,7 @@ export default function (pi: ExtensionAPI) {
   let firstLookup = "";
   let noShell = false, offline = false;
   const excluded = (name: string) =>
-    (noShell && ["bash","powershell","exec_command","write_stdin","codemode"].includes(name)) ||
+    (noShell && ["bash","powershell","exec_command","write_stdin","codemode","unity_connect"].includes(name)) ||
     (offline && ["webfetch","websearch","browser_check"].includes(name));
   let stableReads = false;
   let simpleOverview = false;

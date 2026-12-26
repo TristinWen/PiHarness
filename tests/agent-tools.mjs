@@ -112,12 +112,12 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
     await new Promise(resolve=>probe.close(resolve));
     mkdirSync(join(root,".codex"));
     writeFileSync(join(root,".codex/config.toml"),'[mcp_servers.unityMCP]\nurl="http://127.0.0.1:'+port+'/mcp"');
-    async function instances(){
-      next={name:"unity_connect",arguments:{}};
+    async function instances(args={}){
+      next={name:"unity_connect",arguments:args};
       await session.prompt("连接Unity MCP");
       const msg=session.messages.at(-2);
       assert.equal(msg.isError,false,msg.content[0].text);
-      return JSON.parse(msg.content[0].text).instances;
+      return JSON.parse(msg.content[0].text).candidates;
     }
     assert.deepEqual(await instances(),[]);
     const socket=new WebSocket("ws://127.0.0.1:"+port+"/hub/plugin");
@@ -129,6 +129,7 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
         socket.onerror=reject;
       });
       assert.match(JSON.stringify(await instances()),/PiFixture/);
+      assert.deepEqual(await instances({project:"AnotherProject"}),[]);
     }finally{socket.close()}
   }
   assert.ok(!active.includes("webfetch") && !active.includes("document_read"));

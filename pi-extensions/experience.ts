@@ -24,7 +24,7 @@ export function experience(ctx:ExtensionContext,prompt:string) {
     if(name==="windows_status" || name==="unity_connect"){
       try {
         const result=JSON.parse(m.content.find(x=>x.type==="text")?.text??"");
-        verified=name==="windows_status" ? result.partial===false && result.handles?.length>0 : result.instances?.length>0;
+        verified=name==="windows_status" ? result.partial===false && result.handles?.length>0 : result.candidates?.length===1;
       } catch { continue; }
     }
     if(verified) return "Previously useful in this branch (revalidate now): "+hint;
