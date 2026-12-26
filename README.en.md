@@ -262,7 +262,9 @@ Pi CLI and Pi Web share settings in the selected workspace. The launcher manages
 
 Thinking starts off. Use `/thinking` or `Shift+Tab` to adjust it. Local output is capped at one quarter of the window up to 16,384 tokens, with up to half reserved for thinking by default. Pi scales the compaction reserve with the output budget and keeps checkpoints with goals, progress, changed files and failed steps. Llama Web summarizes history in batches. Split individual messages that exceed the available window.
 
-PiHarness merges checkpoints locally on the active branch and prioritizes user constraints and corrections. Pi keeps recent turns verbatim. When older details no longer fit the summary, you can look them up.
+With Pi thinking set to `off`, use `/adaptive on` for the current local Bonsai 2 or 2.5 27B session. Ordinary questions and summaries normally get direct answers. Common edits can use up to 128 reasoning tokens on the first turn, complex debugging and refactoring up to 384. Later tool turns get smaller budgets. Stalls and tight windows suppress extra thinking. Use `/adaptive status` or `/adaptive off`. Changing Pi’s thinking level exits adaptive mode. To opt in at startup, set `PIHARNESS_AUTO_THINKING=1` before launching.
+
+PiHarness merges checkpoints locally on the active branch and prioritizes user constraints and corrections. Pi keeps recent turns verbatim. When older details no longer fit the summary, you can look them up. In a persistent local session, an explicit “continue” request brings forward open steps, file checks and possibly interrupted actions from this branch. The reminder itself runs no commands.
 
 | Goal | In a Pi session |
 |---|---|
@@ -293,6 +295,13 @@ Local sessions revisit the goal during extended lookups. Repeated read-only resu
 **Folder overview.** Ask for a brief overview of a project by name. Local Pi can use `project_brief` to select a unique child directory by partial name and sample reports, README files, source and configuration. Short overviews can finish directly from enough evidence. Specify the scope for deeper verification or comparisons. Use `/brief path` to preview the sample.
 
 Git worktrees use a single local Git call to exclude ignored files. Sampling skips links, common dependency folders and sensitive filenames. It scans up to 12,000 entries and samples up to 12 files, using the first three pages of PDFs. Sampling and secret detection can miss information. Choose only directories you are willing to share with the model. Use `document_read` for resumable PDF, DOCX, XLSX and text excerpts cached in `.local/content-cache/`.
+
+#### Edits and verification
+
+- For explicit read-only code structure questions, Pi starts with a source map and follows complete inventories with targeted reads. Reference queries reuse a small set of tool definitions. Errors, incomplete maps and call limits release these restrictions. Set `PIHARNESS_STABLE_READS=0` to opt out.
+- In trusted projects, manifests and test directories help suggest checks for Unity, .NET, Node, Python, Rust, CMake and documents. Detection runs no project scripts. Use `/progress` for per-file checks and recognized standalone test runs. Recheck code changed after testing. Collect final results from background jobs and inspect compound command output directly.
+- Before finishing, PiHarness checks eligible text changes in trusted Git workspaces for conflict markers, emptied files and whitespace issues. Review shares a single extra response with truncation recovery. Set `PIHARNESS_REVIEW=0` to skip the automatic Git check. See [scope and limits](docs/checkpoint.md).
+- Direct edits and writes outside the workspace and recognized high-risk actions such as recursive deletion, force pushes and system settings changes require one-time Pi approval. They are blocked when confirmation is unavailable. Shell checks cover common forms only. They cannot isolate arbitrary scripts, extensions or other processes.
 
 #### Controlling a task in the Pi terminal
 

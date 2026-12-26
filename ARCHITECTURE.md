@@ -46,6 +46,13 @@ Two MIT-licensed subsets retain their notices in source. `repetition.ts` uses th
 
 Repomix receives filtered snapshots on stdin. Its Node worker runs outside the target project and never loads that project's Repomix configuration. MarkItDown receives local streams or the already fetched HTML response through named converters. Neither dependency is installed during a read. See the bilingual guides for setup and limits.
 
+### Local task decisions
+
+- `project.ts` reads bounded manifest and test-directory signals from trusted workspaces. It suggests relevant checks without executing scripts. `permissions.ts` uses Pi's `tool_call` and confirmation UI after plan and overwrite checks. Interactive approval applies to one action. Shell recognition is heuristic.
+- `adaptive.ts` applies optional per-request budgets to local Bonsai only. The native thinking selection takes precedence. Short, explicit source lookups can reuse a small tool prefix from the current request. Recovery, explicit tool choices and missing tools retain priority.
+- `verification.ts` keeps in-memory file versions and separate test results, including overlapping jobs. `activity.ts` and `recovery.ts` consume the same state. Register `checkpoint.ts` before recovery so its Git findings join the same settlement decision.
+- `continuity.ts` projects bounded plan steps, uncertain operations and the latest file checks into compaction and handoff summaries. The current branch can supply a reminder on explicit continuation. Resuming does not replay calls or authorize new operations.
+
 ## Release builds
 
 Run `py -3.11 tools/build_release.py v0.1.0 --ref v0.1.0` in a Git checkout to rebuild a tagged launcher. For a new version, use the intended commit in place of the ref. The output under `dist/` includes a Windows ZIP and a SHA-256 sidecar. The builder selects tracked application files from the commit and creates empty runtime and model directories. Check the unpacked control center and run the matching tests before publishing. The release bundle omits developer tests, dependencies, local data, model weights and binaries.
