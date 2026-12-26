@@ -100,6 +100,8 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
   };
 
   assert.ok(active.includes("tool_search"));
+  await session.prompt("打开 Unity 并连接 MCP");
+  assert.deepEqual(requests.at(-1).tools.map(t=>t.function.name),["unity_connect"]);
   assert.ok(!active.includes("webfetch") && !active.includes("document_read"));
   const found = await call("tool_search", { query: "knowledge_search", limit: 1 });
   assert.deepEqual(found.details.loaded, ["knowledge_search"]);

@@ -23,6 +23,7 @@ import { registerProject } from "./project.ts";
 import { confirmRisk } from "./permissions.ts";
 import { registerAdaptive } from "./adaptive.ts";
 import { hostTools } from "./host.ts";
+import { unityConnection } from "./unity-connect.ts";
 import { localMcp } from "./local-mcp.ts";
 import { windowsCommand } from "./windows.ts";
 
@@ -286,7 +287,7 @@ export default function (pi: ExtensionAPI) {
   // Register once before Pi applies CLI filters and restores the branch. SDK
   // clients without the built-in discovery extension keep the same selection.
   const bridge = localMcp(pi, python);
-  const lookups = [sessionRecall, websearch, webfetch, documentRead, knowledgeSearch, repoMap, ...hostTools(python), bridge.tool];
+  const lookups = [sessionRecall, websearch, webfetch, documentRead, knowledgeSearch, repoMap, ...hostTools(python), bridge.tool, unityConnection(pi, ROOT, python, bridge)];
   for (const tool of lookups) pi.registerTool(tool);
   pi.on("session_start", (_event, ctx) => {
     discovery.reset();
@@ -362,6 +363,7 @@ export default function (pi: ExtensionAPI) {
       !/修改|修复|编辑|生成|写|删除|创建|测试|运行|执行|保存|联网|浏览器|资料库|知识库|然后|并且|https?:\/\/|\.(?:pptx|docx|pdf|xlsx|epub)\b|\b(?:also|then|create|delete|edit|fix|write|save|test|browser|execute|web)\b/i.test(prompt);
     evidence.start(prompt);
     if (evidence.needsSpecification) stableReads = false;
+    if (!noShell && /unity/i.test(prompt) && /mcp/i.test(prompt) && /连接|连上|打开|connect|launch/i.test(prompt)) return "unity_connect";
     if (hostQuestion(prompt)) return "host_status";
     if (process.platform === "win32" && /占用|文件锁|open handles?|file lock|listening port/i.test(prompt) &&
         /文件夹|目录|文件|端口|folder|directory|file|port|[a-z]:[\\/]/i.test(prompt) &&

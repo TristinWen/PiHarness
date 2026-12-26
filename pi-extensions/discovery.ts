@@ -3,6 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 // Hints save a round trip on common tasks. Pi's tool_search handles everything
 // else, including tools that become relevant only after reading a file.
 const hints: Record<string, RegExp> = {
+  unity_connect: /unity.*mcp|mcp.*unity/i,
   local_mcp: /mcp/i,
   windows_status: /占用|文件锁|进程|监听端口|端口监听|open handles?|file lock|listening port|process id/i,
   host_probe: /本机环境|开发环境|环境变量|安装位置|装了什么|路径不对|找不到路径|本机工具|电脑上有没有|installed tools|environment check|missing path|locate installation/i,
