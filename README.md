@@ -290,6 +290,8 @@ py -3.11 scripts/clean_sessions_auto.py
 
 取样跳过链接、常见依赖目录和敏感文件名，最多扫描 12,000 个条目、采样 12 份文件，PDF 只取前三页。抽样不能证明全部内容，敏感信息过滤也可能漏检。只选你愿意交给模型的目录。需要原文时，用 `document_read` 分段读取 PDF、DOCX、XLSX 或文本，解析结果会缓存在 `.local/content-cache/`。
 
+**Pi 版本管理**。输入 `/pi-version` 查看本机托管的 Pi 版本，`/pi-version latest` 只查询 npm。需要升级时，由你在 Pi 输入 `/pi-version install x.y.z`，把版本号换成查询结果。安装器先在独立目录核对包名、版本并运行自检，切换时保留旧目录。重启 Pi 后生效。普通聊天不会通过这个命令自动更新，也不会发布 PiHarness。
+
 ### Unity 脚本检查
 
 把含有 `Assets` 和 `ProjectSettings` 的 Unity 项目设为工作区。本地 Pi 使用 `edit` 或 `write` 保存 `Assets` 内的 C# 脚本后，会把当前程序集的快速编译结果和首批错误送回模型。也可以手动输入 `/unity-check Assets/Shop.cs`。不指定路径时检查默认运行时程序集。启动前设置 `PIHARNESS_UNITY_CHECK=0` 可关闭自动检查。

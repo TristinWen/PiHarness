@@ -290,6 +290,8 @@ Local sessions revisit the goal during extended lookups. Repeated read-only resu
 
 Sampling skips links, common dependency folders and sensitive filenames. It scans up to 12,000 entries and samples up to 12 files, using the first three pages of PDFs. Sampling and secret detection can miss information. Choose only directories you are willing to share with the model. Use `document_read` for resumable PDF, DOCX, XLSX and text excerpts cached in `.local/content-cache/`.
 
+**Managed Pi version.** Run `/pi-version` for the installed version or `/pi-version latest` to query npm without installing. To upgrade, enter `/pi-version install x.y.z` with an exact version. The installer stages and checks package metadata and the executable, then switches directories and retains the previous installation. Restart Pi to use the new version. The command runs only on explicit input and never publishes PiHarness.
+
 ### Unity script checks
 
 Choose a Unity project with `Assets` and `ProjectSettings` as the workspace. When local Pi saves a C# script in `Assets` using `edit` or `write`, the tool result includes a quick compile of the affected assembly and the first diagnostics. Run `/unity-check Assets/Shop.cs` manually or omit the path to check the default runtime assembly. Set `PIHARNESS_UNITY_CHECK=0` before launch to disable automatic checks.

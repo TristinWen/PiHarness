@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param()
+param(
+    [ValidatePattern('\A(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}\z')]
+    [string]$PiVersion = '1.11.0'
+)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -10,7 +13,7 @@ $NodeRoot = Join-Path $Root 'node-bin'
 $PiRoot = Join-Path $Root '.local\pi'
 $CacheRoot = Join-Path $Root '.local\downloads\pi\npm-cache'
 $NodeDownloads = Join-Path $Root '.local\downloads\node'
-$Package = '@earendil-works/pi-coding-agent@1.11.0'
+$Package = "@earendil-works/pi-coding-agent@$PiVersion"
 $NodeVersion = '24.20.0'
 $null = New-Item -ItemType Directory -Force -Path $PiRoot, $CacheRoot, $NodeDownloads, $NodeRoot
 
@@ -75,12 +78,20 @@ Write-Host "Pi installation: $PiRoot"
 Write-Host "Persistent npm cache: $CacheRoot"
 
 $registries = @('https://registry.npmmirror.com', 'https://registry.npmjs.org')
+if ($PSBoundParameters.ContainsKey('PiVersion')) {
+    $registries = @('https://registry.npmjs.org', 'https://registry.npmmirror.com')
+}
 foreach ($registry in $registries) {
     Write-Host ''
     Write-Host "Trying registry: $registry" -ForegroundColor Cyan
     & $Npm install --prefix $stage --cache $CacheRoot --registry $registry `
         --no-audit --no-fund --progress=true --loglevel=notice $Package
     if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $current)) {
+        $manifest = Join-Path $stage 'node_modules\@earendil-works\pi-coding-agent\package.json'
+        $metadata = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($metadata.name -cne '@earendil-works/pi-coding-agent' -or $metadata.version -cne $PiVersion) {
+            throw 'Staged Pi version verification failed.'
+        }
         & $current --version
         if ($LASTEXITCODE -ne 0) { throw 'Pi executable self-check failed.' }
         & py.exe -3.11 (Join-Path $PSScriptRoot 'runtime_swap.py') pi $stage
