@@ -11,6 +11,7 @@ import { hostQuestion, registerPiVersion, runtimeHint } from "./pi-version.ts";
 import { registerFileChecks } from "./file-checks.ts";
 import { ToolLoop } from "./tool-loop.ts";
 import { registerRecovery } from "./recovery.ts";
+import { installWriteGuard } from "./write.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_MUTATION_CHARS = 12000;
@@ -256,6 +257,7 @@ export default function (pi: ExtensionAPI) {
   registerPiVersion(pi, ROOT);
   const directRecovery = registerRecovery(pi);
   pi.on("session_start", (_event, ctx) => {
+    installWriteGuard(pi, ctx.cwd);
     const project = projectRoot(ctx.cwd);
     if (!project) return;
     pi.registerTool(defineTool({
