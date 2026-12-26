@@ -9,12 +9,15 @@ from piharness import unity
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["check", "test"])
+    parser.add_argument("action", choices=["check", "test", "index"])
     parser.add_argument("workspace", type=Path)
     parser.add_argument("value", nargs="?", default="")
     args = parser.parse_args()
     root = unity.project(args.workspace)
-    if args.action == "test":
+    if args.action == "index":
+        from piharness import unity_index
+        print(unity_index.search(root, args.value))
+    elif args.action == "test":
         from piharness import unity_tests
         print(unity_tests.run(root))
     elif args.action == "check":

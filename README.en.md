@@ -290,6 +290,8 @@ Use the matching editor registered with Unity Hub or set `PIHARNESS_UNITY_EDITOR
 
 **Behavior tests** launch Unity and execute project code. Use trusted projects only. Close the project in the editor and install Unity Test Framework first. Run existing EditMode tests once with `/unity-tests run`. Use `/unity-tests on` to send test results and failing assertions to the model after each script edit that passes the quick check in this local session. Disable with `/unity-tests off`. Missing tests, skipped tests, timeouts and busy projects never count as a pass.
 
+**Script navigation** is available through `/unity-index` for an overview and `/unity-index Shop` for files, types, methods, GUIDs and referencing scenes or prefabs. The model can use `unity_index`. Each project has a local cache in `.local/unity-index/` refreshed on the next query. Results use text and declaration patterns and may miss semantic references. Repeat a query marked pending to continue indexing.
+
 ## Development and upstream projects
 
 Run these checks from a source checkout. Python tests use model fixtures. Extension tests use Node.js 24 and a mock Pi interface. See [Architecture](ARCHITECTURE.md) for the module layout and release process.

@@ -60,6 +60,18 @@ export function registerUnity(pi: ExtensionAPI, home: string, run = unityBridge)
       }
     },
   });
+  pi.registerCommand?.("unity-index", {
+    description: "Find Unity scripts and scene references · 搜索脚本与场景引用  /unity-index [query]",
+    async handler(args, ctx) {
+      try {
+        const project = projectRoot(ctx.cwd);
+        if (!project) throw new Error("Open a Unity workspace first.");
+        ctx.ui.notify(await run(home, project, "index", args.trim(), ctx.signal), "info");
+      } catch (err) {
+        ctx.ui.notify(String(err), "warning");
+      }
+    },
+  });
   pi.registerCommand?.("unity-check", {
     description: "Quick C# compile · 检查 Unity 脚本  /unity-check [Assets/path.cs]",
     async handler(args, ctx) {

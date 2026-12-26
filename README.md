@@ -290,6 +290,8 @@ py -3.11 scripts/clean_sessions_auto.py
 
 **行为测试**会启动 Unity 并执行项目代码。仅在可信项目中使用，先关闭该项目的编辑器并安装 Unity Test Framework。输入 `/unity-tests run` 运行一次已有 EditMode 测试。输入 `/unity-tests on` 后，本次本地会话每次保存脚本且快速检查通过时，模型会收到测试结果和失败断言。用 `/unity-tests off` 关闭。未发现测试、跳过、超时或项目被占用均不会报告通过。
 
+**脚本定位**可用 `/unity-index` 查看概览，或输入 `/unity-index Shop` 搜索文件、类、方法、GUID 及引用脚本的场景或预制件。模型可调用 `unity_index`。索引按项目缓存在 `.local/unity-index/`，文件变动后在下次查询时刷新。只分析文本和常见声明，不能替代完整的 C# 语义分析。看到 pending 时可重复查询以继续索引。
+
 ## 开发与上游项目
 
 从源码目录执行测试。Python 测试使用模拟模型，扩展测试使用 Node.js 24 和模拟的 Pi 接口。模块边界和打包方式见 [架构说明](ARCHITECTURE.md)。
