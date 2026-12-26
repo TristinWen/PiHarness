@@ -269,11 +269,17 @@ export default function (pi: ExtensionAPI) {
   const directRecovery = registerRecovery(pi);
   const entry = fileURLToPath(import.meta.url);
   const discovery = taskDiscovery(pi, entry);
+  // Register once before Pi applies CLI filters and restores the branch. SDK
+  // clients without the built-in discovery extension keep the same selection.
+  const lookups = [sessionRecall, websearch, webfetch, documentRead, knowledgeSearch, repoMap];
+  for (const tool of lookups) pi.registerTool(tool);
   pi.on("session_start", (_event, ctx) => {
     discovery.reset();
-    const exposure = nativeDiscovery(pi) ? "deferred" : "direct";
-    for (const tool of [sessionRecall, websearch, webfetch, documentRead, knowledgeSearch, repoMap]) {
-      pi.registerTool({ ...tool, exposure });
+    if (nativeDiscovery(pi)) {
+      const registered = new Set(pi.getAllTools().filter(t => t.sourceInfo.path === entry).map(t => t.name));
+      const optional = lookups.filter(t => registered.has(t.name));
+      for (const tool of optional) pi.registerTool({ ...tool, exposure: "deferred" });
+      pi.setActiveTools(pi.getActiveTools().filter(name => !optional.some(t => t.name === name)));
     }
     installWriteGuard(pi, ctx.cwd);
     const project = projectRoot(ctx.cwd);
