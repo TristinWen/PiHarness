@@ -282,6 +282,12 @@ Add `--archive` to archive or `--restore` to restore. Existing destinations are 
 
 </details>
 
+### Unity script checks
+
+Choose a Unity project with `Assets` and `ProjectSettings` as the workspace. When local Pi saves a C# script in `Assets` using `edit` or `write`, the tool result includes a quick compile of the affected assembly and the first diagnostics. Run `/unity-check Assets/Shop.cs` manually or omit the path to check the default runtime assembly. Set `PIHARNESS_UNITY_CHECK=0` before launch to disable automatic checks.
+
+Use the matching editor registered with Unity Hub or set `PIHARNESS_UNITY_EDITOR` to a trusted absolute `Unity.exe` path. Tested on Windows with Unity 2022.3. The check uses Unity's bundled Roslyn with existing compiled dependencies and skips project generators and analyzers. Verify in Unity after initial import, after assembly reference changes or when using asmref or generated code.
+
 ## Development and upstream projects
 
 Run these checks from a source checkout. Python tests use model fixtures. Extension tests use Node.js 24 and a mock Pi interface. See [Architecture](ARCHITECTURE.md) for the module layout and release process.

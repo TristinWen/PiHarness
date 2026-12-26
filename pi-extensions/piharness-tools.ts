@@ -6,6 +6,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { durableCompaction, messageText } from "./compaction.ts";
 import { redactHistory, registerHandoff } from "./handoff.ts";
+import { registerUnity } from "./unity.ts";
 import { ToolLoop } from "./tool-loop.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -211,6 +212,7 @@ const sessionRecall = defineTool({
 
 export default function (pi: ExtensionAPI) {
   registerHandoff(pi, ROOT);
+  registerUnity(pi, ROOT);
   pi.registerTool(sessionRecall);
   pi.registerCommand?.("recall", {
     description: "Find compacted turns · 回查已压缩的消息  /recall <keyword>",

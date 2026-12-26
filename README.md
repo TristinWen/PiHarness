@@ -282,6 +282,12 @@ py -3.11 scripts/clean_sessions_auto.py
 
 </details>
 
+### Unity 脚本检查
+
+把含有 `Assets` 和 `ProjectSettings` 的 Unity 项目设为工作区。本地 Pi 使用 `edit` 或 `write` 保存 `Assets` 内的 C# 脚本后，会把当前程序集的快速编译结果和首批错误送回模型。也可以手动输入 `/unity-check Assets/Shop.cs`。不指定路径时检查默认运行时程序集。启动前设置 `PIHARNESS_UNITY_CHECK=0` 可关闭自动检查。
+
+使用 Unity Hub 注册的对应版本，或将 `PIHARNESS_UNITY_EDITOR` 设为受信任的 `Unity.exe` 绝对路径。已在 Windows Unity 2022.3 上验证。快速检查调用编辑器自带的 Roslyn，依赖其他程序集已有的编译产物，不执行项目生成器和分析器。首次导入、程序集引用变更、使用 asmref 或依赖生成代码时，请在 Unity 里复核。
+
 ## 开发与上游项目
 
 从源码目录执行测试。Python 测试使用模拟模型，扩展测试使用 Node.js 24 和模拟的 Pi 接口。模块边界和打包方式见 [架构说明](ARCHITECTURE.md)。
