@@ -14,6 +14,7 @@ import { Evidence, hostQuestion } from "./evidence.ts";
 import { installWriteGuard } from "./write.ts";
 import { registerActivity } from "./activity.ts";
 import { registerSemantic } from "./semantic.ts";
+import { registerCheckpoint } from "./checkpoint.ts";
 import { registerPlanMode } from "./plan.ts";
 import { nativeDiscovery, taskDiscovery } from "./discovery.ts";
 
@@ -310,6 +311,7 @@ export default function (pi: ExtensionAPI) {
   const loop = new ToolLoop();
   registerActivity(pi, () => loop.status());
   const guardPlan = registerPlanMode(pi, entry);
+  const checkpoint = registerCheckpoint(pi);
   const failedTargets = new Map<string, number>();
   const reads = new Map<string, number>();
   const saved = new Set<string>();
@@ -542,6 +544,7 @@ export default function (pi: ExtensionAPI) {
         reason: "The identical tool call already failed twice. Do not execute it again: inspect the error, change the tool or parameters, or report the concrete blocker.",
       };
     }
+    return checkpoint(event, ctx);
   });
 
   pi.on("tool_result", (event, ctx) => {
