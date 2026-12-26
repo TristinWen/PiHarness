@@ -1,35 +1,97 @@
 from __future__ import annotations
 
 import argparse
-import json
-import re
 import http.client
 import ipaddress
+import json
 import socket
-from urllib.parse import urljoin, urlsplit
-from html import unescape
+import sys
 from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
+
+from piharness.config import LOCAL
+
+_INERT = ("script", "style", "svg", "noscript", "template", "iframe")
 
 
-class TextExtractor(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.parts: list[str] = []
-        self.ignored = 0
+def _plain_html(source: str) -> str:
+    """A fresh portable install can fetch before the first search installs ddgs."""
+    parts = []
 
-    def handle_starttag(self, tag: str, attrs) -> None:
-        if tag in {"script", "style", "svg", "noscript"}:
-            self.ignored += 1
-        elif tag in {"p", "div", "article", "section", "main", "h1", "h2", "h3", "li", "br", "tr"}:
-            self.parts.append("\n")
+    class VisibleText(HTMLParser):
+        ignored = 0
 
-    def handle_endtag(self, tag: str) -> None:
-        if tag in {"script", "style", "svg", "noscript"} and self.ignored:
-            self.ignored -= 1
+        def handle_starttag(self, tag, attrs):
+            if tag in _INERT:
+                self.ignored += 1
 
-    def handle_data(self, data: str) -> None:
-        if not self.ignored:
-            self.parts.append(data)
+        def handle_endtag(self, tag):
+            if tag in _INERT and self.ignored:
+                self.ignored -= 1
+
+        def handle_data(self, data):
+            if not self.ignored and data.strip():
+                parts.append(data)
+
+    parser = VisibleText()
+    parser.feed(source)
+    parser.close()
+    return "\n".join(parts).strip()
+
+
+def html_text(decoded: str, final_url: str) -> str:
+    """Convert only the response in memory. Never follow links or load remote resources."""
+    if not decoded.strip():
+        return ""
+    local = str(LOCAL / "markitdown")
+    sys.path.insert(0, local)
+    try:
+        try:
+            from lxml import etree, html  # Already required by ddgs.
+        except ImportError:
+            return _plain_html(decoded)
+
+        parser = html.HTMLParser(encoding="utf-8", no_network=True, remove_comments=True)
+        try:
+            body = html.document_fromstring(decoded.encode("utf-8"), parser=parser).body
+        except etree.ParserError:
+            return _plain_html(decoded)
+        if body is None:
+            return ""
+        etree.strip_elements(body, *_INERT, "img", with_tail=False)
+        # Use the checked response URL, not a page-controlled <base>. Bound
+        # expansion when many short relative links share a long base path.
+        link_budget = 2_000_000
+        for anchor in body.iter("a"):
+            href = anchor.attrib.pop("href", "").strip()
+            if not href or len(href) > 4096 or link_budget <= 0:
+                continue
+            try:
+                absolute = urljoin(final_url, href)
+                target = urlsplit(absolute)
+                if (target.scheme in ("http", "https") and target.hostname and target.username is None
+                        and len(absolute) <= min(link_budget, 4096)):
+                    anchor.set("href", absolute)
+                    link_budget -= len(absolute)
+            except ValueError:
+                continue
+        # Avoid sparse tables expanding to thousands of empty columns.
+        for cell in body.iter("th", "td"):
+            cell.attrib.pop("colspan", None)
+
+        try:
+            from markitdown.converters import HtmlConverter
+        except ImportError:
+            for anchor in body.iter("a"):
+                if anchor.get("href"):
+                    anchor.tail = f" ({anchor.get('href')})" + (anchor.tail or "")
+            return "\n".join(part for part in body.itertext() if part.strip()).strip()
+        # Calling HtmlConverter directly avoids plugin discovery, format
+        # dispatch and a second HTTP request through a different client.
+        source = html.tostring(body, encoding="unicode", with_tail=False)
+        return HtmlConverter().convert_string(source).markdown
+    finally:
+        sys.path.remove(local)
 
 
 def public_address(host: str, port: int) -> str:
@@ -78,18 +140,13 @@ def main() -> int:
     args = parser.parse_args()
     limit = min(max(args.max_chars, 1), 50000)
     content_type, charset, raw, final_url = fetch(args.url)
-    decoded = raw.decode(charset, errors="replace")
+    decoded = raw[:2_000_000].decode(charset, errors="replace")
     if content_type in {"text/html", "application/xhtml+xml"}:
-        extractor = TextExtractor()
-        extractor.feed(decoded)
-        text = "".join(extractor.parts)
+        text = html_text(decoded, final_url)
     elif content_type.startswith("text/") or content_type in {"application/json", "application/xml"}:
         text = decoded
     else:
         raise ValueError(f"unsupported content type {content_type}; download locally and use document_read")
-    text = unescape(text)
-    text = re.sub(r"[ \t\f\v]+", " ", text)
-    text = re.sub(r"\n\s*\n\s*\n+", "\n\n", text).strip()
     offset = max(0, args.offset)
     chunk = text[offset:offset + limit]
     if args.max_bytes is not None:
