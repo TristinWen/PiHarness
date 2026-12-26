@@ -2,6 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { checkChanges, isScannablePath } from "./completeness.ts";
 
 type Check = (script: string, args: string[], signal?: AbortSignal, timeout?: number) => Promise<string>;
 
@@ -22,7 +23,7 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
     const writing = event.toolName === "write";
     if (event.toolName === "read") {
       if (!table || event.input.offset != null || event.input.limit != null) return;
-    } else if (!writing && (event.toolName !== "edit" || !(table || syntax))) return;
+    } else if (!writing && event.toolName !== "edit") return;
     const feedback: string[] = [];
     try {
       const cwd = realpathSync.native(ctx.cwd);
@@ -31,6 +32,10 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
       if (!relative || path.isAbsolute(relative) || relative.split(path.sep)[0] === "..") return;
       const info = statSync(target);
       if (!info.isFile() || info.nlink !== 1) return;
+      if (event.toolName !== "read" && isScannablePath(relative)) {
+        const markers = checkChanges(event.input, writing);
+        if (markers) feedback.push(markers);
+      }
       if (writing && typeof event.input.content === "string" && info.size <= 65536) {
         const normalize = (s: string) => s.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
         const same = normalize(await readFile(target, "utf8")) === normalize(event.input.content);

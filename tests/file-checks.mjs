@@ -5,6 +5,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerFileChecks } from "../pi-extensions/file-checks.ts";
 
+test("marker review only flags newly added production placeholders without exposing source text", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "changes-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const hooks = {};
+  registerFileChecks({on:(name, fn) => hooks[name] = fn}, () => assert.fail("unexpected parser"));
+  const edit = (path, oldText, newText) => {
+    writeFileSync(join(cwd, path), newText);
+    return hooks.tool_result({toolName:"edit", input:{path, edits:[{oldText,newText}]},content:[]},
+      {cwd,model:{provider:"piharness"}});
+  };
+  const text = "// TODO private-details\nthrow new NotImplementedException();";
+  for (const path of ["logic.test.ts", "README.md", "bundle.min.js"]) assert.equal(await edit(path,"",text),undefined);
+  assert.equal(await edit("logic.ts",text,text + "\n"),undefined);
+  const note = (await edit("logic.ts","",text)).content[0].text;
+  assert.match(note,/TODO.*not implemented/);
+  assert.doesNotMatch(note,/private-details/);
+  assert.match((await edit("app.ts","","fetch('https:\/\/example.com')")).content[0].text,/example domain/);
+});
+
 test("file feedback pairs only adjacent tables from the same local task and verifies actual writes", async t => {
   const root = mkdtempSync(join(tmpdir(), "checks-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
