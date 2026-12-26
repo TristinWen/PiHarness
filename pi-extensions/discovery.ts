@@ -3,6 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 // Hints save a round trip on common tasks. Pi's tool_search handles everything
 // else, including tools that become relevant only after reading a file.
 const hints: Record<string, RegExp> = {
+  host_probe: /本机环境|开发环境|环境变量|安装位置|装了什么|路径不对|找不到路径|本机工具|电脑上有没有|installed tools|environment check|missing path|locate installation/i,
   document_read: /\.(?:docx|xlsx|pdf|pptx|epub|ipynb)\b|文档|演示文稿|演讲者备注|幻灯片|电子表格|\b(?:pdf|pptx?|docx|xlsx|presentations?|speaker notes|slides?|spreadsheets?|powerpoint)\b/i,
   repo_map: /代码结构|源码|架构|代码库|\b(?:repo(?:sitory)? map|architecture|codebase|code structure)\b/i,
   knowledge_search: /知识库|资料库|已导入|\b(?:knowledge base|imported documents?|local library)\b/i,
