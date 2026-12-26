@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -15,18 +15,29 @@ function unchanged(source: Source) {
   } catch { return false; }
 }
 
+// A job can create the requested report without invoking write. Notice the
+// change, but only compare content after a normal, in-project read or save.
+function version(file: string) {
+  try {
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    return info ? [info.ino, info.ctimeMs, info.mtimeMs, info.size].join("/") : "missing";
+  } catch { return undefined; }
+}
+
 // Additional evidence is ephemeral. A user turn starts a new comparison and
 // a changed input invalidates the previous pairing, even within one task.
 export function registerFileChecks(pi: ExtensionAPI, check: Check) {
   let previous: Source | undefined;
   let pair: Source[] = [];
   let deliverable = "";
-  let aligned = false;
+  let reportTarget: { path: string; before?: string } | undefined;
+  const jobs = new Set<number>();
   const drafts = new Map<string, number>();
   function reset(prompt = "") {
     previous = undefined;
     pair = [];
-    aligned = false;
+    reportTarget = undefined;
+    jobs.clear();
     const reports = prompt.match(/(?:新建|生成|写入|保存到|保存为|\b(?:create|save as|write to))\s*["\x60]?([\w.-]+\.(?:md|txt|rst))\b/gi);
     deliverable = reports?.length === 1 && !/(?:脚本|程序|代码|另外|然后|\.py\b|\b(?:script|code|then|also)\b)/i.test(prompt)
       ? reports[0].match(/[\w.-]+\.(?:md|txt|rst)$/i)?.[0] ?? "" : "";
@@ -38,6 +49,15 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
   });
   pi.on("tool_result", async (event, ctx) => {
     if (ctx.model?.provider !== "piharness" || event.isError || process.env.PIHARNESS_FILE_CHECKS === "0") return;
+    if (deliverable && ["exec_command", "write_stdin", "kill_session"].includes(event.toolName)) {
+      const job = event.details as { session_id?: number; running?: boolean; found?: boolean } | undefined;
+      const id = job?.session_id ?? event.input.session_id;
+      if (typeof id === "number") {
+        if (job?.running) jobs.add(id);
+        else if (job?.running === false || job?.found === false) jobs.delete(id);
+      }
+      return;
+    }
     const file = event.input.path;
     if (typeof file !== "string") return;
     const table = /\.(?:csv|tsv)$/i.test(file);
@@ -72,26 +92,31 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
           const last = previous;
           previous = { path: target, stamp: info.mtimeMs, size: info.size };
           pair = [];
-          aligned = false;
+          reportTarget = undefined;
           if (last && last.path !== target && path.dirname(last.path) === path.dirname(target) && unchanged(last)) {
             args.push(last.path);
             if (event.toolName === "read") pair = [previous, last];
           }
         }
+        const sources = pair;
         const report = await check("check_file.py", args, ctx.signal, 10000);
         if (syntax && report.startsWith("Syntax ")) {
           if (report.startsWith("Syntax FAIL")) verification = "syntax failed";
           if (report.startsWith("Syntax PASS")) verification = "syntax passed";
         }
         feedback.push(report.slice(0, 2300));
-        if (table && args.length === 2 && report.includes("shared=") && pair.length === 2) {
-          aligned = true;
-          if (deliverable) feedback.push("The two sources have been aligned. Use their exact sums now for " +
+        if (table && deliverable && report.includes("shared=") && sources === pair && pair.length === 2 && pair.every(unchanged)) {
+          const file = path.join(path.dirname(target), deliverable);
+          reportTarget = { path: file, before: version(file) };
+          if (!jobs.size) feedback.push("The two sources have been aligned. Use their exact sums now for " +
             deliverable + ". Do not create auxiliary scripts or read unrelated files. Continue gathering data only for missing inputs.");
         }
       } else if (reportFile && info.size <= 65536 && pair.every(unchanged) &&
           path.dirname(pair[0].path) === path.dirname(target)) {
+        if (reportTarget && path.relative(reportTarget.path, target)) return;
         if (event.toolName !== "read") drafts.set(target, (drafts.get(target) ?? 0) + 1);
+        else if (!drafts.has(target) && reportTarget?.before && !jobs.size && version(target) !== reportTarget.before)
+          drafts.set(target, 1);
         const attempt = drafts.get(target);
         if (attempt) {
           const proof = await check("check_file.py", [...pair.map(s => s.path), target], ctx.signal, 10000);
@@ -116,5 +141,6 @@ export function registerFileChecks(pi: ExtensionAPI, check: Check) {
   });
   // A soft prompt on the existing schema keeps the requested output visible
   // without adding tools, forcing a write or guessing the target directory.
-  return () => aligned && !drafts.size && pair.every(unchanged) ? deliverable : "";
+  return () => reportTarget?.before && !jobs.size && !drafts.size && pair.every(unchanged) &&
+    version(reportTarget.path) === reportTarget.before ? deliverable : "";
 }

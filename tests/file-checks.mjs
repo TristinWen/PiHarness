@@ -76,3 +76,52 @@ test("draft review rechecks the two unchanged sources on save and readback only"
   hooks.message_start({message:{role:"user"}});
   assert.equal(await call("draft.md"),undefined);
 });
+
+test("a pending report yields to shell jobs and compares their actual output only on readback", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "job-report-"));
+  t.after(() => rmSync(cwd, {recursive:true,force:true}));
+  for (const name of ["a.csv","b.csv","notes.md"]) writeFileSync(join(cwd,name),"data");
+  const hooks = {}, calls = [];
+  const pending = registerFileChecks({on:(k,v) => hooks[k]=v},async (_,args)=>{
+    calls.push(args);
+    return args.length === 3 ? "Check draft. shared=2" : "shared=2";
+  });
+  const tool = (toolName,input,details={}) => hooks.tool_result({toolName,input,details,content:[]},
+    {cwd,model:{provider:"piharness"}});
+  hooks.message_start({message:{role:"user",content:"新建 draft.md"}});
+  await tool("read",{path:"a.csv"});
+  await tool("read",{path:"b.csv"});
+  assert.equal(pending(),"draft.md");
+  await tool("exec_command",{}, {running:true,session_id:10});
+  await tool("exec_command",{}, {running:true,session_id:11});
+  assert.equal(pending(),"");
+  await tool("kill_session",{session_id:10}, {running:false,killed:true});
+  assert.equal(pending(),"");
+  await tool("write_stdin",{session_id:11}, {running:false,exit_code:1});
+  assert.equal(pending(),"draft.md");
+  writeFileSync(join(cwd,"draft.md"),"report");
+  await tool("exec_command",{}, {running:false,exit_code:0});
+  assert.equal(pending(),"");
+  assert.equal(await tool("read",{path:"notes.md"}),undefined);
+  assert.equal(await tool("read",{path:"draft.md",limit:1}),undefined);
+  assert.equal(calls.length,2);
+  assert.equal((await tool("read",{path:"draft.md"})).details.piHarnessCheck,"review table comparison");
+  assert.equal(calls.length,3);
+});
+
+test("a late comparison from a parallel batch cannot approve a different source pair", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "parallel-report-"));
+  t.after(() => rmSync(cwd, {recursive:true,force:true}));
+  for (const name of ["a.csv","b.csv","c.csv"]) writeFileSync(join(cwd,name),"data");
+  const hooks = {}, late = Promise.withResolvers();
+  const pending = registerFileChecks({on:(k,v) => hooks[k]=v},async (_,args) =>
+    args[0].endsWith("b.csv") ? late.promise : "no overlap");
+  const read = path => hooks.tool_result({toolName:"read",input:{path},content:[]},{cwd,model:{provider:"piharness"}});
+  hooks.message_start({message:{role:"user",content:"新建 result.md"}});
+  await read("a.csv");
+  const earlier = read("b.csv");
+  await read("c.csv");
+  late.resolve("shared=2");
+  await earlier;
+  assert.equal(pending(),"");
+});
