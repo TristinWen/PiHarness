@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { webIntent, localOnly } from "./research.ts";
 
 // Hints save a round trip on common tasks. Pi's tool_search handles everything
 // else, including tools that become relevant only after reading a file.
@@ -11,7 +12,7 @@ const hints: Record<string, RegExp> = {
   repo_map: /代码结构|源码|架构|代码库|\b(?:repo(?:sitory)? map|architecture|codebase|code structure)\b/i,
   knowledge_search: /知识库|资料库|已导入|\b(?:knowledge base|imported documents?|local library)\b/i,
   session_recall: /之前.{0,12}(?:说|提|聊|消息)|压缩前|回忆|聊天记录|\b(?:recall|earlier messages?|before compaction)\b/i,
-  websearch: /联网|上网|搜一下|网上|搜索引擎|\b(?:web search|search (?:online|the web)|look up|browse the web)\b/i,
+  websearch: webIntent,
   webfetch: /https?:\/\/|联网|网页|上网|网上|\b(?:webpage|web search|search (?:online|the web)|browse the web)\b/i,
   browser_check: /https?:\/\/|浏览器|网页交互|点击|填表|渲染|动态网页|前端|\b(?:browser|playwright|click|rendered|fill (?:in |out )?(?:a |the )?form|interactive page)\b/i,
   semantic_check: /符号|引用|调用[者方链]|哪里.{0,5}调用|定义|诊断|编译错误|\b(?:references?|callers?|definition|diagnostics?|where is .* used|serena|CS\d{4})\b/i,
@@ -41,7 +42,8 @@ export function taskDiscovery(pi: ExtensionAPI, entry: string) {
       temporary.clear();
       for (const name of available) {
         if (next.includes(name) || denied(name)) continue;
-        if (preferred === name || hints[name].test(prompt)) {
+        if (localOnly.test(prompt) && ["websearch","webfetch","browser_check"].includes(name)) continue;
+        if (preferred === name || hints[name].test(prompt) || (name==="webfetch" && webIntent.test(prompt))) {
           next.push(name);
           temporary.add(name);
         }

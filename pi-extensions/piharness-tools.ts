@@ -24,6 +24,7 @@ import { confirmRisk } from "./permissions.ts";
 import { registerAdaptive } from "./adaptive.ts";
 import { hostTools } from "./host.ts";
 import { FailureRoute } from "./failure-route.ts";
+import { Research, localOnly } from "./research.ts";
 import { experience } from "./experience.ts";
 import { unityConnection } from "./unity-connect.ts";
 import { localMcp } from "./local-mcp.ts";
@@ -359,7 +360,8 @@ export default function (pi: ExtensionAPI) {
   function preferredLookup(prompt: string) {
     adaptive.start(prompt);
     noShell = /(?:不(?:要|能|可)?|禁止|别)(?:执行|运行)(?:任何|外部|本地)?(?:脚本|命令)|\b(?:(?:don't|do not|never) (?:run|execute) (?:any )?|no )(?:shell |terminal )?(?:scripts?|commands?)\b/i.test(prompt);
-    offline = /(?:不(?:要|能|可)?|禁止|别)(?:联网|上网)|完全离线|\b(?:offline only|fully offline|no (?:network|internet) access)\b/i.test(prompt);
+    offline = localOnly.test(prompt);
+    research.start(prompt);
     stableReads = process.env.PIHARNESS_STABLE_READS !== "0" && prompt.length <= 300 &&
       /只读|\bread[- ]only\b/i.test(prompt) &&
       !/修改|修复|编辑|生成|写|删除|创建|测试|运行|执行|保存|联网|浏览器|资料库|知识库|然后|并且|https?:\/\/|\.(?:pptx|docx|pdf|xlsx|epub)\b|\b(?:also|then|create|delete|edit|fix|write|save|test|browser|execute|web)\b/i.test(prompt);
@@ -391,9 +393,11 @@ export default function (pi: ExtensionAPI) {
   const signature = (toolName: string, input: Record<string, unknown>) =>
     `${toolName}:${JSON.stringify(input)}`.replace(/\s+/g, " ").trim();
 
+  const research = new Research();
   const failures = new FailureRoute();
   function resetRequest() {
     failures.reset();
+    research.start();
     loop.reset();
     evidence.start();
     adaptive.start();
@@ -428,6 +432,7 @@ export default function (pi: ExtensionAPI) {
     ];
     if (/[^\x00-\x7f]/.test(event.prompt ?? ""))
       policy.push("Normalize the intent internally in English for tool selection. Preserve literal paths, names, numbers, quoted text and negations. Answer in the user's language unless instructed otherwise.");
+    if (research.active) policy.push(research.policy());
     const hint = experience(ctx, event.prompt ?? "");
     if (hint && !noShell) policy.push(hint);
     const active = pi.getActiveTools?.() ?? [];
@@ -486,6 +491,8 @@ export default function (pi: ExtensionAPI) {
           tool_choice: forced && excluded(forced) ? "auto" : tool_choice } : rest;
       }
     }
+    const scoped = research.narrow(original);
+    if (scoped) original = restricted = scoped;
     const bonsai = ctx.model.id === "bonsai-2-27b" || ctx.model.id === "bonsai-2.5-27b";
     if (bonsai && directRecovery()) {
       return { ...original, thinking_budget_tokens: 0,
@@ -649,6 +656,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("tool_result", (event, ctx) => {
+    if(ctx?.model?.provider==="piharness") research.observe(event.toolName);
     if (ctx?.model?.provider === "piharness" && ["find","ls"].includes(event.toolName))
       evidence.lookupResult(event.toolName, messageText(event.content ?? []), !!event.isError);
     if (event.isError || (event.toolName === "repo_map" &&

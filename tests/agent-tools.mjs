@@ -133,6 +133,9 @@ test("Pi runs Codemode, shell jobs and file receipts together and enforces plann
     }finally{socket.close()}
   }
   assert.ok(!active.includes("webfetch") && !active.includes("document_read"));
+  await session.prompt("结合本地 one.txt 查找有没有现成的工具");
+  assert.ok(session.getActiveToolNames().includes("websearch"));
+  assert.ok(!requests.at(-1).tools.some(t=>["websearch","tool_search"].includes(t.function.name)));
   const found = await call("tool_search", { query: "knowledge_search", limit: 1 });
   assert.deepEqual(found.details.loaded, ["knowledge_search"]);
   assert.ok(session.getActiveToolNames().includes("knowledge_search"));
