@@ -19,6 +19,7 @@ export class Research {
   private originalLanguage=false;
   private explicitUrls=new Set<string>();
   private seen=new Set<string>();
+  private unverifiedRequests=0;
   private failed=new Set<string>();
   private deniedHosts=new Set<string>();
   private counts={websearch:0,webfetch:0};
@@ -32,6 +33,7 @@ export class Research {
     this.missedDiscovery=false;
     this.checkedMetadata=false;
     this.seen.clear();
+    this.unverifiedRequests=0;
     this.failed.clear();
     this.deniedHosts.clear();
     this.counts={websearch:0,webfetch:0};
@@ -80,6 +82,11 @@ export class Research {
     const stop=(reason:string)=>({block:true,reason:reason+" Use existing evidence and report gaps. Do not repeat."});
     if(this.exhausted(name))return stop("Research limit reached.");
     const {url,host}=this.page(input);
+    if(this.formatTask && name==="webfetch" && !this.explicitUrls.has(String(input.url)) &&
+       !this.sources.has(url) && !this.sources.has(String(input.url))){
+      if(++this.unverifiedRequests>=2)this.limits.webfetch=this.counts.webfetch;
+      return {block:true,reason:"No source returned this URL. Do not invent repository names. Search for public documentation or report missing evidence."};
+    }
     const query=String(input.query??"").trim().toLowerCase().replace(/\s+/g," ");
     if(name==="websearch" && /(?:\b[a-z]:[\\/]|\\\\|\/(?:home|users)\/|bearer\s+|(?:token|api[_-]?key|password)\s*[:=])/i.test(query))
       return stop("Remove private paths and credentials from the public query.");
@@ -112,6 +119,7 @@ export class Research {
       this.errors=0;
       if(name==="webfetch"){
         this.sources.add(String(input.url));
+        for(const match of text.matchAll(/\]\((https?:\/\/[^\s)]+)\)/g))this.sources.add(match[1]);
       }else{
         for(const m of text.matchAll(/^\[\d+\] URL: (https?:\/\/\S+)/gm))this.sources.add(m[1]);
         return "Search excerpts only. Check product, version and platform. Do not infer field support or task completion from a title. Cite only returned URLs.";
@@ -128,7 +136,8 @@ export class Research {
       (this.errors>=3?"Stop web calls and report what remains unknown.":"Use another source or state the limitation.");
   }
   narrow(body:Record<string,unknown>){
-    if(!this.active || this.attempted || !Array.isArray(body.tools) || (body.tool_choice && body.tool_choice!=="auto"))return;
+    if(!this.active || (this.attempted && (!this.formatTask || this.sources.size)) ||
+      !Array.isArray(body.tools) || (body.tool_choice && body.tool_choice!=="auto"))return;
     const tools=body.tools;
     if(!tools.some(t=>t.function?.name==="websearch"))return;
     if(this.workspaceInventory && this.localFirst && tools.some(t=>t.function?.name==="ls"))
@@ -136,7 +145,7 @@ export class Research {
     const filtered=tools.filter(t=>t.function?.name!=="tool_search" &&
       (!this.localFirst || !["websearch","webfetch","browser_check"].includes(t.function?.name)));
     if(this.localFirst && !filtered.some(t=>["read","ls","find","host_probe","repo_map"].includes(t.function?.name)))return;
-    if(this.formatTask && this.checkedMetadata && !this.localFirst && !this.counts.websearch && !this.explicitUrls.size){
+    if(this.formatTask && this.checkedMetadata && !this.localFirst && this.counts.websearch<2 && !this.explicitUrls.size){
       const lookup=filtered.filter(t=>t.function?.name==="websearch");
       if(lookup.length)return {...body,tools:lookup};
     }

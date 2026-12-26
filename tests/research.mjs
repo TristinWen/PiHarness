@@ -54,6 +54,10 @@ test("research unknown formats without sending private filenames or constructing
   assert.ok(r.check("websearch",{query:"wrong translation"}).block);
   assert.equal(r.check("websearch",{query:"某软件 AB 是什么"}),undefined);
   assert.equal(r.check("websearch",{query:"app editor supported fields"}),undefined);
+  assert.ok(r.check("webfetch",{url:"https://example.org/invented"}).block);
+  r.start("修改存档");
+  r.result("websearch",{},false,"[1] URL: https://example.org/actual");
+  assert.equal(r.check("webfetch",{url:"https://example.org/actual"}),undefined);
   r.start("联网查看 https://www.bing.com/search?q=x");
   assert.equal(r.check("webfetch",{url:"https://www.bing.com/search?q=x"}),undefined);
 });
