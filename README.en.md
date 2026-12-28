@@ -85,10 +85,19 @@ Prefer a terminal menu? Run `start.bat`. Choices 1–4 follow the table above, a
 
 Select a model and context in Control Center, choose a mode below, then click **Start in background**.
 
-- **Background API** (menu 6) closes Control Center once the server is ready by default. Only the model server stays running. No Pi session opens.
-- **System tray** (menu 7) adds a small tray icon. Click it to copy the API URL or model ID, open Control Center, or stop the model. Exiting the tray alone keeps the server running.
+- **System tray** (menu 7, Control Center default) closes Control Center once the server is ready and keeps the model loaded. Right-click the icon to check status, copy connection details, restart, or **Stop model and exit**. Exiting the tray alone keeps the API running and ends VS Code monitoring.
+- **Background API** (menu 6) runs without an icon. By default only the server stays running. Stop it from Control Center or with `stop.bat`.
 
-In your OpenAI-compatible extension, set the base URL to `http://127.0.0.1:18080/v1` and enter the selected model ID, for example `bonsai-2.5-27b`. The extension manages tool calls. By default the model sleeps after 10 idle minutes. The next request wakes it and may take a little longer. Stop the existing service in Control Center before switching models or context sizes.
+Neither mode opens a Pi session. Control Center remembers your selection. Uncheck **Close when ready** to keep it open.
+
+In your OpenAI-compatible extension, set the base URL to `http://127.0.0.1:18080/v1` and enter the selected model ID, for example `bonsai-2.5-27b`. The extension manages tool calls. Stop the existing service before changing models, context sizes or background policies.
+
+| Option | Behavior |
+| --- | --- |
+| Always loaded (default) | Idle time and closing VS Code leave the server running. |
+| Idle sleep (optional) | Releases model VRAM after 10, 30 or 60 idle minutes. The API keeps listening and the next request wakes the model. |
+| Stop when all VS Code windows close (optional) | Enables a window watcher. After it sees VS Code or Insiders, closing all editor windows stops the shared API after about 10–15 seconds, disconnecting other clients too. Minimizing is fine. |
+| Tray → Sleep now | Unloads the model and stops the API. Choose **Wake model** in the tray to start it again. |
 
 ## Ask your library
 
