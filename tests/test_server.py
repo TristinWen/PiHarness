@@ -228,7 +228,10 @@ class ServerTests(unittest.TestCase):
         with patch.object(server, "active_state", return_value=(self.model, (False, 4096))), \
                 patch.object(server, "check_listener", return_value=True), patch.object(server.subprocess, "run"), \
                 patch.dict(server.os.environ, CTX_SIZE="16384", LLAMA_ARG_UBATCH="512"):
-            server.restart()
+            with self.assertRaisesRegex(RuntimeError, "changed before restart"):
+                server.restart(42)
+            server.subprocess.run.assert_not_called()
+            server.restart(41)
             self.assertEqual(server.os.environ["CTX_SIZE"], "16384")
             self.assertEqual(server.os.environ["LLAMA_ARG_UBATCH"], "512")
             self.assertEqual(server.subprocess.Popen.call_args.kwargs["env"]["LLAMA_ARG_UBATCH"], "64")

@@ -158,9 +158,11 @@ def _preflight(model, projector, policy):
     return llama, runtime.speculative_args(llama, policy.speculative)
 
 
-def restart():
+def restart(expected_pid=None):
     with lifecycle.transition(platform.LOGS):
         state = json.loads((platform.LOGS / "listener.json").read_text("utf8"))
+        if expected_pid is not None and state["pid"] != expected_pid:
+            raise RuntimeError("Model process changed before restart")
         model, active = active_state()
         projector = Path(state["projector"]) if state.get("projector") else None
         if (not model or str(model) != state.get("model") or not model.is_file()
@@ -171,7 +173,8 @@ def restart():
         _preflight(model, projector, resume[0])
         subprocess.run(service_command() + ["-ExpectedProcess", str(state["pid"]), "-Stop"], check=True)
         _wait_for_stop()
-        _load(model, projector, resume=resume)
+        actual = _load(model, projector, resume=resume)
+        return server_process.pid, model, projector, actual, resume[0]
 
 
 def _start(model: Path, projector: Path | None, benchmark_context: int | None, resume=None, trial=None) -> int:
