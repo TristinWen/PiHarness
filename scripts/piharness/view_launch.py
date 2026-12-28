@@ -40,9 +40,13 @@ class LaunchPage:
         temporary = ttk.Checkbutton(heading, text=self.tr("临时会话（仅 Pi CLI，不保存历史）"),
                                     variable=self.temporary_session)
         self.close_on_ready = tk.BooleanVar(self, self.prefs.get("close_on_ready", "1") == "1")
-        self.sleep_idle = tk.BooleanVar(self, self.prefs.get("sleep_idle", "1") == "1")
+        self.sleep_idle = tk.BooleanVar(self, self.prefs.get("sleep_idle") == "1")
+        minutes = self.prefs.get("idle_minutes", "10")
+        self.idle_minutes = tk.StringVar(self, minutes if minutes in ("10", "30", "60") else "10")
+        interval = ttk.Combobox(heading, textvariable=self.idle_minutes, width=3,
+                                values=("10", "30", "60"), state="readonly")
         close = ttk.Checkbutton(heading, text=self.tr("就绪后关闭控制中心"), variable=self.close_on_ready)
-        sleep = ttk.Checkbutton(heading, text=self.tr("空闲 10 分钟休眠"), variable=self.sleep_idle)
+        sleep = ttk.Checkbutton(heading, text=self.tr("空闲休眠（分钟）"), variable=self.sleep_idle)
         options = row(opts, pady=(10, 12))
         columns = []
         for i in range(3):
@@ -57,7 +61,7 @@ class LaunchPage:
         self.ctx = field(columns[2], self.tr("上下文 · 留空自动"))
         self.context_text = tk.StringVar(self)
         self.ctx.configure(textvariable=self.context_text)
-        self.mode.current(0)
+        self.mode.current(self.launch_modes.index("7"))
         for index, key in enumerate(self.launch_modes):
             if self.prefs.get("mode") == MODES[key][0]:
                 self.mode.current(index)
@@ -68,12 +72,13 @@ class LaunchPage:
             if not cli:
                 self.temporary_session.set(False)
             temporary.configure(state="normal" if cli else "disabled")
-            for option in (temporary, close, sleep):
+            for option in (temporary, close, sleep, interval):
                 option.pack_forget()
             mode = self.launch_modes[self.mode.current()]
             if mode in ("6", "7"):
                 close.pack(side="right")
-                sleep.pack(side="right", padx=10)
+                interval.pack(side="right", padx=(0, 12))
+                sleep.pack(side="right", padx=5)
                 note = "仅保留本地服务，关闭窗口后可用 stop.bat 停止。" if mode == "6" else "右键托盘图标可复制地址、打开控制中心或停止模型。"
                 hint.configure(text="http://127.0.0.1:18080/v1    ·    " + self.tr(note))
                 self.start.configure(text=self.tr("  后台启动  →  "))
@@ -340,7 +345,7 @@ class LaunchPage:
         settings = dict(self.prefs, workspace=str(self.workspace), model=str(self.current_model or ""),
                         vision=str(self.selected_path(self.vision, self.projector_paths) or ""),
                         mode=MODES[self.launch_modes[self.mode.current()]][0],
-                        sleep_idle=str(int(self.sleep_idle.get())), close_on_ready=str(int(self.close_on_ready.get())),
+                        idle_minutes=self.idle_minutes.get(), sleep_idle=str(int(self.sleep_idle.get())), close_on_ready=str(int(self.close_on_ready.get())),
                         language=self.language, profile=self.profile_id(), context=self.ctx.get().strip())
         settings.update(auto_refresh=str(int(self.auto_refresh.get())), auto_update=str(int(self.auto_update.get())))
         if pin:
@@ -364,7 +369,7 @@ class LaunchPage:
             self.remember()
             if mode in ("6", "7"):
                 env.update(PIHARNESS_LANGUAGE=self.language,
-                           PIHARNESS_IDLE_SECONDS="600" if self.sleep_idle.get() else "0")
+                           PIHARNESS_IDLE_SECONDS=str(60 * int(self.idle_minutes.get())) if self.sleep_idle.get() else "0")
 
                 def ready(summary):
                     self.status.set(self.tr("后台服务已就绪") + "   " + summary)

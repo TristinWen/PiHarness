@@ -77,7 +77,7 @@ class DesktopTests(unittest.TestCase):
         for file in (old, new, projection):
             file.touch()
         backend.PREFERENCES = config.LOCAL / "desktop.json"
-        backend.save({"model": str(old), "vision": str(projection), "profile": "long", "context": "32768"})
+        backend.save({"model": str(old), "mode": "Pi Agent CLI", "vision": str(projection), "profile": "long", "context": "32768"})
         try:
             app = desktop.Center(False)
         except desktop.tk.TclError as exc:
@@ -159,7 +159,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_background_modes_keep_their_identity_after_language_change(self):
         from piharness import desktop
-        backend.save({"mode": "System tray", "language": "zh", "context": "8192"})
+        backend.save({"language": "zh", "context": "8192"})
         try:
             app = desktop.Center(False)
         except desktop.tk.TclError as exc:
@@ -179,7 +179,12 @@ class DesktopTests(unittest.TestCase):
             app.launch(False)
             env = start.call_args.args[0]
             self.assertEqual(env["PIHARNESS_MODE"], "7")
-            self.assertEqual(env["PIHARNESS_IDLE_SECONDS"], "600")
+            self.assertEqual(env["PIHARNESS_IDLE_SECONDS"], "0")
+            app.sleep_idle.set(True)
+            for minutes in ("10", "30", "60"):
+                app.idle_minutes.set(minutes)
+                app.launch(False)
+                self.assertEqual(start.call_args.args[0]["PIHARNESS_IDLE_SECONDS"], str(int(minutes)*60))
             app.mode.set("Background API")
             app.sleep_idle.set(False)
             app.launch(False)
@@ -293,6 +298,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(app.docs.get_children(), ())
         self.assertTrue(source.exists())
         app.show(0)
+        app.mode.current(0)
         with patch.object(backend, "start_console") as start:
             app.launch(False)
             self.assertEqual(start.call_args.args[0]["PIHARNESS_MODEL"], str(self.model))

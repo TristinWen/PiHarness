@@ -1,7 +1,7 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
     "后台 API": "Background API", "系统托盘": "System tray",
-    "空闲 10 分钟休眠": "Sleep after 10 min idle", "就绪后关闭控制中心": "Close when ready",
+    "空闲休眠（分钟）": "Sleep after idle (min)", "就绪后关闭控制中心": "Close when ready",
     "  后台启动  →  ": "  Start in background  →  ", "后台服务已就绪": "Background API ready",
     "正在后台加载模型…": "Loading model in background…",
     "仅保留本地服务，关闭窗口后可用 stop.bat 停止。": "API only. Run stop.bat to stop services.",

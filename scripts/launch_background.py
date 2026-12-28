@@ -34,7 +34,7 @@ def main():
         profile = os.getenv("PIHARNESS_PROFILE", "balanced").lower()
         os.environ.update(PIHARNESS_PLANNED_PROFILE=profile,
                           PIHARNESS_AUTO_CTX="1" if profile == "balanced" else "0")
-    os.environ.setdefault("PIHARNESS_IDLE_SECONDS", "600")
+    os.environ.setdefault("PIHARNESS_IDLE_SECONDS", "0")
     os.environ.setdefault("LLAMA_ARG_CACHE_RAM", "0")
     actual = services.start_selected_server(model, projector)
     state = config.read_settings(config.LOGS / "listener.json")
