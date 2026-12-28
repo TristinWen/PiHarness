@@ -12,7 +12,15 @@ def attach_tray(pid, name, context):
     find = ctypes.windll.user32.FindWindowW
     find.restype = ctypes.c_void_p
     title = f"PiHarness.Tray.{pid}"
-    if find(None, title):
+    existing = find(None, title)
+    visible = os.environ["PIHARNESS_MODE"] == "7"
+    follow = os.getenv("PIHARNESS_FOLLOW_CODE") == "1"
+    if existing:
+        flags = ctypes.windll.user32.GetPropW(ctypes.c_void_p(existing), "PiHarness.Policy")
+        if flags != 4 + visible + 2 * follow:
+            raise RuntimeError("Stop the current service before changing tray or VS Code settings.")
+        return
+    if not visible and not follow:
         return
     child = subprocess.Popen([sys.executable, "-S", str(config.ROOT / "scripts/tray.py"),
                               str(pid), name, str(context), os.getenv("PIHARNESS_LANGUAGE", "zh")],
@@ -42,8 +50,7 @@ def main():
     if not pid or not services.check_listener(pid, projector) or state.get("model") != str(model):
         raise RuntimeError("Service changed during startup. Refresh Control Center.")
     name = models.model_id(model)
-    if os.environ["PIHARNESS_MODE"] == "7":
-        attach_tray(pid, name, actual)
+    attach_tray(pid, name, actual)
     print(f"{services.SERVER_URL}/v1  |  {name}  |  {actual} tokens")
 
 

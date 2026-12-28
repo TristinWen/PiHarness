@@ -157,6 +157,13 @@ class DesktopTests(unittest.TestCase):
         app.ctx.delete(0, "end")
         self.assertNotIn("32K", app.banner.itemcget(app.banner.caption, "text"))
 
+    def test_editor_monitor_waits_for_first_window_and_tolerates_reloads(self):
+        from tray import EditorWatch
+        watch = EditorWatch()
+        for visible in (False, False, False, True, False, False, True, False, None, False, False):
+            self.assertFalse(watch.closed(visible))
+        self.assertTrue(watch.closed(False))
+
     def test_background_modes_keep_their_identity_after_language_change(self):
         from piharness import desktop
         backend.save({"language": "zh", "context": "8192"})
@@ -180,6 +187,8 @@ class DesktopTests(unittest.TestCase):
             env = start.call_args.args[0]
             self.assertEqual(env["PIHARNESS_MODE"], "7")
             self.assertEqual(env["PIHARNESS_IDLE_SECONDS"], "0")
+            self.assertEqual(env["PIHARNESS_FOLLOW_CODE"], "0")
+            app.follow_code.set(True)
             app.sleep_idle.set(True)
             for minutes in ("10", "30", "60"):
                 app.idle_minutes.set(minutes)
@@ -189,6 +198,7 @@ class DesktopTests(unittest.TestCase):
             app.sleep_idle.set(False)
             app.launch(False)
             env = start.call_args.args[0]
+            self.assertEqual(env["PIHARNESS_FOLLOW_CODE"], "1")
             self.assertEqual(env["PIHARNESS_MODE"], "6")
             self.assertEqual(env["PIHARNESS_IDLE_SECONDS"], "0")
             self.assertEqual(backend.settings()["mode"], "Background API")

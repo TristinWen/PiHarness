@@ -1,6 +1,7 @@
 """Chinese source messages and their English desktop translations."""
 ENGLISH = {
     "后台 API": "Background API", "系统托盘": "System tray",
+    "关闭全部 VS Code 窗口后停止": "Stop when all VS Code windows close",
     "空闲休眠（分钟）": "Sleep after idle (min)", "就绪后关闭控制中心": "Close when ready",
     "  后台启动  →  ": "  Start in background  →  ", "后台服务已就绪": "Background API ready",
     "正在后台加载模型…": "Loading model in background…",

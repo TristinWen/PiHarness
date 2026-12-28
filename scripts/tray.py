@@ -26,6 +26,52 @@ def tray_icon(user):
     return user.CreateIcon(None, size, size, 1, 32, mask, pixels)
 
 
+class EditorWatch:
+    """Arm only after seeing an editor. Ignore brief gaps during reloads."""
+    def __init__(self):
+        self.seen = False
+        self.misses = 0
+
+    def closed(self, visible):
+        if visible:
+            self.seen = True
+        self.misses = self.misses + 1 if self.seen and visible is False else 0
+        return self.misses >= 3
+
+
+def code_visible(user, kernel):
+    found = False
+    name = c.create_unicode_buffer(128)
+    path = c.create_unicode_buffer(32768)
+
+    @c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def check(hwnd, _):
+        nonlocal found
+        window = w.HWND(hwnd)
+        if not user.IsWindowVisible(window) or not user.GetWindowTextLengthW(window):
+            return True
+        user.GetClassNameW(window, name, len(name))
+        if not name.value.startswith("Chrome_WidgetWin"):
+            return True
+        owner = w.DWORD()
+        user.GetWindowThreadProcessId(window, c.byref(owner))
+        handle = w.HANDLE(kernel.OpenProcess(0x1000, False, owner))
+        if not handle.value:
+            return True
+        try:
+            size = w.DWORD(len(path))
+            if kernel.QueryFullProcessImageNameW(handle, 0, path, c.byref(size)):
+                if Path(path.value).name.lower() in {"code.exe", "code - insiders.exe"}:
+                    found = True
+                    return False
+        finally:
+            kernel.CloseHandle(handle)
+        return True
+
+    complete = user.EnumWindows(check, 0)
+    return found if complete or found else None
+
+
 def run(pid, model, context, language):
     user = c.WinDLL("user32", use_last_error=True)
     kernel = c.WinDLL("kernel32", use_last_error=True)
@@ -61,7 +107,9 @@ def run(pid, model, context, language):
 
     endpoint = f"http://127.0.0.1:{config.LLAMA_PORT}/v1"
     tip = f"PiHarness · {model} · {context}\n{endpoint}"
-    custom_icon = tray_icon(user)
+    visible = os.getenv("PIHARNESS_MODE") == "7"
+    watch = EditorWatch() if os.getenv("PIHARNESS_FOLLOW_CODE") == "1" else None
+    custom_icon = tray_icon(user) if visible else None
     icon = Icon(c.sizeof(Icon), hwnd, 1, 7, 0x8001, custom_icon or user.LoadIconW(None, 32512), tip[:126])
     restart = user.RegisterWindowMessageW("TaskbarCreated")
 
@@ -70,6 +118,14 @@ def run(pid, model, context, language):
         subprocess.Popen([str(python), str(config.ROOT / "scripts/control_center.py")],
                          cwd=config.ROOT, creationflags=config.CREATE_NO_WINDOW,
                          env=clean_environment())
+
+    def stop():
+        if kernel.WaitForSingleObject(process, 0) != 0x102 or not listener.verified_model(pid):
+            raise RuntimeError("Model process changed")
+        subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", str(config.ROOT / "scripts/service.ps1"), "-Port", str(config.LLAMA_PORT),
+                        "-ExpectedProcess", str(pid), "-Stop"], check=True, timeout=30,
+                       creationflags=config.CREATE_NO_WINDOW)
 
     def popup():
         menu = w.HMENU(user.CreatePopupMenu())
@@ -100,19 +156,20 @@ def run(pid, model, context, language):
             user.PostQuitMessage(0)
         elif choice == 5 and user.MessageBoxW(hwnd, tr("停止模型将中断所有连接，继续？",
                 "Stopping the model interrupts all clients. Continue?"), "PiHarness", 0x124) == 6:
-            if kernel.WaitForSingleObject(process, 0) == 0x102 and listener.verified_model(pid):
-                subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                                "-File", str(config.ROOT / "scripts/service.ps1"), "-Port", str(config.LLAMA_PORT),
-                                "-ExpectedProcess", str(pid), "-Stop"], check=True, timeout=30,
-                               creationflags=config.CREATE_NO_WINDOW)
+            stop()
 
     @callback
     def dispatch(window, message, wp, lp):
         try:
-            if message == icon.message and lp in (0x202, 0x205):
+            if message == 0x113 and watch and wp == 1:  # WM_TIMER
+                if watch.closed(code_visible(user, kernel)):
+                    user.KillTimer(hwnd, 1)
+                    stop()
+                return 0
+            if visible and message == icon.message and lp in (0x202, 0x205):
                 popup()
                 return 0
-            if message == restart:
+            if visible and message == restart:
                 shell.Shell_NotifyIconW(0, c.byref(icon))
                 return 0
             if message == 0x10:
@@ -124,9 +181,14 @@ def run(pid, model, context, language):
         return user.CallWindowProcW(previous, window, message, wp, lp)
 
     previous = user.SetWindowLongPtrW(hwnd, -4, dispatch)
-    if not previous or not shell.Shell_NotifyIconW(0, c.byref(icon)):
+    if not previous or (visible and not shell.Shell_NotifyIconW(0, c.byref(icon))):
         raise RuntimeError("Shell_NotifyIcon failed")
     try:
+        if watch:
+            watch.closed(code_visible(user, kernel))
+            if not user.SetTimer(hwnd, 1, 5000, None):
+                raise c.WinError(c.get_last_error())
+        user.SetPropW(hwnd, "PiHarness.Policy", 4 + visible + 2 * bool(watch))
         user.SetWindowTextW(hwnd, title)
         msg = w.MSG()
         # Wait on the actual server process and the window queue, including while the model sleeps.
@@ -137,7 +199,8 @@ def run(pid, model, context, language):
                 user.TranslateMessage(c.byref(msg))
                 user.DispatchMessageW(c.byref(msg))
     finally:
-        shell.Shell_NotifyIconW(2, c.byref(icon))
+        if visible:
+            shell.Shell_NotifyIconW(2, c.byref(icon))
         if custom_icon:
             user.DestroyIcon(w.HICON(custom_icon))
         user.DestroyWindow(hwnd)
@@ -147,7 +210,7 @@ def run(pid, model, context, language):
 
 def clean_environment():
     return {k: v for k, v in os.environ.items() if k not in {
-        "PIHARNESS_IDLE_SECONDS", "PIHARNESS_MODE", "PIHARNESS_PROFILE", "PIHARNESS_AUTO_CTX",
+        "PIHARNESS_FOLLOW_CODE", "PIHARNESS_IDLE_SECONDS", "PIHARNESS_MODE", "PIHARNESS_PROFILE", "PIHARNESS_AUTO_CTX",
         "PIHARNESS_PLANNED_PROFILE", "CTX_SIZE", "LLAMA_ARG_CACHE_RAM", "PIHARNESS_MODEL",
         "PIHARNESS_WORKSPACE", "PIHARNESS_MMPROJ", "PIHARNESS_VISION", "PIHARNESS_MANUAL_PAIR"}}
 

@@ -45,6 +45,8 @@ class LaunchPage:
         self.idle_minutes = tk.StringVar(self, minutes if minutes in ("10", "30", "60") else "10")
         interval = ttk.Combobox(heading, textvariable=self.idle_minutes, width=3,
                                 values=("10", "30", "60"), state="readonly")
+        self.follow_code = tk.BooleanVar(self, self.prefs.get("follow_code") == "1")
+        follow = ttk.Checkbutton(heading, text=self.tr("关闭全部 VS Code 窗口后停止"), variable=self.follow_code)
         close = ttk.Checkbutton(heading, text=self.tr("就绪后关闭控制中心"), variable=self.close_on_ready)
         sleep = ttk.Checkbutton(heading, text=self.tr("空闲休眠（分钟）"), variable=self.sleep_idle)
         options = row(opts, pady=(10, 12))
@@ -72,11 +74,12 @@ class LaunchPage:
             if not cli:
                 self.temporary_session.set(False)
             temporary.configure(state="normal" if cli else "disabled")
-            for option in (temporary, close, sleep, interval):
+            for option in (temporary, close, sleep, interval, follow):
                 option.pack_forget()
             mode = self.launch_modes[self.mode.current()]
             if mode in ("6", "7"):
                 close.pack(side="right")
+                follow.pack(side="right", padx=(0, 10))
                 interval.pack(side="right", padx=(0, 12))
                 sleep.pack(side="right", padx=5)
                 note = "仅保留本地服务，关闭窗口后可用 stop.bat 停止。" if mode == "6" else "右键托盘图标可复制地址、打开控制中心或停止模型。"
@@ -345,7 +348,8 @@ class LaunchPage:
         settings = dict(self.prefs, workspace=str(self.workspace), model=str(self.current_model or ""),
                         vision=str(self.selected_path(self.vision, self.projector_paths) or ""),
                         mode=MODES[self.launch_modes[self.mode.current()]][0],
-                        idle_minutes=self.idle_minutes.get(), sleep_idle=str(int(self.sleep_idle.get())), close_on_ready=str(int(self.close_on_ready.get())),
+                        follow_code=str(int(self.follow_code.get())), idle_minutes=self.idle_minutes.get(),
+                        sleep_idle=str(int(self.sleep_idle.get())), close_on_ready=str(int(self.close_on_ready.get())),
                         language=self.language, profile=self.profile_id(), context=self.ctx.get().strip())
         settings.update(auto_refresh=str(int(self.auto_refresh.get())), auto_update=str(int(self.auto_update.get())))
         if pin:
@@ -368,7 +372,7 @@ class LaunchPage:
                 return messagebox.showinfo(self.tr("性能测试"), self.tr("请先到服务与诊断页停止当前模型，避免影响已有会话。"))
             self.remember()
             if mode in ("6", "7"):
-                env.update(PIHARNESS_LANGUAGE=self.language,
+                env.update(PIHARNESS_LANGUAGE=self.language, PIHARNESS_FOLLOW_CODE=str(int(self.follow_code.get())),
                            PIHARNESS_IDLE_SECONDS=str(60 * int(self.idle_minutes.get())) if self.sleep_idle.get() else "0")
 
                 def ready(summary):

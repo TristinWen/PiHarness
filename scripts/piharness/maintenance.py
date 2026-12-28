@@ -4,7 +4,7 @@ import re
 import urllib.request
 from . import config
 
-FIELDS = {"profile", "mode", "language", "context", "sleep_idle", "idle_minutes", "close_on_ready"}
+FIELDS = {"profile", "mode", "language", "context", "sleep_idle", "idle_minutes", "close_on_ready", "follow_code"}
 
 
 def portable(settings):
