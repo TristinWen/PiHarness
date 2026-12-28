@@ -72,6 +72,24 @@ def code_visible(user, kernel):
     return found if complete or found else None
 
 
+def sleeping(pid):
+    """Read the native sleep flag only on menu open, without waking the model."""
+    import http.client
+    import json
+    if not listener.verified_model(pid):
+        return None
+    conn = http.client.HTTPConnection("127.0.0.1", config.LLAMA_PORT, timeout=.6)
+    try:
+        conn.request("GET", "/props")
+        response = conn.getresponse()
+        if response.status == 200:
+            return json.loads(response.read(2**20)).get("is_sleeping", False)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    finally:
+        conn.close()
+
+
 def run(pid, model, context, language):
     user = c.WinDLL("user32", use_last_error=True)
     kernel = c.WinDLL("kernel32", use_last_error=True)
@@ -127,18 +145,47 @@ def run(pid, model, context, language):
                         "-ExpectedProcess", str(pid), "-Stop"], check=True, timeout=30,
                        creationflags=config.CREATE_NO_WINDOW)
 
+    paused = False
+    loading = False
+    failure = None
+
+    def load():
+        nonlocal failure
+        try:
+            from piharness.desktop_runtime import start_background
+            start_background(os.environ)
+        except Exception as error:
+            failure = error
+        user.PostMessageW(hwnd, 0x8002, 0, 0)
+
     def popup():
+        nonlocal paused, loading, failure
+        if loading:
+            return
+        if paused:
+            status = tr("已卸载 · 手动唤醒", "Unloaded · manual wake")
+        else:
+            status = {True: tr("休眠 · 请求唤醒", "Sleeping · auto wake"),
+                      False: tr("运行中", "Running"), None: tr("状态未知", "Unknown")}[sleeping(pid)]
         menu = w.HMENU(user.CreatePopupMenu())
         try:
-            user.AppendMenuW(menu, 1, 0, f"{model} · {context} tokens")
+            user.AppendMenuW(menu, 1, 0, f"{status} · {model} · {context} tokens")
             user.AppendMenuW(menu, 1, 0, endpoint)
             user.AppendMenuW(menu, 0x800, 0, None)
             user.AppendMenuW(menu, 0, 1, tr("打开控制中心", "Open Control Center"))
             user.AppendMenuW(menu, 0, 2, tr("复制 API 地址", "Copy API URL"))
             user.AppendMenuW(menu, 0, 3, tr("复制模型 ID", "Copy model ID"))
             user.AppendMenuW(menu, 0x800, 0, None)
-            user.AppendMenuW(menu, 0, 4, tr("退出托盘，保留服务", "Exit tray, keep API"))
-            user.AppendMenuW(menu, 0, 5, tr("停止模型并退出", "Stop model and exit"))
+            if paused:
+                user.AppendMenuW(menu, 0, 8, tr("唤醒模型", "Wake model"))
+                user.AppendMenuW(menu, 0, 4, tr("退出托盘", "Exit tray"))
+            else:
+                user.AppendMenuW(menu, 0, 6, tr("立即休眠（手动唤醒）", "Sleep now (manual wake)"))
+                user.AppendMenuW(menu, 0, 7, tr("重启模型", "Restart model"))
+                user.AppendMenuW(menu, 0x800, 0, None)
+                user.AppendMenuW(menu, 0, 4, tr("退出托盘和跟随，保留服务", "Exit tray and watcher, keep API")
+                                 if watch else tr("退出托盘，保留服务", "Exit tray, keep API"))
+                user.AppendMenuW(menu, 0, 5, tr("停止模型并退出", "Stop model and exit"))
             pos = w.POINT()
             user.GetCursorPos(c.byref(pos))
             user.SetForegroundWindow(hwnd)
@@ -154,17 +201,47 @@ def run(pid, model, context, language):
                            check=True, creationflags=config.CREATE_NO_WINDOW)
         elif choice == 4:
             user.PostQuitMessage(0)
-        elif choice == 5 and user.MessageBoxW(hwnd, tr("停止模型将中断所有连接，继续？",
-                "Stopping the model interrupts all clients. Continue?"), "PiHarness", 0x124) == 6:
+        elif choice in (5, 6, 7):
+            if user.MessageBoxW(hwnd, tr("此操作将中断所有模型连接，继续？",
+                    "This will interrupt all model connections. Continue?"), "PiHarness", 0x124) != 6:
+                return
             stop()
+            if choice == 5:
+                return
+            paused = True
+            user.SetWindowTextW(hwnd, "PiHarness.Paused")
+            icon.tip = tr("PiHarness · 已卸载，点击唤醒", "PiHarness · Unloaded, click to wake")
+            shell.Shell_NotifyIconW(1, c.byref(icon))
+        if choice in (7, 8):
+            import threading
+            loading, failure = True, None
+            icon.tip = tr("PiHarness · 正在加载…", "PiHarness · Loading…")
+            shell.Shell_NotifyIconW(1, c.byref(icon))
+            threading.Thread(target=load).start()
 
     @callback
     def dispatch(window, message, wp, lp):
+        nonlocal loading
         try:
-            if message == 0x113 and watch and wp == 1:  # WM_TIMER
+            if message == 0x8003 and paused and not loading:
+                user.PostQuitMessage(0)
+                return 0
+            if message == 0x8002 and loading:
+                loading = False
+                if failure:
+                    icon.tip = tr("PiHarness · 加载失败，点击重试", "PiHarness · Load failed, click to retry")
+                    shell.Shell_NotifyIconW(1, c.byref(icon))
+                    user.MessageBoxW(hwnd, str(failure), "PiHarness", 0x10)
+                else:
+                    user.PostQuitMessage(0)
+                return 0
+            if message == 0x113 and watch and not loading and wp == 1:  # WM_TIMER
                 if watch.closed(code_visible(user, kernel)):
                     user.KillTimer(hwnd, 1)
-                    stop()
+                    if paused:
+                        user.PostQuitMessage(0)
+                    else:
+                        stop()
                 return 0
             if visible and message == icon.message and lp in (0x202, 0x205):
                 popup()
@@ -192,7 +269,10 @@ def run(pid, model, context, language):
         user.SetWindowTextW(hwnd, title)
         msg = w.MSG()
         # Wait on the actual server process and the window queue, including while the model sleeps.
-        while user.MsgWaitForMultipleObjects(1, c.byref(process), False, -1, 0x4ff) == 1:
+        while True:
+            count = 0 if paused else 1
+            if user.MsgWaitForMultipleObjects(count, c.byref(process), False, -1, 0x4ff) != count:
+                break
             while user.PeekMessageW(c.byref(msg), None, 0, 0, 1):
                 if msg.message == 0x12:
                     return

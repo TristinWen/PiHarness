@@ -157,6 +157,20 @@ class DesktopTests(unittest.TestCase):
         app.ctx.delete(0, "end")
         self.assertNotIn("32K", app.banner.itemcget(app.banner.caption, "text"))
 
+    def test_tray_status_only_queries_verified_listener(self):
+        import tray
+        with patch.object(tray.listener, "verified_model", return_value=False) as verified, \
+                patch("http.client.HTTPConnection") as connection:
+            self.assertIsNone(tray.sleeping(123))
+            connection.assert_not_called()
+            verified.return_value = True
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"is_sleeping":true}'
+            self.assertTrue(tray.sleeping(123))
+            connection.return_value.request.assert_called_once_with("GET", "/props")
+            connection.return_value.close.assert_called_once()
+
     def test_editor_monitor_waits_for_first_window_and_tolerates_reloads(self):
         from tray import EditorWatch
         watch = EditorWatch()

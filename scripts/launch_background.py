@@ -12,6 +12,9 @@ def attach_tray(pid, name, context):
     find = ctypes.windll.user32.FindWindowW
     find.restype = ctypes.c_void_p
     title = f"PiHarness.Tray.{pid}"
+    paused = find(None, "PiHarness.Paused")
+    if paused:
+        ctypes.windll.user32.PostMessageW(ctypes.c_void_p(paused), 0x8003, 0, 0)
     existing = find(None, title)
     visible = os.environ["PIHARNESS_MODE"] == "7"
     follow = os.getenv("PIHARNESS_FOLLOW_CODE") == "1"
