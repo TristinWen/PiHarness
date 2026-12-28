@@ -205,6 +205,8 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
                 and check_listener(owner, projector)):
             print(f"[OK] Reusing llama-server with {model.name}")
             return actual
+        if os.getenv("PIHARNESS_MODE") in {"6", "7"}:
+            raise RuntimeError("Another configuration is running. Stop it in Services before switching.")
         stop_owned_server()
         if mode:
             ctx = planning.automatic_context(model, projector)
@@ -270,6 +272,8 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
             *memory_args, *batch_args, *decode_args, "--jinja", "--ui",
             *platform.llama_model_args(model),
         ]
+        if policy.idle_seconds:
+            command.extend(["--sleep-idle-seconds", str(policy.idle_seconds)])
         if projector:
             command[3:3] = ["--mmproj", str(projector)]
         if server_log:
@@ -286,7 +290,8 @@ def _start(model: Path, projector: Path | None, benchmark_context: int | None, r
         server_log.flush()
         offset = log_path.stat().st_size
         server_process = subprocess.Popen(command, cwd=ROOT, env=launch_env,
-                                          stdout=server_log, stderr=subprocess.STDOUT)
+                                          stdout=server_log, stderr=subprocess.STDOUT,
+                                          creationflags=platform.CREATE_NO_WINDOW if os.getenv("PIHARNESS_MODE") in {"6", "7"} else 0)
         print(f"Loading the selected model on GPU ({label})", end="", flush=True)
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline and server_process.poll() is None:

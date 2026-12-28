@@ -81,6 +81,15 @@ Bonsai 2 PTQ1_0 and PQ2_0 require the PrismML runtime. Files with a separate `mm
 
 Prefer a terminal menu? Run `start.bat`. Choices 1–4 follow the table above, and choice 5 runs a benchmark. Both Pi interfaces and Llama Web share the model server at `127.0.0.1:18080`. **Switching models affects other sessions using that server.**
 
+### Use a local model in VS Code
+
+Select a model and context in Control Center, choose a mode below, then click **Start in background**.
+
+- **Background API** (menu 6) closes Control Center once the server is ready by default. Only the model server stays running. No Pi session opens.
+- **System tray** (menu 7) adds a small tray icon. Click it to copy the API URL or model ID, open Control Center, or stop the model. Exiting the tray alone keeps the server running.
+
+In your OpenAI-compatible extension, set the base URL to `http://127.0.0.1:18080/v1` and enter the selected model ID, for example `bonsai-2.5-27b`. The extension manages tool calls. By default the model sleeps after 10 idle minutes. The next request wakes it and may take a little longer. Stop the existing service in Control Center before switching models or context sizes.
+
 ## Ask your library
 
 Try the included [QUICKSTART.en.txt](QUICKSTART.en.txt) first. Full-text search works even before you download a model.

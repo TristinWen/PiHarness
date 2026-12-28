@@ -110,8 +110,11 @@ class InferencePolicy:
     cache_ram: str | None
     kv: str = "auto"
     speculative: str = "off"
+    idle_seconds: int = 0
 
     def __post_init__(self):
+        if type(self.idle_seconds) is not int or not 0 <= self.idle_seconds <= 86400:
+            raise ValueError("Invalid background idle timeout")
         if self.speculative not in ("off", "ngram"):
             raise ValueError("PIHARNESS_SPECULATIVE must be off or ngram")
         if self.ubatch is not None and (not isinstance(self.ubatch, str)
@@ -126,13 +129,15 @@ class InferencePolicy:
         plan = os.getenv("PIHARNESS_PLANNED_PROFILE") or None
         low = (plan or os.getenv("PIHARNESS_PROFILE", "")).lower() == "low"
         return cls(plan, low, os.getenv("LLAMA_ARG_UBATCH") or None, os.getenv("LLAMA_ARG_CACHE_RAM") or None,
-                   memory.kv_mode(), os.getenv("PIHARNESS_SPECULATIVE", "off").lower())
+                   memory.kv_mode(), os.getenv("PIHARNESS_SPECULATIVE", "off").lower(),
+                   int(os.getenv("PIHARNESS_IDLE_SECONDS", "0")))
 
     @classmethod
     def saved(cls, state):
         plan = state.get("plan")
         return cls(plan, state.get("low", plan == "low"), state.get("ubatch"), state.get("cache_ram"),
-                   memory.kv_mode(state.get("kv", "q4_0")), state.get("speculative", "off"))
+                   memory.kv_mode(state.get("kv", "q4_0")), state.get("speculative", "off"),
+                   state.get("idle_seconds", 0))
 
     def prompt_cache_mb(self):
         if self.cache_ram is not None:

@@ -39,36 +39,58 @@ class LaunchPage:
             self.temporary_session = tk.BooleanVar(self)
         temporary = ttk.Checkbutton(heading, text=self.tr("临时会话（仅 Pi CLI，不保存历史）"),
                                     variable=self.temporary_session)
-        temporary.pack(side="right")
+        self.close_on_ready = tk.BooleanVar(self, self.prefs.get("close_on_ready", "1") == "1")
+        self.sleep_idle = tk.BooleanVar(self, self.prefs.get("sleep_idle", "1") == "1")
+        close = ttk.Checkbutton(heading, text=self.tr("就绪后关闭控制中心"), variable=self.close_on_ready)
+        sleep = ttk.Checkbutton(heading, text=self.tr("空闲 10 分钟休眠"), variable=self.sleep_idle)
         options = row(opts, pady=(10, 12))
         columns = []
         for i in range(3):
             col = tk.Frame(options, bg=WHITE)
             col.pack(side="left", fill="x", expand=True, padx=(0, 14 if i < 2 else 0))
             columns.append(col)
-        self.mode = field(columns[0], self.tr("运行方式"), [pair[0] for pair in MODES.values()][:4])
+        self.launch_modes = [key for key in MODES if key != "5"]
+        labels = {"6": self.tr("后台 API"), "7": self.tr("系统托盘")}
+        self.mode = field(columns[0], self.tr("运行方式"),
+                          [labels.get(key, MODES[key][0]) for key in self.launch_modes])
         self.profile = field(columns[1], self.tr("性能模式"), [self.tr(name) for name in backend.PROFILES])
         self.ctx = field(columns[2], self.tr("上下文 · 留空自动"))
         self.context_text = tk.StringVar(self)
         self.ctx.configure(textvariable=self.context_text)
         self.mode.current(0)
-        if self.prefs.get("mode") in self.mode["values"]:
-            self.mode.set(self.prefs["mode"])
+        for index, key in enumerate(self.launch_modes):
+            if self.prefs.get("mode") == MODES[key][0]:
+                self.mode.current(index)
+                break
 
         def update_session_option(event=None):
             cli = self.mode.current() == 0
             if not cli:
                 self.temporary_session.set(False)
             temporary.configure(state="normal" if cli else "disabled")
+            for option in (temporary, close, sleep):
+                option.pack_forget()
+            mode = self.launch_modes[self.mode.current()]
+            if mode in ("6", "7"):
+                close.pack(side="right")
+                sleep.pack(side="right", padx=10)
+                note = "仅保留本地服务，关闭窗口后可用 stop.bat 停止。" if mode == "6" else "右键托盘图标可复制地址、打开控制中心或停止模型。"
+                hint.configure(text="http://127.0.0.1:18080/v1    ·    " + self.tr(note))
+                self.start.configure(text=self.tr("  后台启动  →  "))
+            else:
+                temporary.pack(side="right")
+                hint.configure(text=self.tr("手动上下文优先于性能模式。切换共享模型会影响正在使用它的会话。"))
+                self.start.configure(text=self.tr("  启动会话  →  "))
 
         self.mode.bind("<<ComboboxSelected>>", update_session_option)
-        update_session_option()
         self.profile.current(0)
-        label(opts, self.tr("手动上下文优先于性能模式。切换共享模型会影响正在使用它的会话。"), 9, MUTED).pack(fill="x")
+        hint = label(opts, "", 9, MUTED)
+        hint.pack(fill="x")
         actions = row(page, pady=(16, 0))
         self.start = button(actions, self.tr("  启动会话  →  "), lambda: self.launch(False), True)
         self.start.configure(padx=24, pady=10)
         self.start.pack(side="right")
+        update_session_option()
         button(actions, self.tr("运行测速"), lambda: self.launch(True)).pack(side="right", padx=(10, 12))
         button(actions, "OpenAI API  ↗", self.openai_dialog).pack(side="right")
         service = tk.Frame(actions, bg=BG)
@@ -316,7 +338,9 @@ class LaunchPage:
     def remember(self, *, pin=False):
         self.store_options()
         settings = dict(self.prefs, workspace=str(self.workspace), model=str(self.current_model or ""),
-                        vision=str(self.selected_path(self.vision, self.projector_paths) or ""), mode=self.mode.get(),
+                        vision=str(self.selected_path(self.vision, self.projector_paths) or ""),
+                        mode=MODES[self.launch_modes[self.mode.current()]][0],
+                        sleep_idle=str(int(self.sleep_idle.get())), close_on_ready=str(int(self.close_on_ready.get())),
                         language=self.language, profile=self.profile_id(), context=self.ctx.get().strip())
         settings.update(auto_refresh=str(int(self.auto_refresh.get())), auto_update=str(int(self.auto_update.get())))
         if pin:
@@ -329,7 +353,7 @@ class LaunchPage:
         if not model:
             return messagebox.showwarning(self.tr("模型启动"), self.tr("请先选择主模型"))
         projection = self.selected_path(self.vision, self.projector_paths)
-        mode = "5" if benchmark else list(MODES)[self.mode.current()]
+        mode = "5" if benchmark else self.launch_modes[self.mode.current()]
         try:
             plan = LaunchPlan(model, projection, mode)
             env = backend.launch_environment(plan, self.workspace, self.profile_id(), self.ctx.get().strip())
@@ -338,6 +362,18 @@ class LaunchPage:
             if benchmark and backend.runtime.port_open(config.LLAMA_PORT):
                 return messagebox.showinfo(self.tr("性能测试"), self.tr("请先到服务与诊断页停止当前模型，避免影响已有会话。"))
             self.remember()
+            if mode in ("6", "7"):
+                env.update(PIHARNESS_LANGUAGE=self.language,
+                           PIHARNESS_IDLE_SECONDS="600" if self.sleep_idle.get() else "0")
+
+                def ready(summary):
+                    self.status.set(self.tr("后台服务已就绪") + "   " + summary)
+                    if self.close_on_ready.get() and not self.busy.difference({"monitor", "update"}):
+                        self.after_idle(self.close_center)
+
+                self.submit("background", lambda: backend.start_background(env), ready,
+                            self.tr("正在后台加载模型…"))
+                return
             child = backend.start_console(env)
             self.children_running.append((child, mode))
             self.status.set(self.tr("已打开独立终端，加载进度和错误信息会在终端中显示。"))

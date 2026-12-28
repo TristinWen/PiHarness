@@ -38,6 +38,25 @@ class ServerTests(unittest.TestCase):
                 patch.object(server, "check_listener", return_value=True):
             self.assertEqual(server.start_selected_server(self.model, None), 8192)
 
+    def test_background_sleeps_without_starting_a_client(self):
+        with patch.dict("os.environ", PIHARNESS_MODE="7", PIHARNESS_IDLE_SECONDS="600", LLAMA_ARG_CACHE_RAM="0"), \
+                patch.object(server, "active_state", return_value=(self.model, (False, 8192))), \
+                patch.object(server, "check_listener", return_value=True):
+            server.start_selected_server(self.model, None)
+            command = server.subprocess.Popen.call_args.args[0]
+            self.assertEqual(command[command.index("--sleep-idle-seconds")+1], "600")
+            self.assertEqual(server.subprocess.Popen.call_args.kwargs["env"]["LLAMA_ARG_CACHE_RAM"], "0")
+            self.assertEqual(server.subprocess.Popen.call_args.kwargs["creationflags"], server.platform.CREATE_NO_WINDOW)
+            state = server.read_settings(self.folder / "listener.json")
+            self.assertEqual(server.planning.InferencePolicy.saved(state).idle_seconds, 600)
+
+    def test_background_never_replaces_a_different_listener(self):
+        with patch.dict("os.environ", PIHARNESS_MODE="6"), patch.object(server, "healthy", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "Another configuration"):
+                server.start_selected_server(self.model, None)
+            server.stop_owned_server.assert_not_called()
+            server.subprocess.Popen.assert_not_called()
+
     def test_no_retry_on_corrupt_model(self):
         self.process.poll.return_value = 1
         with self.assertRaisesRegex(RuntimeError, "Model load failed"):

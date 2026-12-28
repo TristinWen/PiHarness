@@ -52,6 +52,17 @@ def start_console(env):
                             cwd=config.ROOT, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
 
 
+def start_background(env):
+    python = Path(sys.executable).with_name("python.exe")
+    command = [str(python), str(config.ROOT / "scripts/launch_background.py")]
+    result = subprocess.run(command, cwd=config.ROOT, env=dict(env, PYTHONIOENCODING="utf-8"),
+                            stdin=subprocess.DEVNULL, capture_output=True, encoding="utf8",
+                            errors="replace", creationflags=config.CREATE_NO_WINDOW)
+    if result.returncode:
+        raise RuntimeError((result.stderr or result.stdout).strip()[-800:] or "Background startup failed")
+    return result.stdout.strip().splitlines()[-1]
+
+
 def service(port, stop=False):
     if port not in PORTS or not runtime.port_open(port):
         raise RuntimeError("端口未监听，请刷新状态")

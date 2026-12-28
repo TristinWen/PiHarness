@@ -76,7 +76,7 @@ class ServicesPage:
             return
         try:
             prefs = maintenance.restore(Path(path), dict(self.prefs, profile=self.profile_id(),
-                                                         context=self.ctx.get().strip(), mode=self.mode.get()))
+                                                         context=self.ctx.get().strip(), mode=MODES[self.launch_modes[self.mode.current()]][0]))
             if self.current_model:
                 prefs["model"] = str(self.current_model)
                 prefs["vision"] = str(self.selected_path(self.vision, self.projector_paths) or "")

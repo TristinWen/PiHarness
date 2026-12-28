@@ -157,6 +157,38 @@ class DesktopTests(unittest.TestCase):
         app.ctx.delete(0, "end")
         self.assertNotIn("32K", app.banner.itemcget(app.banner.caption, "text"))
 
+    def test_background_modes_keep_their_identity_after_language_change(self):
+        from piharness import desktop
+        backend.save({"mode": "System tray", "language": "zh", "context": "8192"})
+        try:
+            app = desktop.Center(False)
+        except desktop.tk.TclError as exc:
+            if "display" in str(exc):
+                self.skipTest(str(exc))
+            raise
+        self.addCleanup(app.destroy)
+        app.withdraw()
+        app.update()
+        self.assertEqual(app.mode.get(), "系统托盘")
+        app.toggle_language()
+        self.assertEqual(app.mode.get(), "System tray")
+        app.close_on_ready.set(False)
+        with patch.object(app, "submit", side_effect=lambda key, work, done, notice: done(work())), \
+                patch.object(backend, "start_background", return_value="localhost") as start, \
+                patch.object(backend, "start_console") as console:
+            app.launch(False)
+            env = start.call_args.args[0]
+            self.assertEqual(env["PIHARNESS_MODE"], "7")
+            self.assertEqual(env["PIHARNESS_IDLE_SECONDS"], "600")
+            app.mode.set("Background API")
+            app.sleep_idle.set(False)
+            app.launch(False)
+            env = start.call_args.args[0]
+            self.assertEqual(env["PIHARNESS_MODE"], "6")
+            self.assertEqual(env["PIHARNESS_IDLE_SECONDS"], "0")
+            self.assertEqual(backend.settings()["mode"], "Background API")
+            console.assert_not_called()
+
     def test_settings_and_workspaces(self):
         backend.save({"workspace": str(self.folder)})
         self.assertEqual(backend.settings()["workspace"], str(self.folder))

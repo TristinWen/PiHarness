@@ -14,6 +14,8 @@ MODES = {
     "3": ("Llama CLI", "launch_llama_cli_chat.py"),
     "4": ("Llama Web", "launch_llama_ui_chat.py"),
     "5": ("Benchmark", None),
+    "6": ("Background API", "launch_background.py"),
+    "7": ("System tray", "launch_background.py"),
 }
 
 
