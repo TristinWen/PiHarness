@@ -11,12 +11,12 @@ import urllib.request
 from . import hardware, models, planning, services as server
 from . import api as platform
 from .config import write_json
-from .planning import planned_context, profile_path
+from .planning import profile_path
 
 
 def sample(model, prompt, limit=64):
     loaded = time.monotonic()
-    payload = {"model": platform.model_id(model), "max_tokens": limit, "temperature": 0, "stream": True,
+    payload = {"model": models.model_id(model), "max_tokens": limit, "temperature": 0, "stream": True,
                "messages": [{"role": "user", "content": prompt}]}
     request = urllib.request.Request(server.API_URL, json.dumps(payload).encode(), {"Content-Type": "application/json"})
     first = None

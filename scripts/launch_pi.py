@@ -117,6 +117,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     if isinstance(old_entries, list) and old_entries and isinstance(old_entries[0], dict):
         old_limit = old_entries[0].get("maxTokens")
     selected_model_id = platform.model_id(model)
+    max_tokens = platform.recommended_max_tokens(model, context_window)
     sampling_params = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
     models = {
         "providers": {
@@ -146,7 +147,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
                     "samplingParams": sampling_params,
                     "input": ["text", "image"] if projector else ["text"],
                     "contextWindow": context_window,
-                    "maxTokens": platform.recommended_max_tokens(model, context_window),
+                    "maxTokens": max_tokens,
                     "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
                 }],
             }
@@ -154,7 +155,6 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     }
     if platform.is_bonsai_27b(model):
         sampling_params.update(temperature=0.7, top_p=0.8, presence_penalty=1.5, repeat_penalty=1.0)
-    max_tokens = platform.recommended_max_tokens(model, context_window)
     reserve_tokens = min(context_window // 2, max(4096, max_tokens + 2048))
     keep_recent_tokens = min(4096, max(1, (context_window - reserve_tokens) // 2))
     settings = {
@@ -290,14 +290,9 @@ def main() -> None:
     raise SystemExit(run_cli(data, "piharness", platform.model_id(model)))
 
 
-def run_cli(data: Path, provider: str, model_id: str) -> int:
-    pi = platform.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
+def pi_environment(data: Path):
+    """Use the same portable Node, Pi and workspace for CLI and Web."""
     env = os.environ.copy()
-    if provider == "openai":
-        if env.pop("PIHARNESS_OPENAI_ENV", None) != "1":
-            env.pop("OPENAI_API_KEY", None)
-        for key in ("OPENAI_BASE_URL", "PIHARNESS_MODE"):
-            env.pop(key, None)
     env["PI_CODING_AGENT_DIR"] = str(data)
     env["PIHARNESS_ROOT"] = str(platform.pi_workspace())
     node_runtime = platform.find_node_runtime()
@@ -305,7 +300,19 @@ def run_cli(data: Path, provider: str, model_id: str) -> int:
         raise RuntimeError("A complete portable Node.js runtime is required. Run install_pi.bat to repair it.")
     node, _ = node_runtime
     path_key = next((key for key in env if key.lower() == "path"), "PATH")
-    env[path_key] = os.pathsep.join([str(node.parent), str(pi.parent), env.get(path_key, "")])
+    pi_bin = platform.PI_DIR / "node_modules" / ".bin"
+    env[path_key] = os.pathsep.join([str(node.parent), str(pi_bin), env.get(path_key, "")])
+    return env, node, pi_bin
+
+
+def run_cli(data: Path, provider: str, model_id: str) -> int:
+    env, node, pi_bin = pi_environment(data)
+    pi = pi_bin / "pi.cmd"
+    if provider == "openai":
+        if env.pop("PIHARNESS_OPENAI_ENV", None) != "1":
+            env.pop("OPENAI_API_KEY", None)
+        for key in ("OPENAI_BASE_URL", "PIHARNESS_MODE"):
+            env.pop(key, None)
     print(f"[OK] Pi Agent: {pi}")
     print(f"[OK] Node.js: {node}")
     print("Project handoff · /handoff save [next step] | /handoff show | /handoff resume | /handoff clear")
@@ -314,15 +321,9 @@ def run_cli(data: Path, provider: str, model_id: str) -> int:
         args.append("--no-session")
         print("[OK] Temporary Pi session. Chat history will not be saved.")
     return subprocess.call(platform.native_command(args),
-                           cwd=platform.pi_workspace(), env=env)
+                           cwd=Path(env["PIHARNESS_ROOT"]), env=env)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (KeyboardInterrupt, EOFError):
-        print("\nCancelled.")
-        raise SystemExit(1)
-    except Exception as error:
-        print(f"\n[ERROR] {error}")
-        raise SystemExit(1)
+    from piharness.launcher import run_entrypoint
+    run_entrypoint(main)

@@ -208,5 +208,3 @@ export function permissionGate(file?: string) {
     status(ctx);
   } };
 }
-
-export const confirmRisk = permissionGate().check;

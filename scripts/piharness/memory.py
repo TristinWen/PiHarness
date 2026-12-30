@@ -27,35 +27,51 @@ def kv_bytes(q4_bytes, precision):
 def select_kv(model, projector, context, mode, *, gpu=None):
     if mode != "auto":
         return mode
-    free, total = gpu if gpu is not None else hardware.gpu_memory()
+    gpu = gpu if gpu is not None else hardware.gpu_memory()
     limit = gguf._model_context_limit(model)
+    if not gpu[1] or not limit or limit[1] <= 0:
+        return "q4_0"
+    return automatic_kv(context, gpu, limit, gguf.weight_bytes(model, projector))
+
+
+def automatic_kv(context, gpu, limit, weight_bytes):
+    free, total = gpu
     if total and limit and limit[1] > 0:
-        budget = (free - 768) * 1024**2 - gguf.weight_bytes(model, projector)
+        budget = (free - 768) * 1024**2 - weight_bytes
         if context * kv_bytes(limit[1], "q8_0") <= budget:
             return "q8_0"
     return "q4_0"
 
 
 def _context_cache_budget_mb(model: Path | None = None, projector: Path | None = None) -> int:
-    vram, total = hardware.gpu_memory()
+    gpu = hardware.gpu_memory()
     weights = sum(p.stat().st_size for p in gguf.weight_files(model, projector) if p.is_file()) // 1024**2
+    return cache_budget_mb(gpu, weights)
+
+
+def cache_budget_mb(gpu, weights_mb):
+    vram, total = gpu
     if total:
         # Leave space for compute buffers and the desktop before allocating KV.
-        return max(0, min(8192, vram - weights - 768))
+        return max(0, min(8192, vram - weights_mb - 768))
     ram = hardware.available_system_memory_mb()
     if ram:
-        return max(0, min(2048, (ram - weights - 1024) // 4))
+        return max(0, min(2048, (ram - weights_mb - 1024) // 4))
     return 512
 
 
 def recommended_context_size(model: Path | None = None, projector: Path | None = None) -> int:
-    model_limit = gguf._model_context_limit(model)
+    return context_for_limit(model, gguf._model_context_limit(model),
+                             lambda: _context_cache_budget_mb(model, projector))
+
+
+def context_for_limit(model, model_limit, budget_mb):
     if model_limit:
         context_limit, bytes_per_token = model_limit
         if context_limit <= 4096:
             return context_limit
         if bytes_per_token > 0:
-            cache_budget_bytes = _context_cache_budget_mb(model, projector) * 1024**2
+            cache_budget_bytes = budget_mb() * 1024**2
             estimated_limit = int(cache_budget_bytes / kv_bytes(bytes_per_token, kv_mode()))
             selected = min(context_limit, estimated_limit)
             if selected < 4096:

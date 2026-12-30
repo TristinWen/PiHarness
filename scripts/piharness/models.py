@@ -47,6 +47,17 @@ def ensure_default_models() -> None:
             shutil.move(str(staged), target)
 
 
+def scan_library() -> tuple[list[Path], list[Path]]:
+    """One desktop refresh. Launch still validates the selected files on disk."""
+    mains, projectors = [], []
+    for path in config.MODELS.glob("*.gguf"):
+        is_projector = bool(_PROJECTOR.search(path.stem))
+        if valid_gguf(path, projector=is_projector):
+            (projectors if is_projector else mains).append(path.resolve())
+    mains.sort(key=lambda path: path.name.lower())
+    return mains, projectors
+
+
 def available_models() -> list[Path]:
     """Return launchable main models, excluding vision projector GGUF files."""
     return sorted(
@@ -94,10 +105,13 @@ def choose_gguf(title: str, initial: Path) -> Path | None:
         return Path(entered).expanduser().resolve() if entered else None
 
 
+_PROJECTOR = re.compile(r"(?:^|[-_. ])mmproj(?:[-_. ]|$)", re.IGNORECASE)
+
+
 def _gguf_files(path: Path, *, projector: bool) -> tuple[Path, ...]:
     # Projectors are commonly named either `mmproj-<model>` or
     # `<model>-mmproj-<precision>`. Exclude both forms from the main-model list.
-    is_projector = bool(re.search(r"(?:^|[-_. ])mmproj(?:[-_. ]|$)", path.stem, re.IGNORECASE))
+    is_projector = bool(_PROJECTOR.search(path.stem))
     if is_projector != projector or path.suffix.lower() != ".gguf" or not path.is_file():
         kind = "vision projector" if projector else "GGUF model"
         raise RuntimeError(f"Selected {kind} is missing or invalid: {path}")
@@ -156,8 +170,12 @@ def projector_matches(model: Path, projector: Path) -> bool:
     return len(identity) >= 4 and identity in model_name
 
 
-def matching_projectors(model: Path) -> list[Path]:
-    projectors = [path.resolve() for path in config.MODELS.glob("*.gguf") if valid_gguf(path, projector=True)]
+def matching_projectors(model: Path, *, library=None) -> list[Path]:
+    if library is None:
+        files = list(config.MODELS.glob("*.gguf"))
+        projectors = [p.resolve() for p in files if valid_gguf(p, projector=True)]
+    else:
+        candidates, projectors = library
     direct_matches = sorted(
         (path for path in projectors if projector_matches(model, path)),
         key=lambda path: path.name.lower(),
@@ -169,7 +187,8 @@ def matching_projectors(model: Path) -> list[Path]:
     # Pair by elimination only when exactly one main model and one projector
     # remain unmatched; otherwise guessing could attach an incompatible vision
     # encoder to a model.
-    candidates = available_models()
+    if library is None:
+        candidates = [p.resolve() for p in files if valid_gguf(p, projector=False)]
     selected = model.resolve()
     if candidates.count(selected) != 1:
         return []
@@ -184,14 +203,21 @@ def matching_projectors(model: Path) -> list[Path]:
             if projector_matches(candidate, projector):
                 matched.add(projector)
                 paired = True
-        if not paired and candidate != selected:
-            return []
-        if paired and candidate == selected:
+        # An alias of the selected model must also be unmatched.
+        if candidate == selected:
+            if paired:
+                return []
+        elif not paired:
             return []
     remaining = [path for path in projectors if path not in matched]
     if len(remaining) == 1 and _GENERIC_PROJECTOR.match(remaining[0].stem):
         return remaining
     return []
+
+
+def requires_manual_pair(model: Path, projector: Path) -> bool:
+    """Only ambiguous names require searching the library for a unique pairing."""
+    return not projector_matches(model, projector) and projector not in matching_projectors(model)
 
 
 def validate_weights(model: Path, projector: Path | None) -> None:
@@ -219,8 +245,7 @@ def resolve_models() -> tuple[Path, Path | None]:
     projector_value = os.getenv("PIHARNESS_MMPROJ")
     projector = Path(projector_value).resolve() if projector_value else None
     validate_weights(model, projector)
-    if (projector and os.getenv("PIHARNESS_MANUAL_PAIR") != "1" and not projector_matches(model, projector)
-            and projector not in matching_projectors(model)):
+    if projector and os.getenv("PIHARNESS_MANUAL_PAIR") != "1" and requires_manual_pair(model, projector):
         raise RuntimeError(f"Vision projector does not match selected model: {projector}")
     return model, projector
 
@@ -228,11 +253,15 @@ def resolve_models() -> tuple[Path, Path | None]:
 def inspect_model(model, projector=None):
     from . import memory, hardware
     meta = gguf.gguf_context_metadata(model) or {}
-    limit = gguf._model_context_limit(model)
-    ctx = memory.recommended_context_size(model, projector)
-    size = gguf.weight_bytes(model, projector) / 1024**2
-    free, total = hardware.gpu_memory()
-    precision = memory.select_kv(model, projector, ctx, memory.kv_mode(), gpu=(free, total))
+    limit = gguf.context_limit_from_metadata(meta)
+    weights = gguf.weight_bytes(model, projector)
+    size = weights / 1024**2
+    gpu = hardware.gpu_memory()
+    free, total = gpu
+    ctx = memory.context_for_limit(model, limit, lambda: memory.cache_budget_mb(gpu, weights // 1024**2))
+    precision = memory.kv_mode()
+    if precision == "auto":
+        precision = memory.automatic_kv(ctx, gpu, limit, weights)
     kv = memory.kv_bytes(limit[1], precision) if limit else 0
     estimate = round(size + 768 + kv * ctx / 1024**2) if kv else None
     quant = re.search(r"(?i)(?:^|[-.])((?:I|PT)?Q\d[\w]*|BF16|F16|F32)(?:[-.]|$)", model.stem)

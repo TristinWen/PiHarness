@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import api, benchmark, planning
+from . import api, config, models, planning, runtime
 from .config import ROOT
 
 MODES = {
@@ -17,6 +17,19 @@ MODES = {
     "6": ("Background API", "launch_background.py"),
     "7": ("System tray", "launch_background.py"),
 }
+
+
+def run_entrypoint(main, *, pause_on_error: bool = False) -> None:
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        print("\nCancelled.")
+        raise SystemExit(1)
+    except Exception as error:
+        print(f"\n[ERROR] {error}")
+        if pause_on_error:
+            input("Press Enter to close...")
+        raise SystemExit(1)
 
 
 def run_installer(script_name: str) -> None:
@@ -33,11 +46,11 @@ def run_installer(script_name: str) -> None:
 def ensure_runtime(mode: str) -> None:
     if mode not in {"1", "2"}:
         return
-    pi_command = api.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
-    node_ready = api.find_node_runtime() is not None
+    pi_command = config.PI_DIR / "node_modules" / ".bin" / "pi.cmd"
+    node_ready = runtime.find_node_runtime() is not None
     if not node_ready or not pi_command.is_file():
         run_installer("install_pi.ps1")
-    if mode == "2" and api.find_pi_web_command() is None:
+    if mode == "2" and runtime.find_pi_web_command() is None:
         run_installer("install_pi_web.ps1")
 
 
@@ -50,11 +63,11 @@ class LaunchPlan:
     def environment(self) -> dict[str, str]:
         if self.mode not in MODES:
             raise ValueError("Invalid launch mode")
-        if not api.valid_gguf(self.model, projector=False):
+        if not models.valid_gguf(self.model, projector=False):
             raise ValueError(f"Invalid model: {self.model}")
-        if self.projector and not api.valid_gguf(self.projector, projector=True):
+        if self.projector and not models.valid_gguf(self.projector, projector=True):
             raise ValueError(f"Invalid projector: {self.projector}")
-        manual = self.projector and self.projector not in api.matching_projectors(self.model)
+        manual = self.projector and models.requires_manual_pair(self.model, self.projector)
         return dict(os.environ, PIHARNESS_MODEL=str(self.model.resolve()),
                     PIHARNESS_MMPROJ=str(self.projector.resolve()) if self.projector else "",
                     PIHARNESS_VISION="1" if self.projector else "0", PIHARNESS_MANUAL_PAIR="1" if manual else "0",
@@ -64,6 +77,7 @@ class LaunchPlan:
         env = self.environment()
         label, entry = MODES[self.mode]
         if entry is None:
+            from . import benchmark
             benchmark.run(self.model, self.projector)
             return 0
         ensure_runtime(self.mode)

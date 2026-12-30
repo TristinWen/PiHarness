@@ -4,7 +4,9 @@ import { mkdtempSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { confirmRisk, permissionGate } from "../pi-extensions/permissions.ts";
+import { permissionGate } from "../pi-extensions/permissions.ts";
+
+const confirmRisk = permissionGate().check;
 
 function fixture(t, choice) {
   const base = mkdtempSync(path.join(tmpdir(), "ph-modes-"));

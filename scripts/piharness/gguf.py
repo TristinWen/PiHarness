@@ -214,7 +214,10 @@ def _cached_gguf_context_metadata(path: str, _size: int, _mtime_ns: int) -> _Met
 def _model_context_limit(model: Path | None) -> tuple[int, float] | None:
     if not model:
         return None
-    metadata = gguf_context_metadata(model)
+    return context_limit_from_metadata(gguf_context_metadata(model))
+
+
+def context_limit_from_metadata(metadata: _Metadata | None) -> tuple[int, float] | None:
     if not metadata:
         return None
     architecture = metadata.get("general.architecture")

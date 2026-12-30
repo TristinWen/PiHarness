@@ -84,38 +84,30 @@ def stop_existing_pi_web() -> None:
 
 
 def start_web(data: Path, *, open_browser: bool) -> None:
-    env = os.environ.copy()
-    env["PI_CODING_AGENT_DIR"] = str(data)
-    env["PIHARNESS_ROOT"] = str(platform.pi_workspace())
+    env, _, _ = launch_pi.pi_environment(data)
     env["PI_WEB_NO_OPEN"] = "1"
     # Keep long-running coding sessions alive; PiHarness owns the local server lifecycle.
     env["PI_WEB_IDLE_TIMEOUT_MS"] = "0"
     pin_pi_web_workspace()
-    runtime = platform.find_node_runtime()
-    if not runtime:
-        raise RuntimeError("Portable Node.js is incomplete. Run install_pi.bat first.")
-    node, _ = runtime
-    path_key = next((key for key in env if key.lower() == "path"), "PATH")
-    # Expose the portable Node runtime and local Pi command to the web process.
-    pi_bin = ROOT / ".local" / "pi" / "node_modules" / ".bin"
-    env[path_key] = os.pathsep.join([str(node.parent), str(pi_bin), env.get(path_key, "")])
-
     # Never reuse a server started with stale environment variables from a renamed folder.
     stop_existing_pi_web()
-    if not ready():
+    if not platform.port_open(platform.PI_WEB_PORT) or not ready():
         executable = platform.find_pi_web_command()
         if not executable:
             raise RuntimeError(f"Pi Web is not installed. Run {ROOT / 'install_pi_web.bat'} once.")
         platform.LOGS.mkdir(parents=True, exist_ok=True)
-        log = (platform.LOGS / "pi-web.log").open("a", encoding="utf-8", errors="replace")
-        subprocess.Popen(platform.native_command([executable, "--no-open"]), cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
-                         creationflags=platform.CREATE_NO_WINDOW)
-        for _ in range(60):
-            if ready():
-                break
-            time.sleep(1)
-        else:
-            raise RuntimeError(f"Pi Web did not become ready. See {platform.LOGS / 'pi-web.log'}")
+        log_path = platform.LOGS / "pi-web.log"
+        with log_path.open("a", encoding="utf-8", errors="replace") as log:
+            subprocess.Popen(platform.native_command([executable, "--no-open"]), cwd=ROOT, env=env,
+                             stdout=log, stderr=subprocess.STDOUT, creationflags=platform.CREATE_NO_WINDOW)
+        deadline = time.monotonic() + 60
+        delay = 0.1
+        while not (platform.port_open(platform.PI_WEB_PORT) and ready()):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"Pi Web did not become ready. See {log_path}")
+            time.sleep(min(delay, remaining))
+            delay = min(1, delay * 2)
     print(f"[OK] Pi Web: {URL}")
     if open_browser:
         webbrowser.open(URL)
@@ -141,11 +133,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (KeyboardInterrupt, EOFError):
-        print("\nCancelled.")
-        raise SystemExit(1)
-    except Exception as error:
-        print(f"\n[ERROR] {error}")
-        raise SystemExit(1)
+    from piharness.launcher import run_entrypoint
+    run_entrypoint(main)

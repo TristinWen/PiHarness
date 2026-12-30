@@ -194,7 +194,9 @@ class LaunchPage:
         pinned = self.prefs.get("default_model", "")
         last = self.prefs.get("model", "")
         self.current_model = None
-        self.models = models.available_models()
+        self.library_files = models.scan_library()
+        # Browsed and pinned paths are not part of automatic projector pairing.
+        self.models = self.library_files[0].copy()
         for item in (previous, pinned, last):
             if item and Path(item) not in self.models and models.valid_gguf(Path(item), projector=False):
                 self.models.append(Path(item))
@@ -259,7 +261,7 @@ class LaunchPage:
             btn.master.configure(bg=TEAL if selected else LINE)
             btn.configure(text=("✓   " if selected else "") + display_name(self.models[i]),
                           bg="#e3f6f1" if selected else WHITE, fg=TEAL if selected else INK)
-        self.projector_paths = [None] + (models.matching_projectors(model) if model else [])
+        self.projector_paths = [None] + (models.matching_projectors(model, library=self.library_files) if model else [])
         vision = None
         if model:
             key = str(model)

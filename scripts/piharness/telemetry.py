@@ -40,13 +40,13 @@ def slot_usage():
 
 
 def server_stats(active):
+    if not active:
+        return ""
     try:
         with (config.LOGS / "llama-server.log").open("rb") as stream:
             stream.seek(max(0, os.fstat(stream.fileno()).st_size - 32768))
             log = stream.read().decode(errors="ignore")
     except OSError:
-        return ""
-    if not active:
         return ""
     speed = re.findall(r"(?<!prompt )eval time\s*=.*?([\d.]+) tokens per second", log)
     prompt = re.findall(r"prompt eval time\s*=\s*([\d.]+) ms", log)

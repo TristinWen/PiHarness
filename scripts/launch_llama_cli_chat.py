@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import subprocess
 
-from piharness import api as platform, hardware, memory, planning
+from piharness import hardware, memory, planning
 from piharness.config import ROOT
 from piharness.runtime import llama_executable, speculative_args
 from piharness.services import selected_models
@@ -11,7 +11,7 @@ from piharness.services import selected_models
 def main() -> int:
     model, projector = selected_models()
     executable = llama_executable("llama-cli.exe")
-    ctx = platform.context_size(model, projector)
+    ctx = memory.context_size(model, projector)
     policy = planning.InferencePolicy.current()
     gpu = hardware.gpu_memory()
     precision = memory.select_kv(model, projector, ctx, policy.kv, gpu=gpu)
@@ -20,12 +20,12 @@ def main() -> int:
         str(executable),
         "--model", str(model),
         "--ctx-size", str(ctx),
-        *platform.llama_memory_args(precision=precision),
+        *memory.llama_memory_args(precision=precision),
         *policy.microbatch_args(headroom),
         *speculative_args(executable, policy.speculative),
         "--jinja",
         "--color", "on",
-        *platform.llama_model_args(model),
+        *memory.llama_model_args(model),
     ]
     if projector:
         command.extend(["--mmproj", str(projector)])

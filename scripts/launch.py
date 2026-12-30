@@ -4,12 +4,12 @@ import os
 import sys
 from pathlib import Path
 
-from piharness import api
-from piharness.launcher import LaunchPlan, MODES
-from piharness.models import launch_default
-
-
-available_models = api.available_models
+from piharness import config, runtime
+from piharness.launcher import LaunchPlan, MODES, run_entrypoint
+from piharness.models import (
+    available_models, choose_gguf, ensure_default_models, launch_default,
+    matching_projectors, resolve_models, valid_gguf,
+)
 
 
 def choose_model(default: Path | None = None) -> Path:
@@ -27,15 +27,12 @@ def choose_model(default: Path | None = None) -> Path:
         if choice.isdigit() and 1 <= int(choice) <= len(models):
             return models[int(choice) - 1]
         if choice == str(len(models) + 1):
-            selected = api.choose_gguf("Select a GGUF model", api.MODELS)
-            if api.valid_gguf(selected, projector=False):
+            selected = choose_gguf("Select a GGUF model", config.MODELS)
+            if valid_gguf(selected, projector=False):
                 return selected
             print("No valid model selected.")
             continue
         print("Invalid selection. Try again.")
-
-
-matching_projectors = api.matching_projectors
 
 
 def choose_projector(model: Path) -> Path | None:
@@ -51,10 +48,10 @@ def choose_projector(model: Path) -> Path | None:
         if choice == "1":
             return None
         if choice == str(browse):
-            selected = api.choose_gguf("Select a compatible mmproj GGUF", model.parent)
+            selected = choose_gguf("Select a compatible mmproj GGUF", model.parent)
             if selected is None:
                 continue
-            if api.valid_gguf(selected, projector=True):
+            if valid_gguf(selected, projector=True):
                 return selected
             print("Expected a GGUF with an mmproj filename marker.")
         elif choice.isdecimal() and 2 <= int(choice) < browse:
@@ -73,11 +70,11 @@ def main() -> None:
             if status:
                 input("Press Enter to close...")
             raise SystemExit(status)
-        model, projector = api.resolve_models()
+        model, projector = resolve_models()
         mode = os.environ["PIHARNESS_MODE"]
     elif not sys.argv[1:]:
-        api.print_manual_layout()
-        api.ensure_default_models()
+        runtime.print_manual_layout()
+        ensure_default_models()
         default, context = launch_default()
         model = choose_model(default)
         if model == default and context and not (os.getenv("CTX_SIZE") or os.getenv("PIHARNESS_PROFILE")):
@@ -97,13 +94,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (KeyboardInterrupt, EOFError):
-        print("\nCancelled.")
-        raise SystemExit(1)
-    except Exception as error:
-        print(f"\n[ERROR] {error}")
-        if "--configured" in sys.argv:
-            input("Press Enter to close...")
-        raise SystemExit(1)
+    run_entrypoint(main, pause_on_error="--configured" in sys.argv)

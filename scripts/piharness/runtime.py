@@ -10,8 +10,6 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.request
-import zipfile
 
 from . import config, listener
 
@@ -52,8 +50,9 @@ def port_open(port: int) -> bool:
 
 
 def wait_http(url: str, seconds: int = 180, accepted: tuple[int, ...] = (200,)) -> None:
-    deadline = time.time() + seconds
-    while time.time() < deadline:
+    import urllib.request
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(url, timeout=3) as response:
                 if response.status in accepted:
@@ -77,12 +76,15 @@ def print_manual_layout() -> None:
         (config.DOWNLOADS, "compatible legacy cache location"),
     ]
     for folder, purpose in locations:
-        files = sorted(
-            path for path in folder.glob("*")
-            if path.is_file() and not path.name.startswith(".") and path.suffix.lower() != ".md"
-        )
-        folders = sorted(path.name + "/" for path in folder.iterdir() if path.is_dir()) if folder.is_dir() else []
-        state = ", ".join([*(f"{path.name} ({path.stat().st_size / 1024**2:.1f} MiB)" for path in files), *folders]) or "empty"
+        files, folders = [], []
+        if folder.is_dir():
+            with os.scandir(folder) as entries:
+                for item in entries:
+                    if item.is_dir():
+                        folders.append(item.name + "/")
+                    elif not item.name.startswith(".") and not item.name.lower().endswith(".md") and item.is_file():
+                        files.append(f"{item.name} ({item.stat().st_size / 1024**2:.1f} MiB)")
+        state = ", ".join(sorted(files, key=str.casefold) + sorted(folders)) or "empty"
         print(f"  {folder}\\\n    purpose: {purpose}\n    found:   {state}")
     installed_llama = config.PRISM_LLAMA_DIR / "llama-server.exe"
     print("Installed runtimes:")
@@ -96,6 +98,7 @@ def print_manual_layout() -> None:
 
 
 def download(url: str, target: Path) -> None:
+    import urllib.request
     target.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {url}\n       -> {target}")
     partial = target.with_suffix(target.suffix + ".part")
@@ -140,6 +143,7 @@ def download(url: str, target: Path) -> None:
 
 
 def safe_extract(archive: Path, destination: Path) -> None:
+    import zipfile
     destination.mkdir(parents=True, exist_ok=True)
     root = destination.resolve()
     with zipfile.ZipFile(archive) as package:
@@ -151,10 +155,13 @@ def safe_extract(archive: Path, destination: Path) -> None:
 
 
 def valid_zip(path: Path, required_name: str | None = None) -> bool:
+    import zipfile
     try:
         with zipfile.ZipFile(path) as package:
-            names = [Path(name).name.lower() for name in package.namelist()]
-        return not required_name or required_name.lower() in names
+            if not required_name:
+                return True
+            wanted = required_name.lower()
+            return any(Path(item.filename).name.lower() == wanted for item in package.infolist())
     except (OSError, zipfile.BadZipFile):
         return False
 

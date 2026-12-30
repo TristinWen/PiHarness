@@ -79,21 +79,21 @@ def gpu_memory():
     return gpu_sample(sensors=False)[0]
 
 
+class _MemoryStatus(ctypes.Structure):
+    _fields_ = [
+        ("length", ctypes.c_ulong), ("memory_load", ctypes.c_ulong),
+        ("total_physical", ctypes.c_ulonglong), ("available_physical", ctypes.c_ulonglong),
+        ("total_page_file", ctypes.c_ulonglong), ("available_page_file", ctypes.c_ulonglong),
+        ("total_virtual", ctypes.c_ulonglong), ("available_virtual", ctypes.c_ulonglong),
+        ("available_extended_virtual", ctypes.c_ulonglong),
+    ]
+
+
 def system_memory() -> tuple[int, int]:
     """Return available and total physical memory in MiB."""
     if os.name != "nt":
         return 0, 0
-
-    class MemoryStatus(ctypes.Structure):
-        _fields_ = [
-            ("length", ctypes.c_ulong), ("memory_load", ctypes.c_ulong),
-            ("total_physical", ctypes.c_ulonglong), ("available_physical", ctypes.c_ulonglong),
-            ("total_page_file", ctypes.c_ulonglong), ("available_page_file", ctypes.c_ulonglong),
-            ("total_virtual", ctypes.c_ulonglong), ("available_virtual", ctypes.c_ulonglong),
-            ("available_extended_virtual", ctypes.c_ulonglong),
-        ]
-
-    status = MemoryStatus()
+    status = _MemoryStatus()
     status.length = ctypes.sizeof(status)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
         return 0, 0

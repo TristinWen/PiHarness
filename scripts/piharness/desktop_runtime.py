@@ -24,16 +24,27 @@ def save(data):
     config.write_settings(PREFERENCES, data)
 
 
+def _server_snapshot():
+    if not runtime.port_open(config.LLAMA_PORT):
+        return False, None, None, ""
+    model, active = services.active_state()
+    return True, model, active, telemetry.server_stats(active)
+
+
 def snapshot():
     with ThreadPoolExecutor(max_workers=4) as pool:
         gpu = pool.submit(hardware.gpu_sample)
-        ports = dict(zip(PORTS, pool.map(runtime.port_open, PORTS)))
-        model, active = services.active_state() if ports[config.LLAMA_PORT] else (None, None)
-        memory, sensors = gpu.result()
+        # Chain the model and slot probes without waiting for unrelated web ports.
+        server = pool.submit(_server_snapshot)
+        web = {port: pool.submit(runtime.port_open, port) for port in PORTS if port != config.LLAMA_PORT}
         status = config.read_settings(config.LOGS / "status.json")
         if time.time() - status.get("time", 0) > 305:
             status = {}
-        return {"status": status, "cpu": telemetry.cpu(), "sensors": sensors, "stats": telemetry.server_stats(active),
+        online, model, active, stats = server.result()
+        ports = {config.LLAMA_PORT: online}
+        ports.update((port, task.result()) for port, task in web.items())
+        memory, sensors = gpu.result()
+        return {"status": status, "cpu": telemetry.cpu(), "sensors": sensors, "stats": stats,
                 "ports": ports, "model": model, "active": active,
                 "gpu": memory, "ram": hardware.system_memory()}
 
