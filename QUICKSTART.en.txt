@@ -12,6 +12,7 @@ PiHarness   |   Quick start for Windows x64
    Click Set default to pin a model. You can launch other models without changing this default.
    Choose your model and interface, then click Start session.
 6. For a terminal menu, run start.bat. The first Pi launch may download dependencies.
+   To continue a Pi Web chat in Pi CLI, close the chat in Web, open the same workspace and enter /resume. PiHarness stores Pi chats in .local/sessions/.
    Llama CLI runs without Pi. Run diagnose.bat to check the installation.
 7. Import this guide on the Knowledge page. Search works without a model.
    For Ask library, first start Pi Agent or Llama Web. Verify the cited passages.

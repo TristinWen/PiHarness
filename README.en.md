@@ -274,11 +274,17 @@ See the [changelog](CHANGELOG.md) and [contribution guide](CONTRIBUTING.md).
 
 | Location | Contents |
 | --- | --- |
-| `.local/pi-data-bonsai/` | Default workspace settings, Pi sessions and `knowledge.sqlite3` |
-| `.local/workspaces/<id>/` | Separate Pi data and index for each workspace path |
+| `.local/sessions/` | Active Pi sessions, one JSONL file per conversation, across workspaces |
+| `.local/session-archive/` | Archived Pi sessions |
+| `.local/pi-data-bonsai/` | Default workspace settings and `knowledge.sqlite3` |
+| `.local/workspaces/<id>/` | Settings and index for each other workspace |
 | `.local/desktop.json` | Interface language and recent launch settings |
 | `.local/profiles/` | Benchmarks by model, projector and runtime |
 | `.local/logs/` | Runtime logs |
+
+**Resume a Pi conversation.** To continue a Pi Web chat in Pi CLI, close the chat in Web, open the same workspace and enter /resume. PiHarness stores Pi chats in .local/sessions/. To switch back, close the CLI session and select it in Pi Web. Avoid writing to one session from two clients. Local and OpenAI modes keep separate credentials and model settings. Continuing with OpenAI can send earlier messages and tool output to the cloud. Temporary sessions and Llama Web chats are not part of this store.
+
+**Upgrading an existing installation.** The launcher does not migrate old files automatically. Close Pi and back up your history. Check the workspace data directory’s `sessions/` and `openai/sessions/` subfolders, including nested directories. Copy missing `.jsonl` files and matching `.pin` markers directly into `.local/sessions/`, not into subfolders. Skip links to the new store and never overwrite a name conflict. Verify with `/resume` in the original workspace before removing any originals.
 
 Use Pi’s `document_read` tool for a file at a known path and `knowledge_search` to find passages across imported documents. The extension also checks for repeated tool failures and limits the size of individual edits.
 
@@ -305,7 +311,7 @@ Recall matches a literal keyword in compacted user and assistant text on this br
 
 Each workspace can store 12 notes of up to 300 characters in `.local/project-memory/`. Notes that do not fit the remaining context are skipped. Notes older than 90 days stay visible but need a new `set` before automatic reuse. Temporary sessions and cloud models skip project memory. Clearing chat history leaves notes intact. Keep credentials out of notes.
 
-Regular startup leaves history intact. This command previews sessions older than 30 days in the default sessions folder.
+Regular startup leaves history intact. Unlike the workspace-scoped desktop manager, this script operates **across all workspaces**. By default it only previews unpinned sessions in `.local/sessions/` last modified more than 30 days ago.
 
 ```powershell
 py -3.11 scripts/clean_sessions_auto.py

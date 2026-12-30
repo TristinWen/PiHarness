@@ -274,11 +274,17 @@ Get-Content -LiteralPath "$zip.sha256"
 
 | 位置 | 内容 |
 | --- | --- |
-| `.local/pi-data-bonsai/` | 默认工作区的 Pi 配置、会话和 `knowledge.sqlite3` |
-| `.local/workspaces/<id>/` | 按工作区路径隔离的 Pi 数据和索引 |
+| `.local/sessions/` | 所有工作区共用的 Pi 会话目录，每个会话一个 JSONL 文件 |
+| `.local/session-archive/` | 已归档的 Pi 会话 |
+| `.local/pi-data-bonsai/` | 默认工作区的 Pi 配置和 `knowledge.sqlite3` |
+| `.local/workspaces/<id>/` | 其他工作区各自的配置和索引 |
 | `.local/desktop.json` | 界面语言及最近的启动设置 |
 | `.local/profiles/` | 按模型、投影和运行时保存的测速档案 |
 | `.local/logs/` | 运行日志 |
+
+**跨端继续会话。** 要在 Pi CLI 接着聊，先关闭 Pi Web 中的会话，再在同一工作区启动 CLI，输入 /resume。Pi 会话保存在 .local/sessions/。 从 CLI 切回 Web 时，先退出 CLI 会话，再从 Web 历史列表选择它。不要两端同时写入。两种模式的模型配置和凭据仍然独立；切换到 OpenAI 继续对话时，历史消息和工具输出可能发送到云端。临时会话和 Llama Web 聊天不在此目录中。
+
+**从旧版升级。** 启动脚本不会自动迁移旧文件。先关闭 Pi 并备份历史，再检查工作区数据目录下的 `sessions/`、`openai/sessions/` 及其子目录。把缺少的 `.jsonl` 和对应的 `.pin` 文件直接复制到 `.local/sessions/`，不要保留子目录。跳过已指向新目录的链接，遇到重名不要覆盖。在原工作区用 `/resume` 确认能恢复后再处理旧文件。
 
 Pi 的 `document_read` 工具可直接读取指定路径的文件，`knowledge_search` 则跨已导入的文档搜索。扩展还会检查重复失败的工具调用，并限制单次编辑大小。
 
@@ -305,7 +311,7 @@ PiHarness 在本地合并当前分支的检查点，优先保留用户要求和�
 
 每个工作区最多 12 条，每条最多 300 个字符，保存在 `.local/project-memory/`。上下文紧张时会跳过放不下的条目。超过 90 天的记录仍可查看，用同名 `set` 更新后才会再次自动载入。临时会话和云端模型不会加载这些记录。清除聊天历史不会清除项目记忆，请勿保存密钥。
 
-常规启动不会清理历史。以下命令只预览默认会话目录中超过 30 天的文件。
+常规启动不会清理历史。控制中心只管理当前工作区，以下脚本则作用于**所有工作区**。默认仅预览 `.local/sessions/` 中超过 30 天未修改且未收藏的会话。
 
 ```powershell
 py -3.11 scripts/clean_sessions_auto.py

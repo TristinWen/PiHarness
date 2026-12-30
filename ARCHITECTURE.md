@@ -30,6 +30,12 @@ Keep installation state, configuration, indexes and logs under the ignored `.loc
 The deployment command remains `restore.py`. The old benchmark and llama chat helper files remain compatibility entry points. To add a run mode, register its label and entry script in `launcher.MODES`, add any installation checks in `ensure_runtime`, and exercise the shared dispatch tests.
 
 
+## Pi session storage
+
+`scripts/launch_pi.py` sets `PI_CODING_AGENT_SESSION_DIR` and the Pi `sessionDir` setting to `.local/sessions/`. Keep this flat directory separate from `PI_CODING_AGENT_DIR`, which selects workspace and provider settings and credentials. Pi Web receives the same launch environment through `pi_environment()`. The launcher does not create compatibility links or migrate legacy files.
+
+The desktop manager filters listing and deletion by the JSONL header’s `cwd`, not by a directory name. Archives live in `.local/session-archive/`. The standalone cleanup script works across workspaces and skips pinned files when archiving.
+
 ## Local agent integration
 
 Pi 1.12 owns MCP, deferred tool discovery, codemode and self-update checks. PiHarness supplies the portable update command. Installation stages the shared `pi-shell-jobs` and `pi-file-diff` packages separately under `.local/agent-tools`. Launch resolves existing local packages and respects custom tool selections and Pi package filters. It does not install packages on a task's first tool call.
