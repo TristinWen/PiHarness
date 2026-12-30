@@ -178,7 +178,7 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
         "quietStartup": False,
         "enableInstallTelemetry": False,
         "selfUpdateCommand": self_update_command(),
-        "sessionDir": str((data / "sessions").resolve()),
+        "sessionDir": shared_session_dir(),
         "shellPath": str(git_bash()),
         "compaction": {
             "enabled": True,
@@ -195,10 +195,10 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
             items = [*items, *settings[key]]
         settings[key] = items
     merged = settings | previous_settings | agent_tools(data, previous_settings)
-    for key in ("shellPath", "sessionDir"):
-        if isinstance(merged[key], str) and not Path(merged[key]).exists() and Path(merged[key]).is_absolute():
-            if key == "shellPath" or Path(merged[key]).parts[-2:] == ("pi-data-bonsai", "sessions"):
-                merged[key] = settings[key]
+    merged["sessionDir"] = settings["sessionDir"]
+    shell = merged["shellPath"]
+    if isinstance(shell, str) and Path(shell).is_absolute() and not Path(shell).exists():
+        merged["shellPath"] = settings["shellPath"]
     for key in ("defaultProvider", "defaultModel", "extensions", "skills"):
         merged[key] = settings[key]
     previous_compaction = previous_settings.get("compaction", {})
@@ -239,6 +239,11 @@ def configure(model: Path, projector: Path | None, context_window: int) -> Path:
     return data
 
 
+def shared_session_dir() -> str:
+    # Pi filters this flat store by the cwd in each session header.
+    return str((ROOT / ".local" / "sessions").resolve())
+
+
 def run_openai() -> int:
     from piharness import openai_login
 
@@ -268,6 +273,7 @@ def run_openai() -> int:
         "selfUpdateCommand": self_update_command(),
         "enableInstallTelemetry": False,
     }
+    settings["sessionDir"] = shared_session_dir()
     save_config(data / "settings.json", defaults | settings | agent_tools(data, settings))
     print(f"[OK] OpenAI / {openai_login.MODEL}  (/model to switch)")
     return run_cli(data, "openai", openai_login.MODEL)
@@ -294,6 +300,7 @@ def pi_environment(data: Path):
     """Use the same portable Node, Pi and workspace for CLI and Web."""
     env = os.environ.copy()
     env["PI_CODING_AGENT_DIR"] = str(data)
+    env["PI_CODING_AGENT_SESSION_DIR"] = shared_session_dir()
     env["PIHARNESS_ROOT"] = str(platform.pi_workspace())
     node_runtime = platform.find_node_runtime()
     if not node_runtime:

@@ -13,11 +13,16 @@ def checked(root, path):
     return path
 
 
-def find(root, query=""):
+def find(root, query="", workspace=None):
     for folder in ("sessions", "session-archive"):
         for path in (root / folder).rglob("*.jsonl"):
             try:
                 checked(root, path)
+                if workspace is not None:
+                    with path.open(encoding="utf-8-sig") as stream:
+                        header = json.loads(stream.readline(65536))
+                    if not isinstance(header, dict) or not isinstance(header.get("cwd"), str) or Path(header["cwd"]) != workspace:
+                        continue
                 if query and query.casefold() not in str(path).casefold():
                     with path.open(encoding="utf8", errors="replace") as stream:
                         if not any(query.casefold() in line.casefold() for line in stream):
@@ -45,10 +50,10 @@ def snapshot(root, path):
     return stat.st_ino, stat.st_size, stat.st_mtime_ns, marker.exists()
 
 
-def history_plan(root, keep_pinned):
+def history_plan(root, keep_pinned, workspace=None):
     plan = []
     for folder in history_roots(root):
-        for path, _, pinned in find(folder):
+        for path, _, pinned in find(folder, workspace=workspace):
             if keep_pinned and pinned:
                 continue
             try:
@@ -129,7 +134,8 @@ def open_manager(app):
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     tr = app.tr
-    root = config.pi_data_dir(app.workspace)
+    root = config.LOCAL
+    workspace = Path(app.workspace).resolve()
     win = tk.Toplevel(app)
     win.title(tr("会话管理") + " · " + str(app.workspace))
     win.geometry("920x600")
@@ -160,7 +166,7 @@ def open_manager(app):
                 items.insert("end", f"{'★' if pinned else '   '}  {size/1024:.1f} KiB    {path.relative_to(root)}")
             status.configure(text=f"{len(paths)}   /   {sum(r[1] for r in rows)/1024**2:.2f} MiB")
             app.display(preview, "")
-        app.submit("sessions", lambda: list(find(root, term)), update)
+        app.submit("sessions", lambda: list(find(root, term, workspace)), update)
 
     def display(value):
         if win.winfo_exists():
@@ -190,7 +196,7 @@ def open_manager(app):
 
     def clear():
         title = tr("清空历史会话")
-        plan = history_plan(root, keep.get())
+        plan = history_plan(root, keep.get(), workspace)
         if not plan:
             return messagebox.showinfo(title, tr("没有可清理的会话。"), parent=win)
         scope = "\n".join(f"{folder}  ({count})" for folder in history_roots(root)

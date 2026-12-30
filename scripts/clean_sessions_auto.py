@@ -4,7 +4,7 @@ from pathlib import Path
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-SESSION_DIR = ROOT / ".local" / "pi-data-bonsai" / "sessions"
+SESSION_DIR = ROOT / ".local" / "sessions"
 
 
 def manage(folder: Path, days: int, action: str) -> None:
