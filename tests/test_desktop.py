@@ -68,6 +68,34 @@ class DesktopTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             backend.launch_environment(plan, self.folder, profile, "-1")
 
+    def test_permission_default_requires_confirmation_and_tracks_chat_changes(self):
+        from piharness import desktop
+        try:
+            app = desktop.Center(False)
+        except desktop.tk.TclError as exc:
+            if "display" in str(exc):
+                self.skipTest(str(exc))
+            raise
+        self.addCleanup(app.destroy)
+        app.withdraw()
+        app.update_idletasks()
+        preference = config.LOCAL / "permission-mode"
+        self.assertEqual(app.permission.current(), 1)
+        with patch.object(desktop.messagebox, "askyesno", side_effect=[False, True]):
+            app.permission.current(2)
+            app.change_permission(None)
+            self.assertEqual(app.permission.current(), 1)
+            self.assertFalse(preference.exists())
+            app.permission.current(2)
+            app.change_permission(None)
+        self.assertEqual(preference.read_text().strip(), "full")
+        preference.write_text("readonly\n")
+        app.sync_permission()
+        self.assertEqual(app.permission.current(), 0)
+        preference.write_text("invalid")
+        app.sync_permission()
+        self.assertEqual(app.permission.current(), 1)
+
     def test_pinned_model_survives_switches_refresh_and_other_launches(self):
         import launch
         from piharness import desktop, models

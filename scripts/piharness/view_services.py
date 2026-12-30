@@ -133,6 +133,7 @@ class ServicesPage:
         self.submit("service", lambda: backend.service(port, stop), done, self.tr("正在核对服务归属…"))
 
     def poll_status(self):
+        self.sync_permission()
         self.submit("monitor", backend.snapshot, self.update_status)
         for child, mode in list(self.children_running):
             code = child.poll()

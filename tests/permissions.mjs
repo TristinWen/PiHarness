@@ -4,7 +4,61 @@ import { mkdtempSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { confirmRisk } from "../pi-extensions/permissions.ts";
+import { confirmRisk, permissionGate } from "../pi-extensions/permissions.ts";
+
+function fixture(t, choice) {
+  const base = mkdtempSync(path.join(tmpdir(), "ph-modes-"));
+  t.after(() => rmSync(base, {recursive:true, force:true}));
+  const cwd = path.join(base, "work"), other = path.join(base, "other");
+  mkdirSync(cwd);
+  mkdirSync(path.join(other, ".git"), {recursive:true});
+  mkdirSync(path.join(other, "src"));
+  const file = path.join(base, "permission-mode");
+  const gate = permissionGate(file);
+  const prompts = [];
+  const ctx = {cwd, hasUI:true, ui:{select:async (_, options) => {
+    prompts.push(options);
+    return options.find(s => s.startsWith(choice));
+  }}};
+  const write = name => gate.check({toolName:"write",input:{path:name}}, ctx, () => {});
+  return {gate, ctx, file, prompts, write};
+}
+
+test("session grants cover parallel project writes, not other folders, destructive commands or new sessions", async t => {
+  const {gate,ctx,prompts,write} = fixture(t, "Session");
+  assert.deepEqual(await Promise.all([write("../other/src/a"),write("../other/b")]), [undefined,undefined]);
+  assert.equal(prompts.length, 1);
+  assert.equal((await gate.check(run("git reset --hard"), ctx, () => {})).block, true);
+  assert.equal((await gate.check(run("echo x > ../sibling; echo y > ../second"),ctx,()=>{})).block, true);
+  gate.start(ctx);
+  await write("../other/c");
+  assert.equal(prompts.length, 4);
+});
+
+test("Always persists across projects, releases queued commands and supports immediate downgrade", async t => {
+  const {gate,ctx,file,prompts,write} = fixture(t, "Always");
+  const danger = run("git reset --hard");
+  assert.deepEqual(await Promise.all([write("../other/a"),gate.check(danger,ctx,()=>{})]), [undefined,undefined]);
+  assert.equal(prompts.length, 1);
+  assert.equal(permissionGate(file).check(danger, {}, () => {}), undefined);
+  assert.equal((await write(file)).block, true);
+  ctx.ui.confirm = async () => true;
+  await gate.command("readonly",ctx);
+  assert.equal(gate.check(run("git status"), {}, () => {}).block, true);
+  assert.equal(gate.check({toolName:"read",input:{}}, {}, () => {}), undefined);
+  assert.equal(permissionGate(file).check(danger, {}, () => {}).block, true);
+});
+
+test("cancel, abort and failed persistence never authorize a queued operation", async t => {
+  const {gate,ctx,file,write} = fixture(t, "Always");
+  mkdirSync(file);
+  assert.equal((await write("../other/a")).block,true);
+  ctx.ui.select = async () => undefined;
+  assert.equal((await write("../other/b")).block,true);
+  ctx.signal = AbortSignal.abort();
+  assert.equal((await write("../other/c")).block,true);
+  assert.equal(gate.check(run("git reset --hard"), {}, () => {}).block,true);
+});
 
 const run = (cmd, workdir) => ({toolName:"exec_command", input:{cmd, workdir}});
 const gate = (event, ctx = {cwd:process.cwd()}) => confirmRisk(event,ctx,()=>{});

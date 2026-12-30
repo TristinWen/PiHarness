@@ -20,7 +20,7 @@ import { registerBrowser } from "./browser.ts";
 import { registerCheckpoint } from "./checkpoint.ts";
 import { registerFallback } from "./fallback.ts";
 import { registerProject } from "./project.ts";
-import { confirmRisk } from "./permissions.ts";
+import { permissionGate } from "./permissions.ts";
 import { registerAdaptive } from "./adaptive.ts";
 import { hostTools } from "./host.ts";
 import { FailureRoute } from "./failure-route.ts";
@@ -275,6 +275,11 @@ export default function (pi: ExtensionAPI) {
     if (ctx.model?.provider === "piharness") return compactLookups(event.messages);
   });
   registerHandoff(pi, ROOT);
+  const permissions = permissionGate(path.join(ROOT, ".local", "permission-mode"));
+  pi.registerCommand?.("permissions", {
+    description: "Session permissions: readonly | auto | full",
+    handler: permissions.command,
+  });
   pi.on("tool_call", (event, ctx) => {
     if (process.platform === "win32" && ctx?.model?.provider === "piharness" && event.toolName === "exec_command")
       return windowsCommand(event.input);
@@ -294,6 +299,7 @@ export default function (pi: ExtensionAPI) {
   const lookups = [sessionRecall, websearch, webfetch, documentRead, knowledgeSearch, repoMap, ...hostTools(python), bridge.tool, unityConnection(pi, ROOT, python, bridge)];
   for (const tool of lookups) pi.registerTool(tool);
   pi.on("session_start", (_event, ctx) => {
+    permissions.start(ctx);
     discovery.reset();
     if (nativeDiscovery(pi)) {
       const registered = new Set(pi.getAllTools().filter(t => t.sourceInfo.path === entry).map(t => t.name));
@@ -656,7 +662,7 @@ export default function (pi: ExtensionAPI) {
         reason: "The identical tool call already failed twice. Do not execute it again: inspect the error, change the tool or parameters, or report the concrete blocker.",
       };
     }
-    return confirmRisk(event, ctx, () => checkpoint(event, ctx));
+    return permissions.check(event, ctx, () => checkpoint(event, ctx));
   });
 
   pi.on("tool_result", (event, ctx) => {

@@ -123,6 +123,13 @@ class Center(LaunchPage, LibraryPage, ServicesPage, RecordsPage, TextViews, tk.T
             glyph.bind("<Button-1>", lambda _, control=btn: control.invoke())
             self.nav.append((glyph, btn))
             self.pages.append(tk.Frame(body, bg=BG))
+        modes = ("只读", "自动", "完全信任") if self.language == "zh" else ("Read Only", "Auto", "Full Access")
+        self.permission = ttk.Combobox(side, values=modes, state="readonly", width=15)
+        self.permission.pack(fill="x", padx=22, pady=(12, 0))
+        self.permission.bind("<<ComboboxSelected>>", self.change_permission)
+        self.sync_permission()
+        label(side, "新会话权限" if self.language == "zh" else "New session access",
+              9, "#cee1ee").pack(fill="x", padx=24, pady=(3, 0))
         switch = tk.Button(side, text="English  /  ZH" if self.language == "en" else "中文  /  English",
                            font=(FONT, 10), bg=ACTIVE, fg="#cee1ee", bd=0, pady=8,
                            activebackground=MINT, activeforeground=NAV, cursor="hand2", command=self.toggle_language)
@@ -198,6 +205,32 @@ class Center(LaunchPage, LibraryPage, ServicesPage, RecordsPage, TextViews, tk.T
         if notice:
             self.status.set(notice)
         tasks.start(self.events, key, work, done, retries=int(key in {"monitor", "update", "diagnose"}))
+
+    permission_modes = ("readonly", "auto", "full")
+
+    def sync_permission(self):
+        try:
+            mode = (config.LOCAL / "permission-mode").read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            mode = "auto"
+        index = self.permission_modes.index(mode) if mode in self.permission_modes else 1
+        if self.permission.current() != index:
+            self.permission.current(index)
+
+    def change_permission(self, _event):
+        mode = self.permission_modes[self.permission.current()]
+        if mode == "full" and not messagebox.askyesno(
+                "Full Access",
+                "所有新会话将允许所有目录写入及高风险命令，不再审批。继续？" if self.language == "zh"
+                else "Allow writes anywhere and high-risk commands without approval in all new sessions?",
+                parent=self):
+            self.sync_permission()
+            return
+        try:
+            config.atomic_write(config.LOCAL / "permission-mode", (mode + "\n").encode())
+        except OSError as exc:
+            messagebox.showerror(self.tr("操作失败"), str(exc), parent=self)
+        self.sync_permission()
 
     def drain(self):
         try:
