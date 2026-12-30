@@ -19,6 +19,30 @@ test("compaction and handoff retain only recognized outcomes of actual saves", (
   }
 });
 
+test("history deduplication respects boundaries, session originals and opt-out", t => {
+  const old = process.env.PIHARNESS_COMPACT_HISTORY;
+  t.after(() => {
+    if (old === undefined) delete process.env.PIHARNESS_COMPACT_HISTORY;
+    else process.env.PIHARNESS_COMPACT_HISTORY = old;
+  });
+  process.env.PIHARNESS_COMPACT_HISTORY = "1";
+  const text = "source".repeat(500);
+  const read = id => ({role:"toolResult",toolCallId:id,toolName:"read",content:[{type:"text",text}]});
+  for (const boundary of [{role:"user"}, {role:"custom"}, {role:"toolResult",toolName:"edit"},
+      {role:"toolResult",toolName:"exec_command"}]) {
+    const messages = [read("a"), read("b"), boundary, read("c")];
+    const view = compactLookups(messages).messages;
+    assert.match(view[0].content[0].text, /Identical/);
+    assert.equal(messages[0].content[0].text, text);
+    assert.deepEqual(view.slice(1), messages.slice(1));
+  }
+  const past = [read("a"),read("b")];
+  assert.equal(compactLookups([...past,{role:"compactionSummary"}]), undefined);
+  process.env.PIHARNESS_COMPACT_HISTORY = "0";
+  assert.equal(compactLookups([...past,{role:"user"}]), undefined);
+  assert.equal(compactLookups(past).messages[1].content[0].text,text);
+});
+
 test("deduplicate large identical observations only in the outbound Pi context", () => {
   const text = "证据".repeat(8000);
   const result = id => ({role:"toolResult",toolCallId:id,toolName:"read",content:[{type:"text",text}]});

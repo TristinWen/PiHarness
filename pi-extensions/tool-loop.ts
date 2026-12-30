@@ -7,16 +7,22 @@ const READ_ONLY = new Set([
 ]);
 const MAX_PERIOD = 4;
 
-// Project the latest identical large lookup once, without changing Pi's session
+// Keep one full copy per uninterrupted read-only segment, without changing Pi's session
 // entries, message IDs, images, or the input/result pairs used for compaction.
 export function compactLookups(messages: ContextEvent["messages"]) {
+  const history = process.env.PIHARNESS_COMPACT_HISTORY !== "0";
   const seen = new Set<string>();
   let projected: typeof messages | undefined;
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (message.role === "user" || message.role === "compactionSummary") break;
-    if (message.role !== "toolResult") continue;
-    if (!READ_ONLY.has(message.toolName)) break;
+    if (message.role === "compactionSummary") break;
+    if (message.role === "assistant") continue;
+    if (message.role !== "toolResult" || !READ_ONLY.has(message.toolName)) {
+      // Never match across a user turn, mutation, shell job or custom event.
+      if (!history) break;
+      seen.clear();
+      continue;
+    }
     if (message.isError || message.content.length !== 1) continue;
     const part = message.content[0];
     if (part.type !== "text" || part.text.length < 1024) continue;
