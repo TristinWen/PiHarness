@@ -81,6 +81,12 @@ Bonsai 2 的 PTQ1_0 和 PQ2_0 需要 PrismML 运行时。文件名中带独立 `
 
 偏好终端可直接双击 `start.bat`，按数字选择上面四种模式，第 5 项为测速。Pi 两种模式和 Llama Web 共用 `127.0.0.1:18080` 的模型服务。**切换模型会影响其他正在使用该服务的会话。**
 
+### Qwen4 分片模型（可选）
+
+将同一量化版本的全部 GGUF 分片放入同一目录，保留原名，选择 `00001-of-00002.gguf`。对于 `qwen4exp`，PiHarness 使用独立的 `.local/llama-qwen4/`，Bonsai 继续使用 `llama-prism/`。
+
+已验证 [llama.cpp b13917](https://github.com/ggml-org/llama.cpp/releases/tag/b13917) 的 Windows CUDA 12.4 x64 版本。将该版本的程序包和配套 cudart 包解压到上述独立目录，确保 `llama-server.exe` 和 `ggml-cuda.dll` 直接位于其中。若日志出现 `unknown pre-tokenizer type: 'qwen4'`，请检查后端版本。降低上下文无法解决分词器不兼容。
+
 ### 在 VS Code 中使用本地模型
 
 在控制中心选择模型和上下文，再选择以下运行模式之一，点击「后台启动」。

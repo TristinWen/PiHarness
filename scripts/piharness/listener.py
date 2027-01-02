@@ -68,7 +68,8 @@ def verified_model(expected=None):
             length = win.DWORD(len(path))
             if not kernel.QueryFullProcessImageNameW(win.HANDLE(handle), 0, path, ctypes.byref(length)):
                 return None
-            return (Path(path.value) == config.PRISM_LLAMA_DIR / "llama-server.exe"
+            return (Path(path.value) in {config.PRISM_LLAMA_DIR / "llama-server.exe",
+                                         config.QWEN_LLAMA_DIR / "llama-server.exe"}
                     and pid == _owner(config.LLAMA_PORT))
         finally:
             kernel.CloseHandle(win.HANDLE(handle))

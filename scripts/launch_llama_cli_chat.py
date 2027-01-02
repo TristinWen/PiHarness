@@ -10,7 +10,7 @@ from piharness.services import selected_models
 
 def main() -> int:
     model, projector = selected_models()
-    executable = llama_executable("llama-cli.exe")
+    executable = llama_executable("llama-cli.exe", model)
     ctx = memory.context_size(model, projector)
     policy = planning.InferencePolicy.current()
     gpu = hardware.gpu_memory()

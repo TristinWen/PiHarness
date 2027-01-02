@@ -81,6 +81,12 @@ Bonsai 2 PTQ1_0 and PQ2_0 require the PrismML runtime. Files with a separate `mm
 
 Prefer a terminal menu? Run `start.bat`. Choices 1–4 follow the table above, and choice 5 runs a benchmark. Both Pi interfaces and Llama Web share the model server at `127.0.0.1:18080`. **Switching models affects other sessions using that server.**
 
+### Optional split Qwen4 models
+
+Keep all GGUF shards of one quantization together with their original names and select `00001-of-00002.gguf`. PiHarness uses `.local/llama-qwen4/` for the `qwen4exp` architecture and keeps Bonsai on `llama-prism/`.
+
+The tested Windows build is [llama.cpp b13917](https://github.com/ggml-org/llama.cpp/releases/tag/b13917). Extract the Windows CUDA 12.4 x64 binaries and matching cudart archive into the Qwen4 directory so it directly contains `llama-server.exe` and `ggml-cuda.dll`. If the log reports `unknown pre-tokenizer type: 'qwen4'`, check the runtime version. Reducing context cannot fix tokenizer incompatibility.
+
 ### Use a local model in VS Code
 
 Select a model and context in Control Center, choose a mode below, then click **Start in background**.

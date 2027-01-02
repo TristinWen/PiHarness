@@ -20,7 +20,10 @@ foreach ($number in $ports) {
         $exe = [string]$p.ExecutablePath
         $cmd = [string]$p.CommandLine
         $owned = switch ($number) {
-            18080 { $exe -eq (Join-Path $root 'llama-prism\llama-server.exe') }
+            18080 {
+                $exe -eq (Join-Path $root 'llama-prism\llama-server.exe') -or
+                    $exe -eq (Join-Path $root '.local\llama-qwen4\llama-server.exe')
+            }
             18081 {
                 $scriptPath = [regex]::Escape((Join-Path $root 'scripts\llama_ui_proxy.py'))
                 $p.Name -eq 'python.exe' -and $cmd -match ('^(?:"[^"]+"|\S+)\s+"?' + $scriptPath + '"?\s*$')

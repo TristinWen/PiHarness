@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from . import api as platform, config, gguf, hardware, memory
+from . import api as platform, config, gguf, hardware, memory, runtime
 
 
 def signature(model, projector, binary):
@@ -31,7 +31,7 @@ def runtime_identity(model, projector, binary, *, policy=None):
 
 
 def profile_path(model: Path, projector: Path | None, *, identity=None) -> Path:
-    key = (identity or runtime_identity(model, projector, platform.PRISM_LLAMA_DIR / "llama-server.exe"))[:20]
+    key = (identity or runtime_identity(model, projector, runtime.runtime_dir(model) / "llama-server.exe"))[:20]
     return platform.LOCAL / "profiles" / (key + ".json")
 
 

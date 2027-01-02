@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from piharness import api, benchmark, gguf, hardware, memory, planning, services
+from piharness import api, benchmark, config, gguf, hardware, memory, planning, services
 
 
 class InferencePolicyTests(unittest.TestCase):
@@ -22,6 +22,7 @@ class InferencePolicyTests(unittest.TestCase):
         self.binary.touch()
         self.enterContext(redirect_stdout(StringIO()))
         self.enterContext(patch.dict(os.environ, {"PIHARNESS_KV_CACHE": "auto"}, clear=True))
+        self.enterContext(patch.object(config, "PRISM_LLAMA_DIR", self.root))
         self.enterContext(patch.multiple(api, LOCAL=self.root, LOGS=self.root / "logs",
                                          PRISM_LLAMA_DIR=self.root, port_open=Mock(return_value=False)))
         self.enterContext(patch.object(services.subprocess, "Popen", side_effect=AssertionError("Unexpected child")))
@@ -33,6 +34,25 @@ class InferencePolicyTests(unittest.TestCase):
         metadata = (32768, 18 * 8192)
         for module in (gguf, api):
             self.enterContext(patch.object(module, "_model_context_limit", return_value=metadata))
+
+    def test_qwen4_uses_separate_cuda_runtime_even_if_renamed(self):
+        from piharness import runtime
+        folder = self.root / "qwen4"
+        folder.mkdir()
+        with patch.multiple(config, PRISM_LLAMA_DIR=self.root, QWEN_LLAMA_DIR=folder), \
+                patch.object(gguf, "gguf_context_metadata") as metadata:
+            (self.root / "ggml-cuda.dll").touch()
+            metadata.return_value = {"general.architecture": "qwen4exp"}
+            with self.assertRaisesRegex(RuntimeError, "qwen4 tokenizer"):
+                runtime.cuda_llama(self.model)
+            for name in ("llama-server.exe", "llama-cli.exe", "ggml-cuda.dll"):
+                (folder / name).touch()
+            self.assertEqual(runtime.cuda_llama(self.model), folder / "llama-server.exe")
+            self.assertEqual(runtime.llama_executable("llama-cli.exe", self.model), folder / "llama-cli.exe")
+            profile = planning.profile_path(self.model, None)
+            metadata.return_value = {"general.architecture": "qwen35"}
+            self.assertEqual(runtime.cuda_llama(self.model), self.binary)
+            self.assertNotEqual(profile, planning.profile_path(self.model, None))
 
     def test_hybrid_cache_rounds_separate_k_and_v_rows_and_keeps_ambiguous_layers(self):
         metadata = {"m.block_count": 3, "m.attention.head_count_kv": (1, 4, 2),

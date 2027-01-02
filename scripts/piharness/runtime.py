@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from . import config, listener
+from . import config, gguf, listener
 
 
 def native_command(args: list[str | Path]) -> list[str]:
@@ -223,15 +223,25 @@ def download_verified(url: str, target: Path, expected_sha256: str) -> None:
         raise RuntimeError(f"SHA-256 verification failed for {target.name}: {actual}")
 
 
-def llama_executable(name: str) -> Path:
-    exe = config.PRISM_LLAMA_DIR / name
+def runtime_dir(model: Path | None) -> Path:
+    metadata = gguf.gguf_context_metadata(model) if model else None
+    if metadata and metadata.get("general.architecture") == "qwen4exp":
+        return config.QWEN_LLAMA_DIR
+    return config.PRISM_LLAMA_DIR
+
+
+def llama_executable(name: str, model: Path | None = None) -> Path:
+    exe = runtime_dir(model) / name
     if exe.is_file() and (exe.parent / "ggml-cuda.dll").is_file():
         return exe.resolve()
-    raise RuntimeError(f"Missing {name} or ggml-cuda.dll in {config.PRISM_LLAMA_DIR}")
+    if exe.parent == config.QWEN_LLAMA_DIR:
+        raise RuntimeError(f"Qwen4 needs a llama.cpp build with the qwen4 tokenizer. "
+                           f"Install the Windows CUDA runtime in {exe.parent} (see README).")
+    raise RuntimeError(f"Missing {name} or ggml-cuda.dll in {exe.parent}")
 
 
 def cuda_llama(model: Path | None = None) -> Path:
-    return llama_executable("llama-server.exe")
+    return llama_executable("llama-server.exe", model)
 
 
 @lru_cache(maxsize=8)
