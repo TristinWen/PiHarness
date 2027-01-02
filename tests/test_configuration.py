@@ -300,8 +300,9 @@ class BonsaiConfigurationTests(unittest.TestCase):
         second.touch()
         with patch("builtins.input", return_value="3"):
             self.assertEqual(launch.choose_projector(model), second)
-        with patch("builtins.input", return_value="4"), patch.object(api, "choose_gguf", return_value=first):
+        with patch("builtins.input", side_effect=["4"]), patch.object(launch, "choose_gguf", return_value=first) as picker:
             self.assertEqual(launch.choose_projector(model), first)
+            picker.assert_called_once_with("Select a compatible mmproj GGUF", model.parent)
 
     def test_generic_pair_survives_launch_validation(self):
         model = config.MODELS / "Example-7B.gguf"
